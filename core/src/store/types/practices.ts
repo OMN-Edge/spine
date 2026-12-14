@@ -442,7 +442,7 @@ export interface AppRepository {
 
   // What a person allowed.
   /** Keeps what the person allowed the app, replacing what they allowed it before; returns the inbox it had, if another, to end. */
-  allow(userId: string, grant: Pick<AppGrantRecord, 'id' | 'app_id' | 'scopes' | 'profile_id' | 'inbox_id'>, now: string): Promise<string | null>;
+  allow(userId: string, grant: Pick<AppGrantRecord, 'id' | 'app_id' | 'scopes' | 'profile_id' | 'inbox_id'> & { /** The version of the app the person was shown; the current one when not given. */ approved_version?: number }, now: string): Promise<string | null>;
   grants(userId: string): Promise<AppGrantRecord[]>;
   grantOf(userId: string, appId: string): Promise<AppGrantRecord | null>;
   /** Ends what the person allowed; returns the grant as it was, so its inbox is ended too. */
@@ -458,6 +458,8 @@ export interface AppRepository {
   count(appId: string, month: string, amounts: Partial<Record<AppMetric, number>>): Promise<void>;
   /** Counts a person (by their grant) once a month in `people`; true when this was their first this month. Earlier months' rows go. */
   countPerson(appId: string, month: string, grantId: string): Promise<boolean>;
+  /** Removes who counted in the months before `month` (`YYYY-MM`), for every app, so a person's random id is kept for its month only; returns how many. */
+  prunePeople(month: string): Promise<number>;
   /** The counts of the months from `since` (`YYYY-MM`), newest first. */
   usage(appId: string, since: string): Promise<AppUsageMonth[]>;
   standing(appId: string): Promise<AppStanding>;

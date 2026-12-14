@@ -49,7 +49,7 @@ describe('what happened between a person and an app', () => {
   /** The person allows the app and the app exchanges the code: what it learns is the person's `sub`. */
   const signIn = async (cookie: string, n: number): Promise<string> => {
     const back = new URL((await call('POST', '/api/oauth/consent', cookie, {
-      client_id: appId, redirect_uri: BACK, scope: ['openid', 'visits'], code_challenge: challenge, code_challenge_method: 'S256', sealed: b64(100), inbox: inbox(n),
+      version: 0, client_id: appId, redirect_uri: BACK, scope: ['openid', 'visits'], code_challenge: challenge, code_challenge_method: 'S256', sealed: b64(100), inbox: inbox(n),
     })).json().redirect);
     const res = await app.inject({
       method: 'POST', url: '/api/oauth/token', headers: { 'content-type': 'application/x-www-form-urlencoded' },

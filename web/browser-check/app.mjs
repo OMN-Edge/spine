@@ -9,6 +9,7 @@ import path from 'node:path';
 import { generateKeyPairSync } from 'node:crypto';
 import puppeteer from 'puppeteer-core';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { answerWhenServerGone } from './proxy-error.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 // The sample's X-ray is on the screen in the Romanian it was written in, and in English once its kept translation is shown (the screens are English): the same document.
@@ -127,6 +128,7 @@ const proxy = http.createServer((req, res) => {
     res.writeHead(r.statusCode, { ...r.headers, 'content-security-policy': CSP });
     r.pipe(res);
   });
+  answerWhenServerGone(up, res);
   req.pipe(up);
 }).listen(front);
 const serverLogPath = path.join(data, 'server.log');
@@ -1561,10 +1563,14 @@ try {
       let said = '';
       for (let t = 0; t < 240000; t += 3000) {
         await wait(3000);
-        said = (await seen2()).replace(/\s+/g, ' ').match(/is a Spine export: (\d+) restored, (\d+) already/)?.slice(1).map(Number) ?? '';
+        // The headline names only the counts that are not zero ("N documents restored", then ", N already in your archive"); a file that failed is a sentence after it.
+        const page = (await seen2()).replace(/\s+/g, ' ');
+        const m = page.match(/is a Spine export: (\d+|one) documents? restored(?:, (\d+|one) already in your archive)?\./);
+        const num = v => (v === undefined ? 0 : v === 'one' ? 1 : Number(v));
+        said = m ? [num(m[1]), num(m[2]), /(One file|\d+ files) could not be restored\./.test(page) ? 1 : 0] : '';
         if (said) break;
       }
-      check(said && said[0] === everyDocument && said[1] === 0, `the import restores every document of the export (${said ? `${said[0]} restored, ${said[1]} already held` : 'no report'} of ${everyDocument})`);
+      check(said && said[0] === everyDocument && said[1] === 0 && said[2] === 0, `the import restores every document of the export (${said ? `${said[0]} restored, ${said[1]} already held${said[2] ? ', a file failed' : ''}` : 'no report'} of ${everyDocument})`);
       const filesIn = n => execFileSync('unzip', ['-Z1', n]).toString().split('\n').filter(Boolean).filter(f => f !== 'manifest.json').length;
       const exportAgain = async label => {
       const cdp2 = await browser.target().createCDPSession(); // downloads are set per browser context, from the browser itself

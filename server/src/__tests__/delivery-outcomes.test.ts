@@ -55,7 +55,7 @@ describe('what became of what an app sent', () => {
   const inbox = (n: number) => ({ id: `inbox-outcome-${String(n).padStart(5, '0')}`, profile_id: 'profile-1', public_key: b64(32), sealed_private_key: b64(60), token_hash: createHash('sha256').update(token(n)).digest('hex'), clinic_pin: b64(80) });
   const signIn = async (cookie: string, n: number): Promise<string> => {
     const back = new URL((await call('POST', '/api/oauth/consent', cookie, {
-      client_id: appId, redirect_uri: BACK, scope: ['openid', 'visits'], code_challenge: challenge, code_challenge_method: 'S256', sealed: b64(100), inbox: inbox(n),
+      version: 0, client_id: appId, redirect_uri: BACK, scope: ['openid', 'visits'], code_challenge: challenge, code_challenge_method: 'S256', sealed: b64(100), inbox: inbox(n),
     })).json().redirect);
     const res = await app.inject({
       method: 'POST', url: '/api/oauth/token', headers: { 'content-type': 'application/x-www-form-urlencoded' },

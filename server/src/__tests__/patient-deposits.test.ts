@@ -33,7 +33,7 @@ describe('deposits from patients', () => {
   let from = 0;
   const consent = async (who: string, client: string, scope: string[]) => {
     const verifier = b64(48);
-    const done = (await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies[who], 'x-forwarded-for': `10.9.${Math.floor(++from / 250)}.${1 + (from % 250)}` }, payload: { client_id: client, redirect_uri: BACK, scope, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null } })).json();
+    const done = (await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies[who], 'x-forwarded-for': `10.9.${Math.floor(++from / 250)}.${1 + (from % 250)}` }, payload: { version: 0, client_id: client, redirect_uri: BACK, scope, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null } })).json();
     const code = new URL(done.redirect).searchParams.get('code')!;
     return (await app.inject({ method: 'POST', url: '/api/oauth/token', headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: client, redirect_uri: BACK, code_verifier: verifier }).toString() })).json().access_token as string;
   };

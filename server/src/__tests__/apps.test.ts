@@ -34,8 +34,10 @@ describe('Sign in with Spine', () => {
   const inbox = (n: number) => ({ id: `inbox-for-app-${String(n).padStart(6, '0')}`, profile_id: 'profile-1', public_key: b64(32), sealed_private_key: b64(60), token_hash: createHash('sha256').update(`t${n}`).digest('hex'), clinic_pin: b64(80) });
   // The device makes a new inbox each time the person allows the app.
   let made = 100;
-  const consent = (over: Record<string, unknown> = {}) => call('POST', '/api/oauth/consent', sofia, {
-    client_id: appId, redirect_uri: BACK, scope: ['openid', 'email', 'visits'], state: 'st-1', nonce: 'n-1', code_challenge: challenge, code_challenge_method: 'S256', sealed: b64(100), inbox: inbox(made++), ...over,
+  // As the page does: the version of the app it showed goes with the approval.
+  const shownVersion = async () => (await call('GET', `/api/oauth/apps/${appId}?redirect_uri=${encodeURIComponent(BACK)}`, sofia)).json().app?.version ?? 0;
+  const consent = async (over: Record<string, unknown> = {}) => call('POST', '/api/oauth/consent', sofia, {
+    version: await shownVersion(), client_id: appId, redirect_uri: BACK, scope: ['openid', 'email', 'visits'], state: 'st-1', nonce: 'n-1', code_challenge: challenge, code_challenge_method: 'S256', sealed: b64(100), inbox: inbox(made++), ...over,
   });
   const exchange = (code: string, over: Record<string, string> = {}) => app.inject({
     method: 'POST', url: '/api/oauth/token', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://clinic-app.example' },

@@ -1,7 +1,7 @@
 /** The records: documents, uploads and their pages, results over time, doctors, tags, episodes, reminders, the emergency card, the guide and the sample. */
 import { appFetch } from '../core/client';
 import { apiError, path, req, post, put, patch, del } from './http';
-import type { TranslationStop, Document, ModelWaiting, Episode, TrendName, TrendSeries, DoctorEntry, DoctorSummary, DoctorDetail, DocumentTypeGuide, UploadDocument, UploadSummary, RegroupJobState, RegroupPlanView, UploadLayout, DocumentEdit, AiReadingJob, RelatedDocument, LinkKind, Chain, MatchQuestion, GuideKey, GuideState, TranslatedDocument, Reminder, EmergencyView, DemoLanguage } from './types';
+import type { TranslationStop, Document, ModelWaiting, Episode, TrendName, TrendSeries, DoctorEntry, DoctorSummary, DoctorDetail, DocumentTypeGuide, UploadDocument, UploadSummary, RegroupJobState, RegroupPlanView, UploadLayout, DocumentEdit, AiReadingJob, RelatedDocument, LinkKind, Chain, MatchQuestion, GuideKey, GuideState, ImportReport, TranslatedDocument, Reminder, EmergencyView, DemoLanguage } from './types';
 
 export const demoLanguageOf = (lang: string): DemoLanguage => (lang === 'ro' || lang === 'fr' || lang === 'de' ? lang : 'en');
 
@@ -250,6 +250,12 @@ export const recordsApi = {
     state: () => req<GuideState>('/api/guide'),
     shown: (key: GuideKey) => post<{ ok: boolean }>(path`/api/guide/${key}/shown`, undefined),
     done: (key: GuideKey) => post<{ ok: boolean }>(path`/api/guide/${key}/done`, undefined),
+  },
+
+  /** What became of each zip uploaded, until it is ticked as seen. */
+  imports: {
+    unseen: () => req<{ reports: ImportReport[] }>('/api/imports'),
+    seen: (id: string) => post<{ ok: boolean }>(path`/api/imports/${id}/seen`, undefined),
   },
 
   /** Sample records to explore before uploading anything real. */

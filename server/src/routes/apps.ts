@@ -156,7 +156,8 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
   app.get<{ Params: { id: string }; Querystring: { redirect_uri?: string } }>('/api/oauth/apps/:id', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
     const a = APP_ID.test(req.params.id) ? await store().apps.byId(req.params.id) : null;
     if (!a || a.state !== 'open' || !a.redirect_uris.includes(req.query.redirect_uri ?? '')) return reply.status(404).send({ error: 'no such app, or not that address' });
-    return reply.header('Cache-Control', 'no-store').send({ app: { id: a.id, name: a.name, box_key: a.box_key, sign_key: a.sign_key } });
+    // Its version goes with it: an approval names the version the window showed, so a change made while the window is open is not approved unseen (SECURITY.md M-61).
+    return reply.header('Cache-Control', 'no-store').send({ app: { id: a.id, name: a.name, box_key: a.box_key, sign_key: a.sign_key, version: Number(a.version) } });
   });
 
   // ---- The person's side ----
@@ -168,6 +169,9 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     const a = typeof b.client_id === 'string' && APP_ID.test(b.client_id) ? await s.apps.byId(b.client_id) : null;
     if (!a || a.state !== 'open') return reply.status(404).send({ error: 'no such app' });
     if (typeof b.redirect_uri !== 'string' || !a.redirect_uris.includes(b.redirect_uri)) return reply.status(400).send({ error: 'not an address this app registered', code: 'redirect_uri' });
+    // The app as the window showed it: its name, addresses and keys may have changed since the page opened, and what was sealed was sealed to the keys shown.
+    if (!Number.isInteger(b.version) || b.version !== Number(a.version)) return reply.status(409).send({ error: 'the app changed since the page showed it', code: 'changed' });
+    const shown = b.version as number;
     const scopes = Array.isArray(b.scope) && b.scope.every(x => (SCOPES as readonly string[]).includes(x as string)) ? [...new Set(b.scope as Scope[])] : null;
     if (!scopes || !scopes.includes('openid')) return reply.status(400).send({ error: 'the scopes, with openid', code: 'scope' });
     if (typeof b.code_challenge !== 'string' || !CHALLENGE.test(b.code_challenge) || b.code_challenge_method !== 'S256') return reply.status(400).send({ error: 'a PKCE challenge, S256', code: 'pkce' });
@@ -190,7 +194,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     try {
       // Visits and appointment links go to an inbox, made on the device for this app.
       if (inbox) await s.inboxes.create(req.userId, { ...inbox, label: a.name, app_id: a.id, created_at: now });
-      const replaced = await s.apps.allow(req.userId, { id: randomUUID(), app_id: a.id, scopes, profile_id: inbox?.profile_id ?? null, inbox_id: inbox?.id ?? null }, now);
+      const replaced = await s.apps.allow(req.userId, { id: randomUUID(), app_id: a.id, scopes, profile_id: inbox?.profile_id ?? null, inbox_id: inbox?.id ?? null, approved_version: shown }, now);
       if (replaced) await endInbox(req.userId, replaced, now);
       // A doctor the app names, connected only because the person ticked it: the patient's move, as every connection (M-60).
       if (typeof b.practice === 'string') {

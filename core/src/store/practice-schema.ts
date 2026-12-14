@@ -260,7 +260,7 @@ CREATE TABLE IF NOT EXISTS app_usage (
 );
 
 -- The grants (a random id for one person and one app) that signed in to an app this month, only so each person counts once in \`people\`: a past
--- month's rows go when the next is counted, and a person's go with their account.
+-- month's rows go within the hour after it ends (server/src/jobs.ts) or when the next is counted, and a person's go with their account.
 CREATE TABLE IF NOT EXISTS app_usage_people (
   app_id TEXT NOT NULL REFERENCES clinic_apps(id),
   month TEXT NOT NULL,

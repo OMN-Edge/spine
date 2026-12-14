@@ -447,11 +447,12 @@ export function appRepository(q: Query): AppRepository {
     },
     async allow(userId, g, now) {
       const before = await grantOf(userId, g.app_id);
-      // The app's version is read in the same statement, so the approval is of the app as it is at that moment.
+      // The version the person was shown, so an app that changed after the window showed it is asked about again at its next sign-in; without one, the app's
+      // version read in the same statement.
       await q(`INSERT INTO app_grants (id, user_id, app_id, scopes, profile_id, inbox_id, created_at, updated_at, approved_version)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $7, (SELECT version FROM clinic_apps WHERE id = $3))
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $7, COALESCE($8, (SELECT version FROM clinic_apps WHERE id = $3)))
         ON CONFLICT (user_id, app_id) DO UPDATE SET scopes = excluded.scopes, profile_id = excluded.profile_id, inbox_id = excluded.inbox_id,
-          state = 'open', ended_at = NULL, updated_at = excluded.updated_at, approved_version = excluded.approved_version`, [g.id, owner(userId), g.app_id, JSON.stringify(g.scopes), g.profile_id, g.inbox_id, now]);
+          state = 'open', ended_at = NULL, updated_at = excluded.updated_at, approved_version = excluded.approved_version`, [g.id, owner(userId), g.app_id, JSON.stringify(g.scopes), g.profile_id, g.inbox_id, now, g.approved_version ?? null]);
       return before?.inbox_id && before.inbox_id !== g.inbox_id ? before.inbox_id : null;
     },
     async grants(userId) {
@@ -486,6 +487,9 @@ export function appRepository(q: Query): AppRepository {
       const first = (await changed(q, 'INSERT INTO app_usage_people (app_id, month, grant_id) VALUES ($1, $2, $3) ON CONFLICT (app_id, month, grant_id) DO NOTHING', [appId, month, grantId])) === 1;
       if (first) await count(appId, month, { people: 1 });
       return first;
+    },
+    async prunePeople(month) {
+      return changed(q, 'DELETE FROM app_usage_people WHERE month < $1', [month]);
     },
     async usage(appId, since) {
       const rows = await many(q, 'SELECT month, metric, amount FROM app_usage WHERE app_id = $1 AND month >= $2 ORDER BY month DESC', [appId, since]);

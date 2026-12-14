@@ -44,7 +44,7 @@ describe('the clinic backbone', () => {
   /** Signs a person in to an app with Spine, as the app does, and makes a backbone session of the access token. */
   const signIn = async (who: string, appName = 'Clinica Exemplu', scope = ['openid', 'clinic']) => {
     const verifier = b64(48);
-    const consent = (await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies[who] }, payload: { client_id: apps[appName], redirect_uri: BACK, scope, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null } })).json();
+    const consent = (await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies[who] }, payload: { version: 0, client_id: apps[appName], redirect_uri: BACK, scope, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null } })).json();
     const code = new URL(consent.redirect).searchParams.get('code')!;
     const tokens = (await app.inject({ method: 'POST', url: '/api/oauth/token', headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: apps[appName], redirect_uri: BACK, code_verifier: verifier }).toString() })).json();
     return app.inject({ method: 'POST', url: '/api/backbone/sessions', payload: { access_token: tokens.access_token } });

@@ -32,8 +32,10 @@ async function world(tag: string) {
   await call('POST', `/api/admin/clinic-apps/${appId}/decision`, desk, { decision: 'open' });
   let n = 0;
   const inbox = () => { n++; return { id: `inbox-silent-${tag}-${String(n).padStart(4, '0')}`, profile_id: 'profile-1', public_key: b64(32), sealed_private_key: b64(60), token_hash: createHash('sha256').update(`t${tag}${n}`).digest('hex'), clinic_pin: b64(80) }; };
-  const consent = (scope: string[] = ['openid', 'email', 'visits']) => call('POST', '/api/oauth/consent', sofia, {
-    client_id: appId, redirect_uri: BACK, scope, state: 'st-0', nonce: 'n-0', code_challenge: challenge, code_challenge_method: 'S256', sealed: b64(100), inbox: inbox(),
+  // As the page does: the version of the app it showed goes with the approval.
+  const shownVersion = async () => (await call('GET', `/api/oauth/apps/${appId}?redirect_uri=${encodeURIComponent(BACK)}`, sofia)).json().app?.version ?? 0;
+  const consent = async (scope: string[] = ['openid', 'email', 'visits'], shown?: number) => call('POST', '/api/oauth/consent', sofia, {
+    version: shown ?? await shownVersion(), client_id: appId, redirect_uri: BACK, scope, state: 'st-0', nonce: 'n-0', code_challenge: challenge, code_challenge_method: 'S256', sealed: b64(100), inbox: inbox(),
   });
   const silentBody = (over: Record<string, unknown> = {}) => ({ client_id: appId, redirect_uri: BACK, response_type: 'code', scope: 'openid email', prompt: 'none', state: 's-1', nonce: 'n-1', code_challenge: challenge, code_challenge_method: 'S256', ...over });
   const silent = (cookie: string | null, over: Record<string, unknown> = {}, headers: Record<string, string> = {}) => call('POST', '/api/oauth/silent', cookie, silentBody(over), headers);
@@ -45,7 +47,7 @@ async function world(tag: string) {
   /** What the redirect says, as the app reads it. */
   const answer = (res: { json: () => { redirect: string } }) => new URL(res.json().redirect);
   const sofiaId = (await getAccountsStore().users.findByEmail(`sofia-${tag}@example.com`))!.id;
-  return { app, call, dev, sofia, ana, desk, appId, consent, silent, exchange, claimsOf, answer, sofiaId, tag };
+  return { app, call, dev, sofia, ana, desk, appId, consent, shownVersion, silent, exchange, claimsOf, answer, sofiaId, tag };
 }
 
 describe('Signing in again without the window', () => {
@@ -379,6 +381,28 @@ describe('what a silent sign-in cannot reach (pass 25)', () => {
     // Allowed again in the window, it is remembered again.
     expect((await w.consent()).statusCode).toBe(200);
     expect(codeOf(await w.silent(w.sofia))).toBeTruthy();
+  });
+
+  it('refuses an approval of the app as it was before a change made while the window was open, and keeps nothing of it', async () => {
+    // The window opens and shows the app as it is.
+    const shown = await w.shownVersion();
+    // Meanwhile its builder changes it and it is opened again after review.
+    expect((await w.call('PUT', `/api/clinic-apps/${w.appId}`, w.dev, { name: 'Clinica Exemplu Schimbată', contact: `dev-${w.tag}@example.com`, redirect_uris: [BACK] })).statusCode).toBe(200);
+    expect((await w.call('POST', `/api/admin/clinic-apps/${w.appId}/decision`, w.desk, { decision: 'open' })).statusCode).toBe(200);
+    const before = await getAccountsStore().apps.grantOf(w.sofiaId, w.appId);
+    const inboxes = (await getAccountsStore().inboxes.list(w.sofiaId)).length;
+    // Allow, pressed on the window that showed the old app: refused, and nothing is written.
+    const late = await w.consent(['openid', 'email', 'visits'], shown);
+    expect([late.statusCode, late.json().code]).toEqual([409, 'changed']);
+    expect(await getAccountsStore().apps.grantOf(w.sofiaId, w.appId)).toEqual(before);
+    expect((await getAccountsStore().inboxes.list(w.sofiaId)).length).toBe(inboxes);
+    // Shown again, the app as it is now can be allowed, and that is what is remembered.
+    expect(await w.shownVersion()).toBeGreaterThan(shown);
+    expect((await w.consent()).statusCode).toBe(200);
+    expect((await getAccountsStore().apps.grantOf(w.sofiaId, w.appId))!.approved_version).toBe(await w.shownVersion());
+    // A request that names no version is the same as an old window.
+    const bare = await w.call('POST', '/api/oauth/consent', w.sofia, { client_id: w.appId, redirect_uri: BACK, scope: ['openid'], code_challenge: 'x'.repeat(43), code_challenge_method: 'S256' });
+    expect([bare.statusCode, bare.json().code]).toEqual([409, 'changed']);
   });
 
   it('ends what people allowed an app that is declined while it waits for review after a change, so opening it again brings none of it back (S-152)', async () => {

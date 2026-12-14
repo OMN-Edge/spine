@@ -43,6 +43,7 @@ export const RECORD_TABLES = [
   'source_files',
   'tags',
   'guide_marks',
+  'import_reports',
   'kept_files',
   'vault_files',
 ];
