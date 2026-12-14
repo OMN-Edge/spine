@@ -79,7 +79,7 @@ function line(t: T, tn: TN, i: ImportItem): string {
   const file = i.file ?? t('A file');
   const n = i.documents ?? 0;
   switch (i.outcome) {
-    case 'failed': return t('{file} could not be restored.', { file });
+    case 'failed': return t('{file} could not be restored. Try it again from its row below, or add the ZIP again.', { file });
     case 'repeated':
       return i.document !== undefined
         ? t('“{document}” in {file} is also in {also}: one copy was kept. Check that nothing is missing.', { document: i.document ?? t('A document'), file, also: i.also ?? t('another file of the ZIP') })

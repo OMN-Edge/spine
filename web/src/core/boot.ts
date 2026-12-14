@@ -21,6 +21,8 @@ import { newId } from '../crypto/keys';
 import { STARTER_TAGS } from 'spine-core/tags';
 import { ready as hashingReady, browserDigests } from './native/digests';
 import { useDigests } from 'spine-core/digest';
+import { useBuildStamp } from 'spine-core/build-stamp';
+import { BUILD_COMMIT, BUILD_VERSION } from '../build-info';
 
 import { resetStore } from 'spine-core/store/index';
 import type { Store } from 'spine-core/store/types';
@@ -83,6 +85,7 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
   useNativeTools(browserTools);
   useDigests(browserDigests);
   useFiles(browserFiles);
+  useBuildStamp({ version: BUILD_VERSION, commit: BUILD_COMMIT });
   useSettings(deviceSettings);
   const store = openDeviceStore();
   resetStore(store);

@@ -4,6 +4,7 @@ import { describeError } from '../failure.js';
 import { logger } from '../logger.js';
 import { scheduleLinkingAcross } from '../linking/index.js';
 import type { Manifest } from './manifest.js';
+import type { LeftEpisode, LeftLink } from './restore-again.js';
 
 /**
  * The links and episodes of an export, written once the files they join have been restored. A link names its documents by place in the
@@ -22,6 +23,9 @@ import type { Manifest } from './manifest.js';
  *    look at, never merged into theirs; one the export had turned down is left out then.
  * Then, where the archive held records before, the new documents are looked at for links to those it held (`scheduleLinkingAcross`): pairs no
  * model has judged, which costs a model call each new document with a candidate, as uploading it would.
+ *
+ * A file whose restore failed has no documents to name: the links and episodes that name one of its documents are handed back (`leftOver`), with
+ * their other ends as the documents they became, and kept with the file, so restoring it again later writes them (`restore-again.ts`).
  */
 export class LinkRestore {
   private waiting = 0;
@@ -31,6 +35,8 @@ export class LinkRestore {
   private readonly ids = new Map<string, string>();
   /** Documents of the export already held here, by place: their ids are the archive's. */
   private readonly held = new Set<string>();
+  /** The files whose restore failed. */
+  private readonly failed = new Set<number>();
 
   constructor(
     private readonly userId: string,
@@ -38,6 +44,8 @@ export class LinkRestore {
     private readonly episodes: Manifest['episodes'] = [],
     /** Whether the archive held records before this import: only then are the new documents looked at for links to the old. */
     private readonly intoRecords = false,
+    /** What of the links and episodes names a document of a file that failed, once they are written. */
+    private readonly leftOver: (fileIndex: number, links: LeftLink[], episodes: LeftEpisode[]) => void = () => {},
   ) {}
 
   /** A file is being restored, and will say when it is done. */
@@ -53,6 +61,7 @@ export class LinkRestore {
   finished(fileIndex: number, documentIds: Array<string | null> | null): void {
     if (this.answered.has(fileIndex)) return;
     this.answered.add(fileIndex);
+    if (documentIds === null) this.failed.add(fileIndex);
     documentIds?.forEach((id, document) => { if (id && !this.held.has(`${fileIndex}:${document}`)) this.ids.set(`${fileIndex}:${document}`, id); });
     this.waiting -= 1;
     this.run();
@@ -90,7 +99,8 @@ export class LinkRestore {
     const theirs = await store.episodes.list(this.userId);
     const inOne = new Set((await store.episodes.heldDocuments(this.userId)).map(m => m.document_id));
     const sameAs = new Set(theirs.map(e => [...e.document_ids].sort().join('|')));
-    for (const e of episodes) {
+    const made = new Map<number, string>();
+    for (const [index, e] of episodes.entries()) {
       const named = e.documents.flatMap(d => (idOf(d) ? [idOf(d)!] : []));
       const free = named.filter(id => !inOne.has(id));
       const met = free.length < named.length;
@@ -101,11 +111,28 @@ export class LinkRestore {
         : { title: e.title, state: e.state, source: e.source };
       if (!restored) continue;
       try {
-        await store.episodes.create(this.userId, { id: uuidv4(), ...restored, documentIds: free }, now);
+        const id = uuidv4();
+        await store.episodes.create(this.userId, { id, ...restored, documentIds: free }, now);
+        made.set(index, id);
         for (const id of free) inOne.add(id);
       } catch (err) {
         logger.warn('an episode from an export could not be restored', { error: describeError(err) });
       }
+    }
+
+    for (const f of this.failed) {
+      // A document of the failed file the archive already held is named by the archive's own (it is not made again when the file is restored).
+      const endOf = (e: { file: number; document: number }) => (e.file === f && !isHeld(e) ? { document: e.document } : idOf(e) ? { id: idOf(e)! } : null);
+      const left = links.flatMap(l => {
+        if (l.from.file !== f && l.to.file !== f) return [];
+        const from = endOf(l.from); const to = endOf(l.to);
+        return from && to ? [{ ...l, from, to }] : [];
+      });
+      const theirs = episodes.flatMap((e, index) => {
+        const documents = e.documents.filter(d => d.file === f).map(d => d.document);
+        return documents.length > 0 ? [{ id: made.get(index) ?? null, title: e.title, state: e.state, source: e.source, documents }] : [];
+      });
+      this.leftOver(f, left, theirs);
     }
 
     if (this.intoRecords) {

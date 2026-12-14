@@ -204,6 +204,8 @@ export interface UploadSummary {
   /** Its documents are being read now (the grouping was confirmed), and how far that is. */
   reading_now?: boolean;
   reading_progress?: { read: number; documents: number } | null;
+  /** A restore from an export that failed, which can be run again from what the export said of the file, with no model. */
+  restorable?: boolean;
 }
 
 /** The analysis of a mixed upload, while it runs (`regroup/jobs.ts`). */

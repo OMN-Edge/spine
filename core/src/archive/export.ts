@@ -1,4 +1,5 @@
 import { storedClinicRecord } from '../clinic-record.js';
+import { buildStamp } from '../build-stamp.js';
 import { fileSystem } from '../files.js';
 import { newZip } from './zip-write.js';
 import { sha256, sha256Hex } from '../digest.js';
@@ -229,7 +230,7 @@ export async function exportDocument(userId: string, documentId: string): Promis
     pages: await Promise.all(pages.map(async (p, i) => pageEntry(store, userId, { ...p, hidden: false }, i + 1, i + 1, false))),
     documents: [read],
   };
-  const manifest: Manifest = { format: EXPORT_FORMAT, version: EXPORT_VERSION, exported_at: new Date().toISOString(), kind: 'document', files: [entry], links: [], episodes: [],
+  const manifest: Manifest = { format: EXPORT_FORMAT, version: EXPORT_VERSION, exported_at: new Date().toISOString(), made_by: buildStamp(), kind: 'document', files: [entry], links: [], episodes: [],
     people: (read.doctors.length > 0 ? named : []).map(d => ({ name: d.name, specialty: d.specialty, clinic: d.clinic, license_code: d.license_code })), tags: [], test_aliases: [], decisions: [],
     term_translations: [], person: null,
   };
@@ -313,7 +314,7 @@ export async function exportArchive(userId: string): Promise<ExportZip | 'empty'
     const documents = e.document_ids.flatMap(id => (placed.get(id) ? [placed.get(id)!] : []));
     return documents.length > 0 ? [{ title: e.title, state: e.state, source: e.source, documents }] : [];
   });
-  const manifest: Manifest = { format: EXPORT_FORMAT, version: EXPORT_VERSION, exported_at: new Date().toISOString(), kind: 'archive', files: entries, links, episodes,
+  const manifest: Manifest = { format: EXPORT_FORMAT, version: EXPORT_VERSION, exported_at: new Date().toISOString(), made_by: buildStamp(), kind: 'archive', files: entries, links, episodes,
     people: directory.people, tags: directory.tags, test_aliases: directory.test_aliases, decisions: directory.decisions,
     term_translations: await termTranslationsOf(store, userId),
     // Whose records these are, so a restore into another person's records is asked about first; none where the profile has no name.

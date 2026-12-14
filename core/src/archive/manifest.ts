@@ -198,6 +198,8 @@ export const manifestSchema = z.object({
   format: z.literal(EXPORT_FORMAT),
   version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
   exported_at: text(40),
+  /** The build of Spine that made it (`build-stamp.ts`): for tracing a file that will not restore, never for deciding how it is read, which `version` alone does. Absent from earlier exports; one that does not read as a build is dropped. */
+  made_by: z.object({ version: text(40), commit: text(80) }).nullable().catch(null).default(null),
   /** One document, trimmed to its own pages, or a person's whole archive. Informational: import treats both alike. */
   kind: z.enum(['document', 'archive']),
   files: z.array(file).min(1).max(20_000),
@@ -231,6 +233,9 @@ export const manifestSchema = z.object({
   if (manifest.episodes.some(e => e.documents.some(d => !there(d)))) ctx.addIssue({ code: 'custom', message: 'an episode names a document that is not in the export' });
   if (manifest.links.some(l => !there(l.from) || !there(l.to))) ctx.addIssue({ code: 'custom', message: 'a link names a document that is not in the export' });
 });
+
+/** The parts of a manifest a restore kept for later reads again (`restore-again.ts`). */
+export const manifestParts = { file, link, episode };
 
 export type Manifest = z.infer<typeof manifestSchema>;
 export type ManifestFile = z.infer<typeof file>;

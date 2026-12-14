@@ -3788,7 +3788,7 @@
  "Seen: take this away": "Gesehen: ausblenden",
  "Show what was left out or needs a look (1)|Show what was left out or needs a look ({n})": "Zeigen, was ausgelassen wurde oder geprüft werden sollte (1)|Zeigen, was ausgelassen wurde oder geprüft werden sollte ({n})",
  "another file of the ZIP": "einer anderen Datei des ZIP",
- "{file} could not be restored.": "{file} konnte nicht wiederhergestellt werden.",
+ "{file} could not be restored. Try it again from its row below, or add the ZIP again.": "{file} konnte nicht wiederhergestellt werden. Versuchen Sie es erneut über seine Zeile unten, oder fügen Sie das ZIP noch einmal hinzu.",
  "{file} is already in your archive.": "{file} ist bereits in Ihrem Archiv.",
  "{file} is the same file as {also}: it was left out. Check that nothing is missing.": "{file} ist dieselbe Datei wie {also}: Sie wurde ausgelassen. Prüfen Sie, ob nichts fehlt.",
  "{file} was not added.": "{file} wurde nicht hinzugefügt.",
@@ -3809,5 +3809,8 @@
  "{name}: nothing was added.": "{name}: Es wurde nichts hinzugefügt.",
  "{name} could not be opened as a ZIP: it may be damaged. Make the ZIP again and add it here.": "{name} konnte nicht als ZIP geöffnet werden: Es ist vielleicht beschädigt. Erstellen Sie das ZIP neu und fügen Sie es hier hinzu.",
  "{name} looks like a Spine export, but its contents are not valid. Export it again from Spine and add the new ZIP.": "{name} sieht wie ein Spine-Export aus, aber der Inhalt ist nicht gültig. Exportieren Sie erneut aus Spine und fügen Sie das neue ZIP hinzu.",
- "One file could not be restored.|{n} files could not be restored.": "Eine Datei konnte nicht wiederhergestellt werden.|{n} Dateien konnten nicht wiederhergestellt werden."
+ "One file could not be restored.|{n} files could not be restored.": "Eine Datei konnte nicht wiederhergestellt werden.|{n} Dateien konnten nicht wiederhergestellt werden.",
+ "Could not be restored": "Konnte nicht wiederhergestellt werden",
+ "Restore again": "Erneut wiederherstellen",
+ "Nothing is lost: Spine kept what your export holds for this file, so it can be restored again without AI and without the ZIP.": "Nichts geht verloren: Spine hat aufbewahrt, was Ihr Export zu dieser Datei enthält, sodass sie ohne KI und ohne das ZIP erneut wiederhergestellt werden kann."
 }

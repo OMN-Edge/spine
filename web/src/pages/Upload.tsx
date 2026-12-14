@@ -93,6 +93,8 @@ interface JobState {
   groupingConfirmed?: boolean;
   /** Its documents are being read, after which the grouping is confirmed (a one-page upload is read without asking). */
   reading?: boolean;
+  /** Its restore from an export failed and can be run again from what the export said of it, with no model ("Restore again"). */
+  restorable?: boolean;
   /** How many of its documents have been read, while they are being read. */
   readingProgress?: { read: number; documents: number } | null;
   /** It, or documents of it, wait for the reading service and are read by themselves later. */
@@ -119,6 +121,7 @@ export function fromHistory(upload: UploadSummary): JobState {
     // Drawn just after the grouping was confirmed, it is being read: not a question, and not asked again while the first poll is on its way.
     reading: !!upload.reading_now,
     readingProgress: upload.reading_progress ?? null,
+    restorable: !!upload.restorable,
   };
 }
 
@@ -163,6 +166,7 @@ const FAILURE_TEXT = {
   fair_use: msg('Reading is paused on this account. This file is kept. Write to us and we will look at it.'),
   service: msg('The reading service could not be reached. Try again in a moment.'),
   other: msg('This upload could not be read. Try again in a moment.'),
+  restore: msg('Nothing is lost: Spine kept what your export holds for this file, so it can be restored again without AI and without the ZIP.'),
 } as const;
 
 /** The pages of a document, or nothing for one of a single page, which "page 1" says nothing about. */
@@ -204,7 +208,7 @@ function stateText(job: JobState, { t }: I18n): string {
     case 'unread': return t('Could not be read');
     case 'read': return t('Read');
     case 'empty': return job.hiddenDocuments ? t('All documents hidden') : t('No documents found');
-    case 'failed': return t('Could not be read');
+    case 'failed': return job.restorable ? t('Could not be restored') : t('Could not be read');
     case 'duplicate': return t('Already in your archive');
   }
 }
@@ -248,7 +252,7 @@ export function UploadRow({ job, trial, anchor, onRetry, onReadAgain, onDeleted 
         </div>
       ) : state === 'failed' ? (
         <p role="status" className="mt-1 text-xs text-red-700">
-          <span className="font-medium">{stateText(job, i18n)}:</span> {t(FAILURE_TEXT[kind === 'allowance' && trial ? 'trial_allowance' : kind])}
+          <span className="font-medium">{stateText(job, i18n)}:</span> {t(FAILURE_TEXT[kind === 'allowance' && trial ? 'trial_allowance' : job.restorable && kind !== 'plan' ? 'restore' : kind])}
           {/* A plan that keeps no more pages, or whose reading is used up: the plan that gives more, and what it costs now, in one press. */}
           {(kind === 'plan' || kind === 'allowance') && <> <button type="button" onClick={() => requestUpgrade({ need: kind === 'plan' ? 'pages' : 'reading' })} className="font-medium underline">{t('See the plan that gives more')}</button></>}
         </p>
@@ -280,7 +284,7 @@ export function UploadRow({ job, trial, anchor, onRetry, onReadAgain, onDeleted 
 
       {state !== 'preparing' && (
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-          {state === 'failed' && <button type="button" onClick={onRetry} className="text-brand-600 hover:underline">{t('Try again')}</button>}
+          {state === 'failed' && <button type="button" onClick={onRetry} className="text-brand-600 hover:underline">{job.restorable ? t('Restore again') : t('Try again')}</button>}
           {listable && job.documents.length === 1 && documentIsReady(job.documents[0], job) && (
             <Link to={`/documents/${job.documents[0].id}`} className="text-brand-600 hover:underline">{t('View document')}</Link>
           )}
@@ -394,7 +398,7 @@ export default function Upload() {
     const interval = setInterval(async () => {
       try {
         const s = await api.sourceFiles.status(fileId);
-        update(key, { status: s.status, progress: s.progress, step: s.step, error: s.error, documents: s.documents ?? [], ...(s.page_count ? { pages: s.page_count } : {}), ...(s.original_filename ? { name: s.original_filename } : {}), groupingConfirmed: s.grouping_confirmed ?? true, reading: !!s.reading, readingProgress: s.reading_progress ?? null, waiting: s.waiting ?? null });
+        update(key, { status: s.status, progress: s.progress, step: s.step, error: s.error, documents: s.documents ?? [], ...(s.page_count ? { pages: s.page_count } : {}), ...(s.original_filename ? { name: s.original_filename } : {}), groupingConfirmed: s.grouping_confirmed ?? true, reading: !!s.reading, readingProgress: s.reading_progress ?? null, waiting: s.waiting ?? null, restorable: !!s.restorable });
         // Followed until the documents have been read too, so a grouping confirmed by that is not left asking; and while it waits for the
         // reading service, so the row changes when that is over.
         const open = openWhenRead.current === fileId ? documentToOpen(s) : null;
@@ -410,7 +414,7 @@ export default function Upload() {
   const retry = useCallback(async (job: JobState) => {
     try {
       await api.sourceFiles.retry(job.fileId);
-      update(job.key, { status: 'processing', progress: 0, step: 'queued', error: undefined });
+      update(job.key, { status: 'processing', progress: 0, step: 'queued', error: undefined, restorable: false });
       pollStatus(job.key, job.fileId);
     } catch (err) {
       update(job.key, { error: err instanceof Error ? err.message : t('Could not try again') });

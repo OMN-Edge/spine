@@ -416,6 +416,15 @@ CREATE TABLE IF NOT EXISTS import_reports (
   seen_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_import_reports_user ON import_reports(user_id, seen_at, created_at);
+-- What an export said of one of its files (archive/restore-again.ts, JSON), kept from the import until the file is restored: a restore that fails can be
+-- run again from it, with no model and without the zip. Removed when the restore ends well or the upload is deleted. Kept with the records so another
+-- device can restore it too; never in a share, not exported.
+CREATE TABLE IF NOT EXISTS export_restores (
+  source_file_id TEXT PRIMARY KEY REFERENCES source_files(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  description TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS guide_marks (
   user_id TEXT NOT NULL REFERENCES users(id),
   key TEXT NOT NULL,

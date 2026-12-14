@@ -36,7 +36,7 @@ describe('the report of a zip on the Upload page', () => {
     expect(closed).toContain('amber-50');
     const lines = [...draw([report({ items })], true).matchAll(/<li[^>]*>(.*?)<\/li>/g)].map(m => text(m[1]!).trim());
     expect(lines).toEqual([
-      'Reteta.pdf could not be restored.',
+      'Reteta.pdf could not be restored. Try it again from its row below, or add the ZIP again.',
       'Analize (copie).pdf is the same file as Analize.pdf: it was left out. Check that nothing is missing.',
       '“Hemoleucogramă” in Analize scanat.pdf is also in Analize.pdf: one copy was kept. Check that nothing is missing.',
       'poza.heic was not added: it is not a document Spine reads.',

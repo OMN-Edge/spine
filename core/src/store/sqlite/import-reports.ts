@@ -45,5 +45,19 @@ export function importReportRepository(db: Database): ImportReportRepository {
       const summary = { ...report.summary, restored: Number(report.summary.restored ?? 0) - failed, failed: Number(report.summary.failed ?? 0) + failed };
       rewrite.run(JSON.stringify(summary), JSON.stringify(items), id, owner(userId));
     },
+    async fileRestored(userId, id, at) {
+      const row = one.get(id, owner(userId)) as Record<string, unknown> | undefined;
+      if (!row) return;
+      const report = asReport(row);
+      let restored = 0;
+      const items = report.items.map(i => {
+        if (i.at !== at || i.outcome !== 'failed') return i;
+        restored += i.documents ?? 0;
+        return { ...i, outcome: 'restored' as const };
+      });
+      if (items.every((i, n) => i === report.items[n])) return;
+      const summary = { ...report.summary, restored: Number(report.summary.restored ?? 0) + restored, failed: Math.max(0, Number(report.summary.failed ?? 0) - restored) };
+      rewrite.run(JSON.stringify(summary), JSON.stringify(items), id, owner(userId));
+    },
   };
 }

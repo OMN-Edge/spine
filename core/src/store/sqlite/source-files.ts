@@ -56,8 +56,10 @@ export function sourceFileRepository(db: Database): SourceFileRepository {
     return removed;
   });
   const deleteUpload = db.prepare('DELETE FROM source_files WHERE id = ? AND user_id = ?');
+  const deleteRestore = db.prepare('DELETE FROM export_restores WHERE source_file_id = ? AND user_id = ?');
   const remove = db.transaction((userId: string, id: string) => {
     clearDerived(userId, id);
+    deleteRestore.run(id, userId);
     return deleteUpload.run(id, userId).changes > 0;
   });
 
