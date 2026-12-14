@@ -83,9 +83,9 @@ describe('the packages', () => {
   });
 
   it('the server does not import the web app', () => {
-    // Two tests drive web code from the server's side (the device's router against the same routes, and the WebAssembly driver);
-    // nothing the server runs may.
-    const allowed = new Set(['server/src/__tests__/local-app.test.ts']);
+    // Two tests drive web code from the server's side: the device's router against the same routes, and the device's own opening of what the
+    // released client package for clinic apps sealed (spine-client.test.ts). Nothing the server runs may.
+    const allowed = new Set(['server/src/__tests__/local-app.test.ts', 'server/src/__tests__/spine-client.test.ts']);
     const offenders: string[] = [];
     for (const file of walk(path.join(repo, 'server/src'))) {
       const rel = path.relative(repo, file);

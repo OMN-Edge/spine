@@ -5,10 +5,12 @@ import { action } from './buttons';
 import type { KeptFileView } from '../api/records';
 import { TooLargeToGather } from '../kept-download';
 import { continueSaving, decline, downloadFile, removeKept, takeIn, useKeptFiles } from '../kept-files';
+import { canOpen } from '../kept-scan';
+import KeptScan from './KeptScan';
 
 /**
  * The large files a clinic sent with a visit (docs/integrations.md, "A large file in a visit"): offered, to take in or decline; being saved, a piece at a
- * time; and kept, to download or remove. Nothing here reads a file or shows what is in it: a scan is kept as it came.
+ * time; and kept, to download or remove. A scan in scan-kit's packed form can also be looked at (KeptScan), as it was saved; nothing else here reads a file.
  */
 export default function KeptFiles() {
   const { t } = useI18n();
@@ -24,7 +26,7 @@ export default function KeptFiles() {
   return (
     <section className="mt-8" aria-labelledby="kept-files-title">
       <h2 id="kept-files-title" className="font-display text-xl text-gray-900">{t('Large files kept as they are')}</h2>
-      <p className="mt-1 text-sm text-gray-600">{t('A clinic sent these with a visit. Nothing reads them: they are kept as they came, and you can download them.')}</p>
+      <p className="mt-1 text-sm text-gray-600">{t('A clinic sent these with a visit. They are kept as they came: no AI reads them. You can download them, and look at a scan here.')}</p>
       <ul className="mt-3 space-y-3">
         {files.map(f => <KeptRow key={f.id} file={f} progress={progress(f.id)} failure={failure(f.id)} />)}
       </ul>
@@ -38,6 +40,7 @@ function KeptRow({ file, progress, failure }: { file: KeptFileView; progress: { 
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [looking, setLooking] = useState(false);
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     setProblem(null);
@@ -88,10 +91,12 @@ function KeptRow({ file, progress, failure }: { file: KeptFileView; progress: { 
       )}
       {file.state === 'ready' && (
         <div className="mt-3 flex flex-wrap gap-2">
-          <button type="button" disabled={busy} onClick={() => void run(() => downloadFile(file))} className={action({ size: 'sm' })}>{busy ? t('Preparing…') : t('Download')}</button>
+          {canOpen(file) && <button type="button" onClick={() => setLooking(true)} className={action({ size: 'sm' })}>{t('Look at the scan')}</button>}
+          <button type="button" disabled={busy} onClick={() => void run(() => downloadFile(file))} className={action({ kind: canOpen(file) ? 'outlined' : 'filled', size: 'sm' })}>{busy ? t('Preparing…') : t('Download')}</button>
           <RemoveControls />
         </div>
       )}
+      {looking && <KeptScan file={file} onClose={() => setLooking(false)} />}
       {failure === 'not_as_said' && <p role="alert" className="mt-2 text-sm text-red-700">{t('This file is not what the clinic said it was, so it was not kept.')}</p>}
       {failure === 'gone' && <p role="alert" className="mt-2 text-sm text-red-700">{t('The clinic’s copy of this file is no longer there, so it was not kept.')}</p>}
       {failure === 'failed' && <p role="alert" className="mt-2 text-sm text-red-700">{t('It could not be taken in now. Try again.')}</p>}

@@ -3771,7 +3771,7 @@
  "Earlier versions of this visit": "Versions précédentes de cette visite",
  "The clinic corrected this visit: the versions it replaced are kept here.": "La clinique a corrigé cette visite : les versions remplacées sont conservées ici.",
  "Large files kept as they are": "Gros fichiers conservés tels quels",
- "A clinic sent these with a visit. Nothing reads them: they are kept as they came, and you can download them.": "Une clinique les a envoyés avec une visite. Rien ne les lit : ils sont conservés tels quels et vous pouvez les télécharger.",
+ "A clinic sent these with a visit. They are kept as they came: no AI reads them. You can download them, and look at a scan here.": "Un cabinet vous les a envoyés avec une visite. Ils sont gardés tels qu’ils sont arrivés : aucune IA ne les lit. Vous pouvez les télécharger, et regarder un scanner ici.",
  "Taking it in uses {size} of your storage, like any file you keep.": "Le prendre en charge utilise {size} de votre espace de stockage, comme tout fichier conservé.",
  "Take it in": "Le prendre",
  "Saving… {done} of {total} parts": "Enregistrement… {done} sur {total} parties",
@@ -3812,5 +3812,15 @@
  "One file could not be restored.|{n} files could not be restored.": "Un fichier n’a pas pu être restauré.|{n} fichiers n’ont pas pu être restaurés.",
  "Could not be restored": "N’a pas pu être restauré",
  "Restore again": "Restaurer à nouveau",
- "Nothing is lost: Spine kept what your export holds for this file, so it can be restored again without AI and without the ZIP.": "Rien n’est perdu : Spine a gardé ce que votre export contient pour ce fichier, il peut donc être restauré à nouveau sans IA et sans le ZIP."
+ "Nothing is lost: Spine kept what your export holds for this file, so it can be restored again without AI and without the ZIP.": "Rien n’est perdu : Spine a gardé ce que votre export contient pour ce fichier, il peut donc être restauré à nouveau sans IA et sans le ZIP.",
+ "Look at the scan": "Regarder le scanner",
+ "Opening the scan…": "Ouverture du scanner…",
+ "This scan cannot be shown here. You can still download it.": "Ce scanner ne peut pas être affiché ici. Vous pouvez toujours le télécharger.",
+ "Image {n} of {of}": "Image {n} sur {of}",
+ "Previous image": "Image précédente",
+ "Next image": "Image suivante",
+ "Image in the scan": "Image du scanner",
+ "This image cannot be shown.": "Cette image ne peut pas être affichée.",
+ "The images as the clinic saved them, one after another. Nothing here measures or changes them, and it is not a tool for diagnosis.": "Les images telles que le cabinet les a enregistrées, l’une après l’autre. Rien ici ne les mesure ni ne les modifie, et ce n’est pas un outil de diagnostic.",
+ "For JavaScript and TypeScript, in Node or the browser: spine-client does the app’s side of both guides, from signing people in to sealed records and large files. Spine runs its released version against itself on every change.": "Pour JavaScript et TypeScript, dans Node ou le navigateur : spine-client fait la part de l’application dans les deux guides, de la connexion des personnes aux dossiers scellés et aux gros fichiers. Spine fait tourner sa version publiée contre lui-même à chaque changement."
 }

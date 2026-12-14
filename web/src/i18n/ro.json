@@ -3771,7 +3771,7 @@
  "Earlier versions of this visit": "Versiuni anterioare ale acestei vizite",
  "The clinic corrected this visit: the versions it replaced are kept here.": "Clinica a corectat această vizită: versiunile înlocuite sunt păstrate aici.",
  "Large files kept as they are": "Fișiere mari păstrate așa cum au venit",
- "A clinic sent these with a visit. Nothing reads them: they are kept as they came, and you can download them.": "O clinică le-a trimis odată cu o vizită. Nimic nu le citește: sunt păstrate așa cum au venit și le poți descărca.",
+ "A clinic sent these with a visit. They are kept as they came: no AI reads them. You can download them, and look at a scan here.": "Un cabinet le-a trimis cu o vizită. Sunt păstrate cum au venit: niciun AI nu le citește. Le poți descărca, iar o tomografie o poți vedea aici.",
  "Taking it in uses {size} of your storage, like any file you keep.": "Preluarea ocupă {size} din spațiul tău de stocare, ca orice fișier păstrat.",
  "Take it in": "Preia-l",
  "Saving… {done} of {total} parts": "Se salvează… {done} din {total} părți",
@@ -3812,5 +3812,15 @@
  "One file could not be restored.|{n} files could not be restored.": "Un fișier nu a putut fi restaurat.|{n} fișiere nu au putut fi restaurate.|{n} de fișiere nu au putut fi restaurate.",
  "Could not be restored": "Nu a putut fi restaurat",
  "Restore again": "Restaurează din nou",
- "Nothing is lost: Spine kept what your export holds for this file, so it can be restored again without AI and without the ZIP.": "Nu s-a pierdut nimic: Spine a păstrat ce conține exportul tău pentru acest fișier, așa că poate fi restaurat din nou fără AI și fără arhiva ZIP."
+ "Nothing is lost: Spine kept what your export holds for this file, so it can be restored again without AI and without the ZIP.": "Nu s-a pierdut nimic: Spine a păstrat ce conține exportul tău pentru acest fișier, așa că poate fi restaurat din nou fără AI și fără arhiva ZIP.",
+ "Look at the scan": "Vezi tomografia",
+ "Opening the scan…": "Se deschide tomografia…",
+ "This scan cannot be shown here. You can still download it.": "Tomografia aceasta nu poate fi arătată aici. O poți descărca în continuare.",
+ "Image {n} of {of}": "Imaginea {n} din {of}",
+ "Previous image": "Imaginea anterioară",
+ "Next image": "Imaginea următoare",
+ "Image in the scan": "Imaginea din tomografie",
+ "This image cannot be shown.": "Imaginea aceasta nu poate fi arătată.",
+ "The images as the clinic saved them, one after another. Nothing here measures or changes them, and it is not a tool for diagnosis.": "Imaginile așa cum le-a salvat cabinetul, una după alta. Nimic de aici nu le măsoară și nu le schimbă, și nu este un instrument de diagnostic.",
+ "For JavaScript and TypeScript, in Node or the browser: spine-client does the app’s side of both guides, from signing people in to sealed records and large files. Spine runs its released version against itself on every change.": "Pentru JavaScript și TypeScript, în Node sau în browser: spine-client face partea aplicației din ambele ghiduri, de la autentificarea oamenilor la documentele sigilate ale cabinetului și fișierele mari. Spine își rulează versiunea publicată la fiecare schimbare."
 }
