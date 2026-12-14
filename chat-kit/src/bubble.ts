@@ -1,16 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useChatKit, type BubblePlace } from './settings.js';
 
-/** Where the assistant's button rests on a phone: against the left or the right edge, so far up from the bottom (in CSS pixels). */
-export interface BubblePlace { side: 'left' | 'right'; bottom: number }
-
-/** Where it rests until it is moved: the right edge, above the phone's bottom bar (the class `bottom-24` it had before it could be moved). */
-export const BUBBLE_HOME: BubblePlace = { side: 'right', bottom: 96 };
-/** Its gap to the edge it rests on (`right-5`), and the room kept for the page's header at the top. */
+/** Its gap to the edge it rests on, and the room kept for the page's header at the top. */
 const EDGE = 20;
 const HEADER = 72;
 /** How far a finger moves before a press is a drag, not a tap. */
 export const DRAG_SLOP = 6;
-const KEY = 'spine.chat-bubble';
 
 /**
  * Where the button goes when it is let go at (x, y), its centre, on a screen this wide and high: to the nearer side, at that height, kept off
@@ -21,15 +16,8 @@ export function snapBubble(x: number, y: number, width: number, height: number, 
   return { side: x < width / 2 ? 'left' : 'right', bottom: Math.max(16, Math.min(bottom, height - HEADER - size)) };
 }
 
-/**
- * Where it rests on a page until it is moved: the plans have their buttons down the right edge ("Choose Family" was under it), so there it
- * starts at the left.
- */
-export const bubbleHome = (pathname: string): BubblePlace => (pathname === '/plans' ? { ...BUBBLE_HOME, side: 'left' } : BUBBLE_HOME);
-/** The pages it is not shown on, on a phone: paying is one column of fields with its button at the foot, and nothing there is asked of the records. */
-export const bubbleHidden = (pathname: string): boolean => pathname === '/checkout' || pathname.startsWith('/checkout/');
-/** The classes that put it out of the way on a phone. */
-export const STEPPED_ASIDE = 'max-sm:pointer-events-none max-sm:translate-y-24 max-sm:opacity-0';
+/** The class that puts the button out of the way on a phone (style.css). */
+export const STEPPED_ASIDE = 'ck-aside';
 /** After the page moved from `last` to `y`: whether it steps aside (read downwards, past the top) or comes back (read upwards); null for a move too small to tell. */
 export const tuckAfter = (last: number, y: number): boolean | null => (Math.abs(y - last) < 8 ? null : y > last && y > 80);
 /** Whether it is out of the way now: it steps aside while the page is read downwards, so it never rests on a card's text, and scrolling up brings it back. */
@@ -51,21 +39,22 @@ export function useTuckedWhileReading(): boolean {
 }
 
 /** The place the person moved it to on this device, if they did (and the store can be read): it holds on every page. */
-export function movedBubble(): BubblePlace | null {
+export function movedBubble(key: string): BubblePlace | null {
   try {
-    const kept = JSON.parse(localStorage.getItem(KEY) ?? 'null') as BubblePlace | null;
+    const kept = JSON.parse(localStorage.getItem(key) ?? 'null') as BubblePlace | null;
     if (kept && (kept.side === 'left' || kept.side === 'right') && Number.isFinite(kept.bottom)) return kept;
   } catch { /* the home place */ }
   return null;
 }
 
 /**
- * The assistant's button on a phone, moved like a chat bubble: dragged anywhere with a finger, it settles against the nearer edge where it
+ * The chat's button on a phone, moved like a chat bubble: dragged anywhere with a finger, it settles against the nearer edge where it
  * was let go, and stays there on this device. A press that does not move is a tap and opens the panel; one that moved does not.
  */
 export function useBubble(phone: boolean, pathname: string) {
+  const { storageKey, bubbleHome } = useChatKit();
   // Where the person put it holds on every page; until they have, each page has its own home.
-  const [moved, setMoved] = useState<BubblePlace | null>(movedBubble);
+  const [moved, setMoved] = useState<BubblePlace | null>(() => movedBubble(storageKey));
   const place = moved ?? bubbleHome(pathname);
   const [held, setHeld] = useState<{ x: number; y: number } | null>(null);
   const start = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
@@ -92,7 +81,7 @@ export function useBubble(phone: boolean, pathname: string) {
     const next = snapBubble(e.clientX, e.clientY, window.innerWidth, window.innerHeight, size);
     setHeld(null);
     setMoved(next);
-    try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* kept for this visit only */ }
+    try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* kept for this visit only */ }
   };
   /** Whether the click that follows a drag is to be ignored (it is read once). */
   const wasDrag = () => { const was = justDragged.current; justDragged.current = false; return was; };

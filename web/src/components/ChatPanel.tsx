@@ -18,8 +18,8 @@ import { routeFiles } from '../scan/route';
 import { useGuide } from '../guide';
 import { suggestionsFor } from '../chat-suggestions';
 import { HELP_TOPICS, START_TOPICS } from 'spine-core/help';
-import { bubbleHidden, STEPPED_ASIDE } from './chat-bubble';
-import { askBox, askText, ChatButton, ChatFrame, Icon, iconButton, ICONS, saysThePage, SendButton, sendsOn, Thinking, useChatFrame, UserBubble, useGrowingBox, useSteppedAside } from './chat-frame';
+import { askBox, askText, ChatButton, ChatFrame, Icon, iconButton, ICONS, SendButton, sendsOn, STEPPED_ASIDE, Thinking, useChatFrame, UserBubble, useGrowingBox, useSteppedAside } from 'chat-kit';
+import { bubbleHidden, saysThePage } from './spine-chat';
 import ShowMe from './ShowMe';
 import AnswerSources, { alsoRead, chipClass, numbered, numberOf, oneCitationEach, sourceFor, useSourceName } from './AnswerSources';
 import { supportContext, useSupport } from './support/useSupport';
@@ -206,7 +206,7 @@ export default function ChatPanel() {
   const icon = (d: string) => <Icon d={d} />;
 
   return (
-    <ChatFrame frame={frame} top="sm:top-[4.25rem]" aria-label={t('Ask your records')}
+    <ChatFrame frame={frame} top="4.25rem" aria-label={t('Ask your records')}
       onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
       onDragLeave={e => { if (e.currentTarget === e.target) setDragging(false); }}
       onDrop={e => { if (e.dataTransfer.files.length > 0) { e.preventDefault(); addFiles(e.dataTransfer.files); } setDragging(false); }}

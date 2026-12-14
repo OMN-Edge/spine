@@ -1,4 +1,4 @@
-/** Markdown lines into paragraphs and lists, for `Markdown.tsx`. Pure, so it can be checked on its own. */
+/** Markdown lines into paragraphs and lists, for `markdown.tsx`. Pure, so it can be checked on its own. */
 export type Block =
   | { kind: 'p'; text: string }
   | { kind: 'ul' | 'ol'; items: Array<{ text: string; indent: number }> }

@@ -232,6 +232,32 @@ describe('S15 — billing is a service of its own that imports nothing of Spine\
   });
 });
 
+describe('S17 — the chat is a package of its own that imports nothing of Spine\u2019s', () => {
+  it('imports only its own files and React, tests included (its runner, React\u2019s server renderer and Node\u2019s built-ins aside), so it can be taken out of the repository as it is', () => {
+    const offenders: string[] = [];
+    for (const file of walk(path.join(repo, 'chat-kit', 'src'))) {
+      for (const spec of specifiers(file)) {
+        if (isRelative(spec)) { if (!target(file, spec).startsWith('chat-kit/src/')) offenders.push(`${rel(file)} -> ${spec}`); continue; }
+        if (isTest(file) && (['vitest', 'react-dom'].includes(packageOf(spec)) || BUILTINS.has(spec))) continue;
+        if (packageOf(spec) !== 'react') offenders.push(`${rel(file)} -> ${spec}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('is built before the web app, declared by it, and reached by its name alone, never by a path into it', () => {
+    const root = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8')) as { workspaces: string[]; scripts: Record<string, string> };
+    expect(root.workspaces).toContain('chat-kit');
+    expect(root.scripts['build:libs']).toContain('build:chat');
+    expect(root.scripts['build:web']).toMatch(/build:chat.*spine-web/);
+    expect(root.scripts.build).toMatch(/build:chat.*spine-web/);
+    const web = JSON.parse(fs.readFileSync(path.join(repo, 'web/package.json'), 'utf8')) as { dependencies: Record<string, string> };
+    expect(Object.keys(web.dependencies)).toContain('chat-kit');
+    const reaching = walk(path.join(repo, 'web', 'src')).flatMap(file => specifiers(file).filter(s => /chat-kit\/src|\.\.\/chat-kit/.test(s)).map(s => `${rel(file)} -> ${s}`));
+    expect(reaching).toEqual([]);
+  });
+});
+
 describe('S16 — Spine reaches billing through its client alone', () => {
   /** Where Spine keeps its side of billing: the client, the events it reacts to, its copy of the subscriptions, and (while billing runs in this process) the store billing is given. */
   const SIDE = 'server/src/billing/';

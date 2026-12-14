@@ -7,17 +7,19 @@ FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:de170b39439eb0e5a344
 # better-sqlite3 compiles when no prebuilt binary fits the platform
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-# core, billing-client, billing-service, server and web are npm workspaces: one lockfile at the root, one install, and core and billing are built before the server
+# core, billing-client, billing-service, chat-kit, server and web are npm workspaces: one lockfile at the root, one install, and core and billing are built before the server, chat-kit before the web app
 COPY package.json package-lock.json ./
 COPY core/package.json core/
 COPY billing/client/package.json billing/client/
 COPY billing/service/package.json billing/service/
+COPY chat-kit/package.json chat-kit/
 COPY server/package.json server/
 COPY web/package.json web/
 RUN npm ci
 COPY core core
 COPY billing/client billing/client
 COPY billing/service billing/service
+COPY chat-kit chat-kit
 COPY server server
 COPY web web
 # The commit the web app says it is (docs/verify-build.md); an image has no .git to ask: docker build --build-arg SPINE_COMMIT=$(git rev-parse HEAD) .
@@ -36,6 +38,7 @@ COPY package.json package-lock.json ./
 COPY core/package.json core/
 COPY billing/client/package.json billing/client/
 COPY billing/service/package.json billing/service/
+COPY chat-kit/package.json chat-kit/
 COPY server/package.json server/
 COPY web/package.json web/
 RUN npm ci --omit=dev --workspace spine-server

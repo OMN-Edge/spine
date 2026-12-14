@@ -392,5 +392,6 @@
  "Cancel": "Cancelar",
  "This link opens on {when}. Open it again from then.": "Este enlace se abre el {when}. Vuelva a abrirlo a partir de entonces.",
  "Send": "Enviar",
- "Sent by {name}": "Enviado por {name}"
+ "Sent by {name}": "Enviado por {name}",
+ "Show me “{control}”": "Muéstrame «{control}»"
 }
