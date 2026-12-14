@@ -6,7 +6,7 @@ import { useFormat } from '../../format';
 import { keyCode, keyText, makeSupportKey, openContext, openForAnswerer, openMessage, requestKeyForSupport, sealMessage, type SupportKeyPair } from '../../crypto/support';
 import { helpNames } from 'spine-core/help';
 import Markdown from '../Markdown';
-import { askBox, askText, SendButton, sendsOn, Thinking, UserBubble } from '../chat-frame';
+import { askBox, askText, SendButton, sendsOn, Thinking, UserBubble } from 'chat-kit';
 import { appFetch, reader, readingShare } from '../../core/client';
 import { sharePassCheck } from '../../core/share/keys';
 import VertebraMark from '../VertebraMark';

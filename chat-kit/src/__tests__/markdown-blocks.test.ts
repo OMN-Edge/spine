@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blocksOf } from './markdownBlocks';
+import { blocksOf } from '../markdown-blocks';
 
 /** An answer's lines into blocks: a line of dashes between its parts is a rule, never printed (T-67). */
 describe('an answer’s blocks', () => {

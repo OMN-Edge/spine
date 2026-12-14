@@ -102,6 +102,16 @@ img, svg, video { max-width: 100%; }
 
 /* "Show me" (the assistant's answer names a control): the control marked as with the public pages' highlighter (`.hl`'s amber), a halo that breathes
    three times and goes, so the person finds the button the answer named. With less motion asked for, it is laid once and stays the same. */
-.show-me { position: relative; z-index: 31; box-shadow: 0 0 0 4px rgb(243 211 124), 0 0 0 9px rgb(243 211 124 / 0.35); border-radius: 10px; }
-@keyframes spine-show-me { 50% { box-shadow: 0 0 0 4px rgb(243 211 124), 0 0 0 14px rgb(243 211 124 / 0.12); } }
-@media (prefers-reduced-motion: no-preference) { .show-me { animation: spine-show-me 1.1s ease-in-out 3; } }
+
+/* The chat (chat-kit, its style.css loaded before this file): Spine's palette on its variables, so the dark theme follows; the send arrow is the
+   main button’s colour (--button, palette.js) in both themes. The button goes while the phone’s menu is open. */
+:root {
+  --ck-text: rgb(var(--c-gray-900)); --ck-text-muted: rgb(var(--c-gray-500)); --ck-button-text: rgb(var(--c-gray-700));
+  --ck-surface: rgb(var(--c-white)); --ck-button-bg: rgb(var(--c-white) / 0.95); --ck-surface-muted: rgb(var(--c-gray-50) / 0.6); --ck-hover: rgb(var(--c-gray-100)); --ck-border: rgb(var(--c-gray-200));
+  --ck-accent: rgb(var(--button)); --ck-accent-hover: rgb(var(--button-hover)); --ck-on-accent: rgb(var(--button-fg));
+  --ck-accent-soft: rgb(var(--c-brand-50)); --ck-accent-soft-hover: rgb(var(--c-brand-100)); --ck-accent-line: rgb(var(--c-brand-200)); --ck-focus-line: rgb(var(--c-brand-300)); --ck-accent-ring: rgb(var(--c-brand-100)); --ck-accent-text: rgb(var(--c-brand-800));
+  --ck-stop: rgb(var(--c-gray-800)); --ck-stop-hover: rgb(var(--c-gray-700)); --ck-on-stop: rgb(var(--c-white)); --ck-dot: rgb(var(--c-gray-300));
+  --ck-disabled: rgb(var(--c-gray-200)); --ck-disabled-text: rgb(var(--c-gray-500));
+}
+.ck-star { color: rgb(var(--c-brand-600)); }
+body[data-nav-open] .ck-button { display: none; }

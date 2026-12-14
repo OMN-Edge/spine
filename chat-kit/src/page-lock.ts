@@ -1,5 +1,5 @@
 /**
- * Holds the page still behind a panel that covers it (the chat, the phone's menu): the body is fixed where it is scrolled to, so a drag on the panel cannot move the page and a phone's
+ * Holds the page still behind a panel that covers it (the chat, a phone's menu): the body is fixed where it is scrolled to, so a drag on the panel cannot move the page and a phone's
  * browser has nothing to scroll to bring a box into view, and the page is put back exactly when the panel goes. (`overflow: hidden` was not enough: the browser scrolled anyway.)
  * Returns the function that lets go.
  */
