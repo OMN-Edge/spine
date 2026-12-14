@@ -9,6 +9,7 @@ import path from 'node:path';
 import { generateKeyPairSync } from 'node:crypto';
 import puppeteer from 'puppeteer-core';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { answerWhenServerGone } from './proxy-error.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 // The sample's X-ray is on the screen in the Romanian it was written in, and in English once its kept translation is shown (the screens are English): the same document.
@@ -127,6 +128,7 @@ const proxy = http.createServer((req, res) => {
     res.writeHead(r.statusCode, { ...r.headers, 'content-security-policy': CSP });
     r.pipe(res);
   });
+  answerWhenServerGone(up, res);
   req.pipe(up);
 }).listen(front);
 const serverLogPath = path.join(data, 'server.log');

@@ -11,6 +11,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import puppeteer from 'puppeteer-core';
 import sodiumModule from 'libsodium-wrappers-sumo';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { answerWhenServerGone } from './proxy-error.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'spine-clinic-app-check-'));
@@ -41,6 +42,7 @@ check(cli('sandbox-people').includes('already here'), 'and run again, it leaves 
 const CSP = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', '');
 const proxy = http.createServer((req, res) => {
   const up = http.request({ host: '127.0.0.1', port, path: req.url, method: req.method, headers: req.headers }, r => { res.writeHead(r.statusCode, { ...r.headers, 'content-security-policy': CSP }); r.pipe(res); });
+  answerWhenServerGone(up, res);
   req.pipe(up);
 }).listen(front);
 const serverLog = fs.openSync(path.join(data, 'server.log'), 'w');
