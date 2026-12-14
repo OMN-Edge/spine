@@ -931,6 +931,20 @@ export interface ImportReportRepository {
   seen(userId: string, id: string, at: string): Promise<boolean>;
   /** A restore that failed after the zip was accepted: the file at `at` in the manifest is marked failed, and counted. */
   fileFailed(userId: string, id: string, at: number): Promise<void>;
+  /** A restore run again that ended well: the file at `at`, marked failed, is restored again, and counted so. */
+  fileRestored(userId: string, id: string, at: number): Promise<void>;
+}
+
+/** What an export said of one file, kept until the file is restored (`archive/restore-again.ts`): the store keeps it as text and reads nothing of it. */
+export interface ExportRestoreRepository {
+  /** Keeps it, or replaces the one kept; false when the upload is not this person's. */
+  keep(userId: string, sourceFileId: string, description: string, at: string): Promise<boolean>;
+  /** Replaces one kept already, and keeps none where none is (it was removed meanwhile, its file restored); false then. */
+  replace(userId: string, sourceFileId: string, description: string): Promise<boolean>;
+  get(userId: string, sourceFileId: string): Promise<string | null>;
+  remove(userId: string, sourceFileId: string): Promise<void>;
+  /** The uploads that have one: those a failed restore can be run again for. */
+  uploads(userId: string): Promise<string[]>;
 }
 
 export interface GuideRepository {

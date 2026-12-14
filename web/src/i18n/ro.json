@@ -3788,7 +3788,7 @@
  "Seen: take this away": "Am văzut: ascunde",
  "Show what was left out or needs a look (1)|Show what was left out or needs a look ({n})": "Arată ce a fost lăsat deoparte sau trebuie verificat (1)|Arată ce a fost lăsat deoparte sau trebuie verificat ({n})|Arată ce a fost lăsat deoparte sau trebuie verificat ({n})",
  "another file of the ZIP": "alt fișier din ZIP",
- "{file} could not be restored.": "{file} nu a putut fi restaurat.",
+ "{file} could not be restored. Try it again from its row below, or add the ZIP again.": "{file} nu a putut fi restaurat. Încearcă din nou de pe rândul lui de mai jos sau adaugă din nou arhiva ZIP.",
  "{file} is already in your archive.": "{file} este deja în arhiva ta.",
  "{file} is the same file as {also}: it was left out. Check that nothing is missing.": "{file} este același fișier cu {also}: a fost lăsat deoparte. Verifică să nu lipsească nimic.",
  "{file} was not added.": "{file} nu a fost adăugat.",
@@ -3809,5 +3809,8 @@
  "{name}: nothing was added.": "{name}: nu s-a adăugat nimic.",
  "{name} could not be opened as a ZIP: it may be damaged. Make the ZIP again and add it here.": "{name} nu a putut fi deschis ca ZIP: poate fi deteriorat. Refă arhiva ZIP și adaug-o aici.",
  "{name} looks like a Spine export, but its contents are not valid. Export it again from Spine and add the new ZIP.": "{name} pare un export Spine, dar conținutul lui nu este valabil. Exportă din nou din Spine și adaugă noul ZIP.",
- "One file could not be restored.|{n} files could not be restored.": "Un fișier nu a putut fi restaurat.|{n} fișiere nu au putut fi restaurate.|{n} de fișiere nu au putut fi restaurate."
+ "One file could not be restored.|{n} files could not be restored.": "Un fișier nu a putut fi restaurat.|{n} fișiere nu au putut fi restaurate.|{n} de fișiere nu au putut fi restaurate.",
+ "Could not be restored": "Nu a putut fi restaurat",
+ "Restore again": "Restaurează din nou",
+ "Nothing is lost: Spine kept what your export holds for this file, so it can be restored again without AI and without the ZIP.": "Nu s-a pierdut nimic: Spine a păstrat ce conține exportul tău pentru acest fișier, așa că poate fi restaurat din nou fără AI și fără arhiva ZIP."
 }

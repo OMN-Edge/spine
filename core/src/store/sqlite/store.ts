@@ -10,6 +10,7 @@ import { shareLinkRepository } from './share-links.js';
 import { sourceFileRepository } from './source-files.js';
 import { guideRepository } from './guide.js';
 import { importReportRepository } from './import-reports.js';
+import { exportRestoreRepository } from './export-restores.js';
 import { keptFileRepository } from './kept-files.js';
 import { emergencyRepository } from './emergency.js';
 import { delegationRepository } from './delegations.js';
@@ -154,6 +155,7 @@ function recordsOf(db: Database): RecordRepositories {
     regroupPlans: regroupPlanRepository(db),
     guide: guideRepository(db),
     importReports: importReportRepository(db),
+    exportRestores: exportRestoreRepository(db),
     keptFiles: keptFileRepository(db),
     emergency: emergencyRepository(db),
     reminders: reminderRepository(db),

@@ -8,7 +8,9 @@ import { logger } from '../logger.js';
 import { claimsToBeExport, documentFingerprint, READABLE_VERSIONS, MANIFEST_NAME, MAX_MANIFEST_BYTES, manifestSchema, type Manifest } from './manifest.js';
 import { ALL } from '../ingestion/upload-documents.js';
 import { startRestore } from './import-file.js';
-import { LinkRestore } from './import-links.js';
+import { addLeftOvers, keepDescription, keptReport, type LinkEnd } from './restore-again.js';
+import { LinkRestore, type FailedLink } from './import-links.js';
+import { getJobStatus } from '../ingestion/jobs.js';
 import { restoreDirectory } from './directory.js';
 import { ZipReader, ZipTooLarge } from './zip-read.js';
 import { saveNow } from '../work.js';
@@ -138,7 +140,16 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
   // The visits this archive holds, by the key their files came in: a replaced_by naming one of them is kept, one naming none is not.
   const inArchive = new Set(manifest.files.map(f => cleanVisitKey(f.delivery_id)).filter((k): k is string => !!k));
   let total = 0;
-  const links = new LinkRestore(userId, manifest.links, manifest.episodes, intoRecords);
+  logger.info('restoring an export', { files: manifest.files.length, madeBy: manifest.made_by ? `${manifest.made_by.version} ${manifest.made_by.commit.slice(0, 12)}` : 'unknown' });
+  // The upload each file of the zip became, by place: a file that fails keeps, with what the export said of it, the links and episodes that name it.
+  const uploadOf = new Map<number, string>();
+  const links = new LinkRestore(userId, manifest.links, manifest.episodes, intoRecords, (fileIndex, left, episodes) => {
+    const id = uploadOf.get(fileIndex);
+    const named = (e: FailedLink['from']): LinkEnd | null => ('file' in e ? (uploadOf.has(e.file) ? { upload: uploadOf.get(e.file)!, document: e.document } : null) : e);
+    const kept = left.flatMap(l => { const from = named(l.from); const to = named(l.to); return from && to ? [{ ...l, from, to }] : []; });
+    if (id) void addLeftOvers(userId, id, kept, episodes);
+  });
+  const linking = intoRecords && linkingEnabled();
   /** A document of the export already held: what the export says of it (its links, its episode) is told of the archive's own. */
   const holdKnown = (fileIndex: number, prints: Array<string | null>, which: (i: number) => boolean = () => true) =>
     prints.forEach((p, i) => { const id = p ? known.get(p)?.documentId : undefined; if (id && which(i)) links.hold(fileIndex, i, id); });
@@ -194,7 +205,10 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
 
     // The same file already held: nothing to restore; its documents stand for the export's (by their words, which a regrouping does not change).
     const existing = await store.sourceFiles.findByChecksumFor(userId, saved.checksum);
-    if (existing) {
+    // Unless it is this file restored from an export before, and that restore failed: it has nothing in it, and is restored now, into the same upload, from this zip.
+    // Not while it is being restored again from its row: one restore at a time, and the report does not mark failed what that restore may still do.
+    const again = existing && existing.status === 'error' && existing.from_export && !madeHere.has(existing.id) && getJobStatus(existing.id)?.status !== 'processing' ? existing : null;
+    if (existing && !again) {
       holdKnown(fileIndex, file.documents.map(d => fingerprintOf(file.pages, d)));
       fileSystem().rmSync(filePath);
       summary.duplicates += file.documents.length;
@@ -219,11 +233,16 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
     }
     const setAside = new Set(already.flatMap((a, i) => (a ? [i] : [])));
     if (setAside.size > 0) items.push(...heldItems(file, [...setAside], already, 'set_aside'));
-    madeHere.set(fileId, file.original_filename);
+    // Restored again: the upload that failed keeps its file (the same bytes), so the copy just taken out of the zip goes.
+    if (again) fileSystem().rmSync(filePath);
+    const uploadId = again?.id ?? fileId;
+    const uploadPath = again?.file_path ?? filePath;
+    madeHere.set(uploadId, file.original_filename);
+    uploadOf.set(fileIndex, uploadId);
     holdKnown(fileIndex, prints, i => setAside.has(i));
     summary.duplicates += setAside.size;
     summary.restored += file.documents.length - setAside.size;
-    for (const p of prints) if (p) known.set(p, { sourceFileId: fileId }); // two copies inside one zip are one document
+    for (const p of prints) if (p) known.set(p, { sourceFileId: uploadId }); // two copies inside one zip are one document
 
     // When it was uploaded, as the export says (an export from before version 4 does not: then now). Each file is after the one before it in the manifest, which lists them
     // oldest first, so two that tie, or one of an older export, keep their order; a time still to come is not believed.
@@ -232,21 +251,32 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
     // Which visit replaced this one: a key in the form, naming a visit this archive holds or the owner already does; anything else (one document exported on its own) is dropped.
     const mark = cleanVisitKey(file.replaced_by);
     const replacedBy = mark && (inArchive.has(mark) || (await store.sourceFiles.holdsVisit(userId, mark))) ? mark : null;
-    await store.sourceFiles.create(userId, {
+    if (!again) await store.sourceFiles.create(userId, {
       id: fileId, uploadedAt: new Date(lastStamp).toISOString(), receivedAt: new Date().toISOString(), originalFilename: file.original_filename, filePath, mimeType: MIME_OF[kind], checksum: saved.checksum, photoSet: file.photo_set, fromExport: true,
       sentBy: file.sent_by, deliveryId: cleanVisitKey(file.delivery_id), replacedBy, clinicRecord: file.clinic_record ? JSON.stringify(file.clinic_record) : null,
     });
     // A file that had not been read is read now, as an upload is: there is nothing of it to restore.
     if (file.pages.length === 0) {
       items.push({ file: file.original_filename, outcome: 'unread' });
-      unread.push(fileId);
-      results.push({ id: fileId, status: 'processing', restored: false });
+      unread.push(uploadId);
+      results.push({ id: uploadId, status: 'processing', restored: false });
       continue;
     }
     links.expect();
     items.push({ file: file.original_filename, outcome: 'restored', documents: file.documents.length - setAside.size, at: fileIndex });
-    startRestore(userId, fileId, filePath, kind !== 'pdf', file, setAside, people, ids => { links.finished(fileIndex, ids); if (ids === null) restoreFailed(fileIndex); });
-    results.push({ id: fileId, status: 'processing', restored: true });
+    // The earlier import's report line for a file restored again here, turned back to restored when it is.
+    const earlier = again ? await keptReport(userId, uploadId) : null;
+    // What the export says of the file, kept until it is restored, so a restore that fails can be run again without the zip (`restore-again.ts`).
+    await keepDescription(userId, uploadId, { made_by: manifest.made_by, file, set_aside: [...setAside], people, report: { id: reportId, at: fileIndex }, linking });
+    startRestore(userId, uploadId, uploadPath, kind !== 'pdf', file, setAside, people, ids => {
+      links.finished(fileIndex, ids);
+      if (ids === null) restoreFailed(fileIndex);
+      else {
+        void store.exportRestores.remove(userId, uploadId).catch(err => logger.warn('what an export said of a restored file could not be removed', { error: err instanceof Error ? err.message : String(err) }));
+        if (earlier && earlier.id !== reportId) void store.importReports.fileRestored(userId, earlier.id, earlier.at).catch(err => logger.warn('a report line could not be turned back to restored', { error: err instanceof Error ? err.message : String(err) }));
+      }
+    });
+    results.push({ id: uploadId, status: 'processing', restored: true });
   }
   // The links are written when the last file has been restored: one may join documents of two files.
   links.sealed();

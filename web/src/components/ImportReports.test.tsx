@@ -36,7 +36,7 @@ describe('the report of a zip on the Upload page', () => {
     expect(closed).toContain('amber-50');
     const lines = [...draw([report({ items })], true).matchAll(/<li[^>]*>(.*?)<\/li>/g)].map(m => text(m[1]!).trim());
     expect(lines).toEqual([
-      'Reteta.pdf could not be restored.',
+      'Reteta.pdf could not be restored. Try it again from its row below, or add the ZIP again.',
       'Analize (copie).pdf is the same file as Analize.pdf: it was left out. Check that nothing is missing.',
       '“Hemoleucogramă” in Analize scanat.pdf is also in Analize.pdf: one copy was kept. Check that nothing is missing.',
       'poza.heic was not added: it is not a document Spine reads.',
@@ -53,6 +53,12 @@ describe('the report of a zip on the Upload page', () => {
   it('says that a file could not be restored above the list, not only in it', () => {
     const html = draw([report({ summary: { restored: 9, duplicates: 2, failed: 1 }, items: [{ file: 'Reteta.pdf', outcome: 'failed' }] })]);
     expect(text(html)).toContain('arhiva.zip is a Spine export: 9 documents restored, 2 already in your archive. Your copies of those were kept as they are. One file could not be restored.');
+  });
+
+  it('counts the files that could not be restored, not their documents', () => {
+    const html = draw([report({ summary: { restored: 4, failed: 3 }, items: [{ file: 'Reteta.pdf', outcome: 'failed', documents: 2 }, { file: 'Lipsa.pdf', outcome: 'skipped', reason: 'export_file_missing', documents: 1 }] })]);
+    expect(text(html)).toContain('2 files could not be restored.');
+    expect(text(html)).not.toContain('3 files');
   });
 
   it('counts files a plain zip had too many to look at as needing a look, first in the list, and leaves out the counts that are zero', () => {

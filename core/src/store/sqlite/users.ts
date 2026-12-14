@@ -40,6 +40,7 @@ export const RECORD_TABLES = [
   'emergency_scans',
   'emergency_cards',
   'regroup_plans',
+  'export_restores',
   'source_files',
   'tags',
   'guide_marks',

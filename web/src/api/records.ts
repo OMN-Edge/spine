@@ -189,7 +189,7 @@ export const recordsApi = {
     retryWaiting: (opts: { plan?: boolean } = {}) => post<{ retried: number }>('/api/source-files/retry-waiting', opts),
     regroupApply: (id: string, groups: string[][]) => post<{ touched: string[] }>(path`/api/source-files/${id}/regroup`, { groups }),
     status: (id: string) =>
-      req<{ status: string; progress: number; step: string; error?: string; page_count?: number | null; original_filename?: string | null; grouping_confirmed?: boolean; reading?: boolean; reading_progress?: { read: number; documents: number } | null; waiting?: ModelWaiting | null; documents: UploadDocument[] }>(path`/api/source-files/${id}/status`),
+      req<{ status: string; progress: number; step: string; error?: string; page_count?: number | null; original_filename?: string | null; grouping_confirmed?: boolean; reading?: boolean; reading_progress?: { read: number; documents: number } | null; waiting?: ModelWaiting | null; restorable?: boolean; documents: UploadDocument[] }>(path`/api/source-files/${id}/status`),
     capabilities: () =>
       req<{
         /** `connected`: whether any model can be called here; false on a device whose server has no relay. */

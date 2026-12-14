@@ -3788,7 +3788,7 @@
  "Seen: take this away": "Vu : retirer ce message",
  "Show what was left out or needs a look (1)|Show what was left out or needs a look ({n})": "Voir ce qui a été laissé de côté ou est à vérifier (1)|Voir ce qui a été laissé de côté ou est à vérifier ({n})",
  "another file of the ZIP": "un autre fichier du ZIP",
- "{file} could not be restored.": "{file} n’a pas pu être restauré.",
+ "{file} could not be restored. Try it again from its row below, or add the ZIP again.": "{file} n’a pas pu être restauré. Réessayez depuis sa ligne ci-dessous, ou ajoutez de nouveau le ZIP.",
  "{file} is already in your archive.": "{file} est déjà dans votre archive.",
  "{file} is the same file as {also}: it was left out. Check that nothing is missing.": "{file} est le même fichier que {also} : il a été laissé de côté. Vérifiez que rien ne manque.",
  "{file} was not added.": "{file} n’a pas été ajouté.",
@@ -3809,5 +3809,8 @@
  "{name}: nothing was added.": "{name} : rien n’a été ajouté.",
  "{name} could not be opened as a ZIP: it may be damaged. Make the ZIP again and add it here.": "{name} n’a pas pu être ouvert comme ZIP : il est peut-être endommagé. Refaites le ZIP et ajoutez-le ici.",
  "{name} looks like a Spine export, but its contents are not valid. Export it again from Spine and add the new ZIP.": "{name} ressemble à un export Spine, mais son contenu n’est pas valide. Exportez à nouveau depuis Spine et ajoutez le nouveau ZIP.",
- "One file could not be restored.|{n} files could not be restored.": "Un fichier n’a pas pu être restauré.|{n} fichiers n’ont pas pu être restaurés."
+ "One file could not be restored.|{n} files could not be restored.": "Un fichier n’a pas pu être restauré.|{n} fichiers n’ont pas pu être restaurés.",
+ "Could not be restored": "N’a pas pu être restauré",
+ "Restore again": "Restaurer à nouveau",
+ "Nothing is lost: Spine kept what your export holds for this file, so it can be restored again without AI and without the ZIP.": "Rien n’est perdu : Spine a gardé ce que votre export contient pour ce fichier, il peut donc être restauré à nouveau sans IA et sans le ZIP."
 }
