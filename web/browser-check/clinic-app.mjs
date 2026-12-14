@@ -12,6 +12,8 @@ import puppeteer from 'puppeteer-core';
 import sodiumModule from 'libsodium-wrappers-sumo';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { answerWhenServerGone } from './proxy-error.mjs';
+import { packScan, SERIES_TYPE } from '@omn-edge/scan-kit';
+import { dicomSlice } from './dicom.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'spine-clinic-app-check-'));
@@ -228,9 +230,12 @@ try {
   check(!(await pat.text()).includes('Signed by another key 39'), 'a visit signed by a key that is not the pinned one is not taken in');
 
   // A large file in a visit (the guide's "A large file in a visit"): the app seals a 40 MB study in chunks, sends it in pieces to Spine, and names it in a
-  // visit; the patient's device records the offer, the person takes it in, and it is saved to the vault a piece at a time, then downloaded and compared.
+  // visit; the patient's device records the offer, the person takes it in, and it is saved to the vault a piece at a time, then downloaded and compared, and
+  // looked at. The study is a CT scan in scan-kit's packed form (160 invented slices of 360 × 360), as a clinic's app that uses scan-kit sends one.
   const STUDY_CHUNK = 4 * 1024 * 1024;
-  const content = randomBytes(40 * 1024 * 1024);
+  const SLICES = 160;
+  const content = Buffer.from(await (await packScan(Array.from({ length: SLICES }, (_, i) => dicomSlice(SLICES - i, 360)))).blob.arrayBuffer());
+  const STUDY_NAME = 'cbct-exemplu', STUDY_TYPE = SERIES_TYPE;
   const nChunks = Math.ceil(content.length / STUDY_CHUNK);
   const sealedSize = 4 + 16 + 1040 + content.length + 16 * nChunks;
   const studyStart = await fetch(`${base}/api/inbox/${sealed.inbox.inbox}/studies`, { method: 'POST', headers: { authorization: `Bearer ${sealed.inbox.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ size: sealedSize }) });
@@ -243,7 +248,7 @@ try {
   const sealedStudy = new Uint8Array(sealedSize);
   sealedStudy.set([0x53, 0x50, 0x53, 0x32], 0);
   sealedStudy.set(prefix, 4);
-  const header = JSON.stringify({ v: 2, inbox: sealed.inbox.inbox, study: study.id, name: 'cbct-exemplu.zip', type: 'application/zip', chunk: STUDY_CHUNK, chunks: nChunks, size: content.length }).padEnd(1024, ' ');
+  const header = JSON.stringify({ v: 2, inbox: sealed.inbox.inbox, study: study.id, name: STUDY_NAME, type: STUDY_TYPE, chunk: STUDY_CHUNK, chunks: nChunks, size: content.length }).padEnd(1024, ' ');
   sealedStudy.set(s.crypto_secretbox_easy(s.from_string(header), nonceOf(new Uint8Array(8).fill(0xff)), subkey), 20);
   for (let i = 0; i < nChunks; i++) {
     const index = new Uint8Array(8); new DataView(index.buffer).setBigUint64(0, BigInt(i), false);
@@ -259,14 +264,14 @@ try {
   const studyDone = await fetch(`${base}/api/inbox/${sealed.inbox.inbox}/studies/${study.id}/finish`, { method: 'POST', headers: { authorization: `Bearer ${sealed.inbox.token}` } });
   check(sentAll && studyDone.ok && (await studyDone.json()).study?.state === 'ready', 'the sealed study goes to Spine in pieces and is finished');
   const studyEnvelope = JSON.stringify({ v: 1, clinic: { name: 'Clinica Exemplu (as its envelope says)', sign_key: keyFile.sign.public, box_key: keyFile.box.public }, at: new Date().toISOString(), kind: 'visit',
-    visit: { date: '2026-12-09', title: 'CBCT, tooth 36', files: [], studies: [{ id: study.id, inbox: sealed.inbox.inbox, name: 'cbct-exemplu.zip', type: 'application/zip', size: content.length, chunks: nChunks, key: to64(studyKey), hash: to64(s.crypto_generichash(32, sealedStudy, null)) }] } });
+    visit: { date: '2026-12-09', title: 'CBCT, tooth 36', files: [], studies: [{ id: study.id, inbox: sealed.inbox.inbox, name: STUDY_NAME, type: STUDY_TYPE, size: content.length, chunks: nChunks, key: to64(studyKey), hash: to64(s.crypto_generichash(32, sealedStudy, null)) }] } });
   const studySigned = JSON.stringify({ envelope: studyEnvelope, sig: to64(s.crypto_sign_detached(s.from_string(studyEnvelope), b64(keyFile.sign.private))) });
   const studySent = await fetch(`${base}/api/inbox/${sealed.inbox.inbox}/deliveries`, { method: 'POST', headers: { authorization: `Bearer ${sealed.inbox.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ body: to64(s.crypto_box_seal(s.from_string(studySigned), b64(sealed.inbox.key))) }) });
   check(studySent.ok, `the visit that names the study is delivered (${studySent.status})`);
   await pat.p.goto(base, { waitUntil: 'networkidle0' });
   await pat.unlock();
   let offered = false;
-  for (let t = 0; t < 60000 && !offered; t += 3000) { await pat.go('/upload'); offered = await pat.waitFor('cbct-exemplu.zip', 3000); }
+  for (let t = 0; t < 60000 && !offered; t += 3000) { await pat.go('/upload'); offered = await pat.waitFor(STUDY_NAME, 3000); }
   check(offered && await pat.waitFor('Large files kept as they are', 2000) && await pat.waitFor('Sent by Clinica Exemplu', 2000), 'the device offers the study on the Upload page, with its name and who sent it, and has taken the visit out of the inbox');
   const atSpine = async () => (await fetch(`${base}/api/inbox/${sealed.inbox.inbox}/studies/${study.id}`, { headers: { authorization: `Bearer ${sealed.inbox.token}` } })).status;
   check(await atSpine() === 200, 'Spine still holds the sealed study until the person decides');
@@ -279,9 +284,35 @@ try {
   await pat.p.evaluate(() => { Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }); });
   await pat.press('Download');
   let got = null;
-  for (let t = 0; t < 60000 && !got; t += 500) { const f = fs.readdirSync(studyDownloads).find(x => x === 'cbct-exemplu.zip'); if (f) got = fs.readFileSync(path.join(studyDownloads, f)); else await wait(500); }
+  for (let t = 0; t < 60000 && !got; t += 500) { const f = fs.readdirSync(studyDownloads).find(x => x === STUDY_NAME); if (f) got = fs.readFileSync(path.join(studyDownloads, f)); else await wait(500); }
   check(!!got && got.length === content.length && createHash('sha256').update(got).digest('hex') === createHash('sha256').update(content).digest('hex'), `the download is the file the clinic sent, byte for byte (${got?.length ?? 'none'} of ${content.length})`);
   fs.rmSync(studyDownloads, { recursive: true, force: true });
+  // Looked at, as it was saved: the viewer opens over the page at the middle image, read from the pieces in the vault, and the arrow keys move through the scan.
+  await pat.press('Look at the scan');
+  const drawn = async () => pat.p.evaluate(() => { const c = document.querySelector('dialog .sk-canvas'); return c ? c.width : 0; });
+  let width = 0;
+  for (let t = 0; t < 30000 && width === 0; t += 250) { width = await drawn(); if (!width) await wait(250); }
+  check(width === 360 && await pat.waitFor(`Image ${SLICES / 2 + 1} of ${SLICES}`, 5000), `the scan opens over the page, an image drawn as stored (${width} wide), at the middle of ${SLICES}`);
+  check((await pat.text()).includes('it is not a tool for diagnosis'), 'the viewer says it only shows the images as saved');
+  await pat.p.keyboard.press('ArrowRight');
+  check(await pat.waitFor(`Image ${SLICES / 2 + 2} of ${SLICES}`, 5000), 'the arrow keys move to the next image at once');
+  // SHOTS=<dir>: the open viewer, on a computer and a phone, in the light theme and the dark, for a look at it (not a check).
+  if (process.env.SHOTS) {
+    fs.mkdirSync(process.env.SHOTS, { recursive: true });
+    for (const [name, view] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, deviceScaleFactor: 2 }]]) {
+      await pat.p.setViewport(view);
+      for (const theme of ['light', 'dark']) {
+        await pat.p.evaluate(th => document.documentElement.setAttribute('data-theme', th), theme);
+        await wait(400);
+        await pat.p.screenshot({ path: path.join(process.env.SHOTS, `scan-${name}-${theme}.png`) });
+      }
+    }
+    await pat.p.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+    await pat.p.setViewport({ width: 1280, height: 900 });
+  }
+  await pat.p.evaluate(() => [...document.querySelectorAll('dialog[open] button')].find(b => b.innerText.trim() === 'Close')?.click());
+  await wait(300);
+  check(!(await pat.p.evaluate(() => !!document.querySelector('dialog[open]'))), 'and it closes');
 
   // The app's feed (the guide's step 8): it proves itself with an assertion signed by its own key, and reads that the visit was taken in.
   await wait(2500);

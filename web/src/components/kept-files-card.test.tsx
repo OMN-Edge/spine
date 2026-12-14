@@ -9,6 +9,7 @@ vi.mock('../kept-files', () => ({
 }));
 
 import KeptFiles from './KeptFiles';
+import KeptScan from './KeptScan';
 
 Object.assign(globalThis, {
   document: { documentElement: { getAttribute: () => null } },
@@ -40,4 +41,25 @@ describe('the large files a clinic sent, on the Upload page', () => {
     expect(html).toContain('Download');
     expect(html).toContain('Remove');
   });
+
+  it('offers to look at a saved scan sent in scan-kit\'s packed form, and only at that', () => {
+    shown.files = [{ ...base, name: 'Tomografie, 318 imagini', type: 'application/vnd.scan-kit.dicom-series', state: 'ready' }];
+    const scan = text(renderToStaticMarkup(<KeptFiles />));
+    expect(scan).toContain('Look at the scan');
+    expect(scan).toContain('Download');
+    shown.files = [{ ...base, state: 'ready' }, { ...base, id: 'study-x', type: 'application/vnd.scan-kit.dicom-series', state: 'saving' }];
+    expect(text(renderToStaticMarkup(<KeptFiles />))).not.toContain('Look at the scan');
+  });
 });
+
+describe('a scan a clinic sent, looked at', () => {
+  it('opens in a dialog named by the file, says it only shows the images as saved, and can be closed', () => {
+    const html = renderToStaticMarkup(<KeptScan file={{ id: 'kf-1', name: 'Tomografie, 318 imagini', size: 1 }} onClose={() => undefined} open={async () => null} />);
+    expect(html).toMatch(/^<dialog[^>]*aria-labelledby="([^"]+)"[\s\S]*<h2 id="\1"[^>]*>Tomografie, 318 imagini<\/h2>/);
+    const words = text(html);
+    expect(words).toContain('Opening the scan…');
+    expect(words).toContain('it is not a tool for diagnosis');
+    expect(words).toContain('Close');
+  });
+});
+

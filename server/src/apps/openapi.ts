@@ -179,6 +179,7 @@ export function openApi(server: string, version: string): Record<string, unknown
   return {
     openapi: '3.1.0',
     info: { title: 'Spine for clinic apps', version, description: 'The routes a clinic’s app calls: Sign in with Spine, visits and appointment links, and the clinic backbone. Every byte string is base64url without padding; what is sealed, Spine cannot read. The guides are the contract.' },
+    externalDocs: { description: 'spine-client: the app’s side of the guides, for JavaScript and TypeScript (MIT)', url: 'https://github.com/OMN-Edge/spine-client' },
     servers: [{ url: server }],
     tags: (['Sign in with Spine', 'Visits and links', 'Clinic backbone', 'For developers'] as Tag[]).map(name => ({ name })),
     components: { securitySchemes: {

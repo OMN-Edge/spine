@@ -73,6 +73,7 @@ export default function Developers() {
         <P>{t('Every route an app calls, described for machines (OpenAPI 3.1):')} <a href="/api/openapi.json" className="font-mono text-sm text-accent underline">{`${server}/api/openapi.json`}</a></P>
         <P>{t('The same documentation as an MCP server, for a coding assistant: it lists the routes, explains one, and reads or searches the guides. It only reads documentation and needs no key.')}</P>
         <pre className="mt-3 overflow-x-auto rounded-md bg-ink/5 p-3 font-mono text-xs text-ink">{`claude mcp add --transport http spine-docs ${server}/api/mcp`}</pre>
+        <P>{t('For JavaScript and TypeScript, in Node or the browser: spine-client does the app’s side of both guides, from signing people in to sealed records and large files. Spine runs its released version against itself on every change.')} <a href="https://github.com/OMN-Edge/spine-client" className="font-mono text-sm text-accent underline">github.com/OMN-Edge/spine-client</a></P>
       </Section>
     </PublicPage>
   );

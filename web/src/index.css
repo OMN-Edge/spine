@@ -115,3 +115,17 @@ img, svg, video { max-width: 100%; }
 }
 .ck-star { color: rgb(var(--c-brand-600)); }
 body[data-nav-open] .ck-button { display: none; }
+
+/* A scan a clinic sent (scan-kit's viewer, its style.css loaded before this file): Spine's palette on its variables, so the dark theme follows. The image's ground stays
+   black in both themes, as a scan is shown; the viewer is as wide as its dialog. */
+:root {
+  --sk-text: rgb(var(--c-gray-900)); --sk-text-muted: rgb(var(--c-gray-500)); --sk-border: rgb(var(--c-gray-200));
+  --sk-button-bg: rgb(var(--c-white)); --sk-button-hover: rgb(var(--c-gray-100)); --sk-accent: rgb(var(--button)); --sk-alert: rgb(var(--c-red-700));
+  --sk-image-bg: #000; --sk-max-width: none; --sk-gap: 0.75rem;
+}
+.sk-step { border-radius: 0.375rem; }
+.sk-frame { border-radius: 0.375rem; overflow: hidden; }
+.sk-canvas { max-height: calc(100dvh - 15rem); object-fit: contain; }
+.sk-slider:focus-visible, .sk-step:focus-visible { outline: 2px solid rgb(var(--c-brand-300)); outline-offset: 2px; }
+/* On a phone the count has a line of its own above the controls, so the slider keeps the width a thumb needs. */
+@media (max-width: 639px) { .sk-count { flex-basis: 100%; order: -1; text-align: center; } }

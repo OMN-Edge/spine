@@ -74,7 +74,7 @@ export function answer(m: RpcMessage, openApi: () => Json, version: string): Jso
         protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0],
         capabilities: { tools: {}, resources: {} },
         serverInfo: { name: 'spine-docs', title: 'Spine for clinic apps: documentation', version },
-        instructions: 'The documentation of the routes a clinic’s app calls on Spine. Start with list_routes or search_docs; get_route gives a route in full with its guide section. Everything here is read-only documentation.',
+        instructions: 'The documentation of the routes a clinic’s app calls on Spine. Start with list_routes or search_docs; get_route gives a route in full with its guide section. Everything here is read-only documentation. For an app in JavaScript or TypeScript, spine-client (https://github.com/OMN-Edge/spine-client, MIT) implements the app’s side of both guides; the guides remain the contract.',
       });
     }
     case 'ping': return ok({});
