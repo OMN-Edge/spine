@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isField } from 'chat-kit';
+import { isField } from '@omn-edge/chat-kit';
 import { saysThePage } from './spine-chat';
 
 /** On a phone the assistant's button steps aside while a field of the page is written in (T-57): which focus counts. */

@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
-import { ChatButton, ChatFrame, Icon, iconButton, ICONS, useChatFrame, useSteppedAside } from 'chat-kit';
+import { ChatButton, ChatFrame, Icon, iconButton, ICONS, useChatFrame, useSteppedAside } from '@omn-edge/chat-kit';
 
 /**
  * The assistant in the demo, to be seen and not used (the owner, 2026-11-27): the demo's core has no model (`core.worker.ts`, nothing leaves

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { BUBBLE_HOME, ChatKit, type BubblePlace } from 'chat-kit';
+import { BUBBLE_HOME, ChatKit, type BubblePlace } from '@omn-edge/chat-kit';
 import { useI18n } from '../i18n';
 import VertebraMark from './VertebraMark';
 

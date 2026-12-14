@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BUBBLE_HOME } from 'chat-kit';
+import { BUBBLE_HOME } from '@omn-edge/chat-kit';
 import { bubbleHidden, bubbleHome } from './spine-chat';
 
 describe('Spine’s settings for the chat’s button on a phone', () => {
@@ -16,7 +16,7 @@ describe('Spine’s settings for the chat’s button on a phone', () => {
   it('is one button and one panel, chat-kit’s, for the owner, the demo and a share’s reader, so what is put right on a phone is right in each (the share’s was square, and the page showed under its keyboard)', () => {
     const read = (file: string) => fs.readFileSync(path.join(import.meta.dirname, file), 'utf8');
     for (const file of ['ChatPanel.tsx', 'DemoAsk.tsx', 'SharedChat.tsx']) {
-      expect(read(file), file).toMatch(/from 'chat-kit';/);
+      expect(read(file), file).toMatch(/from '@omn-edge\/chat-kit';/);
       for (const part of ['<ChatButton', '<ChatFrame', 'useChatFrame(', 'useSteppedAside()', 'data-chat-scroll']) expect(read(file), file).toContain(part);
       expect(read(file), file).not.toContain('<aside');
     }

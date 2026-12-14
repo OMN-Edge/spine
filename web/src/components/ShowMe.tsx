@@ -1,5 +1,5 @@
 import { useLocation } from 'react-router-dom';
-import { ShowMe as KitShowMe } from 'chat-kit';
+import { ShowMe as KitShowMe } from '@omn-edge/chat-kit';
 import { screenWords, useI18n } from '../i18n';
 import { SPINE_SCREEN } from '../screen-controls';
 

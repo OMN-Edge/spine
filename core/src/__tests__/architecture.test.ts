@@ -232,28 +232,25 @@ describe('S15 — billing is a service of its own that imports nothing of Spine\
   });
 });
 
-describe('S17 — the chat is a package of its own that imports nothing of Spine\u2019s', () => {
-  it('imports only its own files and React, tests included (its runner, React\u2019s server renderer and Node\u2019s built-ins aside), so it can be taken out of the repository as it is', () => {
-    const offenders: string[] = [];
-    for (const file of walk(path.join(repo, 'chat-kit', 'src'))) {
-      for (const spec of specifiers(file)) {
-        if (isRelative(spec)) { if (!target(file, spec).startsWith('chat-kit/src/')) offenders.push(`${rel(file)} -> ${spec}`); continue; }
-        if (isTest(file) && (['vitest', 'react-dom'].includes(packageOf(spec)) || BUILTINS.has(spec))) continue;
-        if (packageOf(spec) !== 'react') offenders.push(`${rel(file)} -> ${spec}`);
-      }
-    }
-    expect(offenders).toEqual([]);
+describe('S17 — the chat is chat-kit, a package of its own, installed from its release', () => {
+  const RELEASE = /^https:\/\/github\.com\/OMN-Edge\/chat-kit\/releases\/download\/v(\d+\.\d+\.\d+)\/omn-edge-chat-kit-\1\.tgz$/;
+
+  it('is declared by the web app as one release\u2019s file, held by its hash in the lockfile, and has no copy in this repository', () => {
+    const web = JSON.parse(fs.readFileSync(path.join(repo, 'web/package.json'), 'utf8')) as { dependencies: Record<string, string> };
+    expect(web.dependencies['@omn-edge/chat-kit']).toMatch(RELEASE);
+    const lock = JSON.parse(fs.readFileSync(path.join(repo, 'package-lock.json'), 'utf8')) as { packages: Record<string, { resolved?: string; integrity?: string }> };
+    const kit = lock.packages['node_modules/@omn-edge/chat-kit'];
+    expect(kit?.resolved).toBe(web.dependencies['@omn-edge/chat-kit']);
+    expect(kit?.integrity).toMatch(/^sha512-/);
+    const root = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8')) as { workspaces: string[] };
+    expect(root.workspaces.some(w => w.includes('chat'))).toBe(false);
+    expect(fs.existsSync(path.join(repo, 'chat-kit'))).toBe(false);
   });
 
-  it('is built before the web app, declared by it, and reached by its name alone, never by a path into it', () => {
-    const root = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8')) as { workspaces: string[]; scripts: Record<string, string> };
-    expect(root.workspaces).toContain('chat-kit');
-    expect(root.scripts['build:libs']).toContain('build:chat');
-    expect(root.scripts['build:web']).toMatch(/build:chat.*spine-web/);
-    expect(root.scripts.build).toMatch(/build:chat.*spine-web/);
-    const web = JSON.parse(fs.readFileSync(path.join(repo, 'web/package.json'), 'utf8')) as { dependencies: Record<string, string> };
-    expect(Object.keys(web.dependencies)).toContain('chat-kit');
-    const reaching = walk(path.join(repo, 'web', 'src')).flatMap(file => specifiers(file).filter(s => /chat-kit\/src|\.\.\/chat-kit/.test(s)).map(s => `${rel(file)} -> ${s}`));
+  it('is reached by its name alone (the package, /screen, /style.css), never by a path into it', () => {
+    const reaching = walk(path.join(repo, 'web', 'src')).flatMap(file => specifiers(file)
+      .filter(s => /chat-kit/.test(s) && !['@omn-edge/chat-kit', '@omn-edge/chat-kit/screen', '@omn-edge/chat-kit/style.css'].includes(s))
+      .map(s => `${rel(file)} -> ${s}`));
     expect(reaching).toEqual([]);
   });
 });

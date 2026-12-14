@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
-import { OtherMessage, UserBubble, WriteBox } from 'chat-kit';
+import { OtherMessage, UserBubble, WriteBox } from '@omn-edge/chat-kit';
 import { I18nProvider } from '../i18n';
 import { SpineChat } from './spine-chat';
 

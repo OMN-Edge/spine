@@ -7,8 +7,8 @@ import { LanguageNotice } from './components/LanguageSwitcher';
 import '@fontsource-variable/inter';
 import '@fontsource/literata/400.css';
 import '@fontsource/literata/500.css';
-// The chat's look before the app's own, so a class of Spine's on a chat part wins over the package's (chat-kit/README.md).
-import 'chat-kit/style.css';
+// The chat's look before the app's own, so a class of Spine's on a chat part wins over the package's (chat-kit's README).
+import '@omn-edge/chat-kit/style.css';
 import './index.css';
 import { lockPageZoomOnTouch } from './page-zoom';
 import { forgetOldCarried } from './demo-carry';

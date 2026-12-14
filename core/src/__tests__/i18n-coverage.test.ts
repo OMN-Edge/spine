@@ -8,10 +8,11 @@ import { INTERFACE_LANGUAGES, READER_LANGUAGES } from '../languages.js';
  * dictionaries (ro, fr, de) must have all of them and nothing else, with the same {placeholders}, so a string
  * added to a screen cannot reach a reader in English by accident, and a dictionary entry cannot go stale.
  * This reads the web source as text: there is no web test runner. `tr` is TrendChart's name for t, which its loops use.
- * The chat's parts are chat-kit's (its own package): their few words are said through `words()`, which Spine gives its t(), so they are Spine's strings too.
+ * The chat's parts are chat-kit's (its own package, installed from its release): their few words are said through `words()`, which Spine gives its t(), so they are Spine's strings too; they are read from the installed package's built files.
  */
 const WEB = resolve(__dirname, '../../../web/src');
-const KIT = resolve(__dirname, '../../../chat-kit/src');
+const KIT = resolve(__dirname, '../../../node_modules/@omn-edge/chat-kit/dist');
+const kitSources = () => readdirSync(KIT).filter(name => name.endsWith('.js')).map(name => join(KIT, name));
 const LANGUAGES = ['ro', 'fr', 'de'] as const;
 
 const STR = String.raw`(?:'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|\`((?:[^\`\\$]|\\.)*)\`)`;
@@ -30,7 +31,7 @@ function sources(dir: string): string[] {
   });
 }
 
-function used(files = [...sources(WEB), ...sources(KIT)], withHelp = true): { singles: Set<string>; plurals: Set<string> } {
+function used(files = [...sources(WEB), ...kitSources()], withHelp = true): { singles: Set<string>; plurals: Set<string> } {
   const singles = new Set<string>(['Document', 'Unknown date']);
   const plurals = new Set<string>();
   for (const file of files) {
@@ -65,7 +66,7 @@ function readerFiles(): string[] {
     if (seen.has(file)) return;
     seen.add(file);
     // The chat's parts a reader's page draws are chat-kit's.
-    if (/from\s+['"]chat-kit['"]/.test(readFileSync(file, 'utf8'))) for (const kit of sources(KIT)) seen.add(kit);
+    if (/from\s+['"]@omn-edge\/chat-kit['"]/.test(readFileSync(file, 'utf8'))) for (const kit of kitSources()) seen.add(kit);
     for (const m of readFileSync(file, 'utf8').matchAll(/(?:import|export)[^'"]*?from\s+['"](\.[^'"]+)['"]|import\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
       const base = resolve(dirname(file), m[1] ?? m[2]!);
       const found = [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts')].find(c => existsSync(c) && statSync(c).isFile());

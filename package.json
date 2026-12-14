@@ -9,19 +9,17 @@
     "core",
     "billing/client",
     "billing/service",
-    "chat-kit",
     "server",
     "web"
   ],
   "scripts": {
     "build:core": "npm run build -w spine-core",
     "build:billing": "npm run build -w billing-client && npm run build -w billing-service",
-    "build:chat": "npm run build -w chat-kit",
-    "build:libs": "npm run build:core && npm run build:billing && npm run build:chat",
+    "build:libs": "npm run build:core && npm run build:billing",
     "build:server": "npm run build:core && npm run build:billing && npm run build -w spine-server",
-    "build:web": "npm run build:core && npm run build:chat && npm run build -w spine-web",
-    "build": "npm run build:core && npm run build:billing && npm run build:chat && npm run build -w spine-server && npm run build -w spine-web",
-    "test": "npm test -w spine-core && npm test -w billing-client && npm test -w billing-service && npm test -w chat-kit && npm test -w spine-server && npm test -w spine-web"
+    "build:web": "npm run build:core && npm run build -w spine-web",
+    "build": "npm run build:core && npm run build:billing && npm run build -w spine-server && npm run build -w spine-web",
+    "test": "npm test -w spine-core && npm test -w billing-client && npm test -w billing-service && npm test -w spine-server && npm test -w spine-web"
   },
   "allowScripts": {
     "better-sqlite3@13.0.3": true,

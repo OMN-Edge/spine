@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { lockPage } from 'chat-kit';
+import { lockPage } from '@omn-edge/chat-kit';
 import { setNavOpen } from '../nav-open';
 import { useI18n } from '../i18n';
 import { Wordmark } from './Logo';

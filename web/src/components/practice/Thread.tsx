@@ -7,7 +7,7 @@ import { keyForConnection } from '../../practice';
 import { useI18n } from '../../i18n';
 import { useFormat } from '../../format';
 import { action } from '../buttons';
-import { Icon, iconButton, ICONS, OtherMessage, UserBubble, WriteBox } from 'chat-kit';
+import { Icon, iconButton, ICONS, OtherMessage, UserBubble, WriteBox } from '@omn-edge/chat-kit';
 
 /**
  * A conversation between a patient and a doctor (SECURITY.md M-60), the same for both sides: each message is sealed on the device that wrote it to
