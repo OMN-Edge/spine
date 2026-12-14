@@ -311,6 +311,8 @@ The person sees the same history under Account, with each app they allowed: when
 
 Everything an app calls is described for machines at `https://<server>/api/openapi.json` (OpenAPI 3.1): each route with its parameters, its body, its answers and errors, and a link to the section of this page or [clinic-backbone.md](clinic-backbone.md) that explains it. The two guides are on Spine's own site at `/developers`, and as Markdown at `/api/developer-guides/integrations` and `/api/developer-guides/clinic-backbone`. Nothing of these needs a key: they describe the routes, and are the same for everyone.
 
+An app written in JavaScript or TypeScript can use [spine-client](https://github.com/OMN-Edge/spine-client) (MIT, for Node and the browser, with the app's own libsodium): the steps of this guide and of [clinic-backbone.md](clinic-backbone.md) on the app's side, from signing a person in to sealed records and large files. It is one way to follow these guides, not a second contract: the guides are what Spine holds to. Spine's CI runs the release it pins against Spine itself (`server/src/__tests__/spine-client.test.ts`), so a change to Spine that would break an app on that release fails there.
+
 A coding assistant can read the same through Spine's documentation MCP server, at `https://<server>/api/mcp` (Streamable HTTP, answers as JSON). Its tools: `list_routes`, `get_route` (a route in full, with its guide section), `read_guide` and `search_docs`; the guides and the description are also its resources. It calls no route and reads no account: it is documentation. For Claude Code: `claude mcp add --transport http spine-docs https://<server>/api/mcp`.
 
 ## What an app uses
