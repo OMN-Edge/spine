@@ -290,8 +290,9 @@ try {
   // Looked at, as it was saved: the viewer opens over the page at the middle image, read from the pieces in the vault, and the arrow keys move through the scan.
   await pat.press('Look at the scan');
   const drawn = async () => pat.p.evaluate(() => { const c = document.querySelector('dialog .sk-canvas'); return c ? c.width : 0; });
+  // An empty canvas is 300 wide: the image is drawn when the canvas takes the slice's own width.
   let width = 0;
-  for (let t = 0; t < 30000 && width === 0; t += 250) { width = await drawn(); if (!width) await wait(250); }
+  for (let t = 0; t < 60000 && width !== 360; t += 250) { width = await drawn(); if (width !== 360) await wait(250); }
   check(width === 360 && await pat.waitFor(`Image ${SLICES / 2 + 1} of ${SLICES}`, 5000), `the scan opens over the page, an image drawn as stored (${width} wide), at the middle of ${SLICES}`);
   check((await pat.text()).includes('it is not a tool for diagnosis'), 'the viewer says it only shows the images as saved');
   await pat.p.keyboard.press('ArrowRight');
