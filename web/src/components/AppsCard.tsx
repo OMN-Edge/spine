@@ -48,11 +48,10 @@ export default function AppsCard() {
   useEffect(load, [load]);
   const WHAT: Record<AppScope, string> = {
     openid: t('signs you in'), email: t('your email address'), profile: t('your name and date of birth'), health: t('your allergies, medicines and conditions'),
-    visits: t('sends you visits'), links: t('asks for links for appointments'), practice: t('your practice'), clinic: t('you work in the clinic’s records with it'), upload: t('you send files to the clinic for its review'),
+    visits: t('sends you visits'), links: t('asks for links for appointments'), practice: t('your practice'), clinic: t('you work in the clinic’s records with it'),
   };
   const DID: Record<AppLogEntry['kind'], string> = {
     allowed: t('You allowed it'), signed_in: t('Signed you in'), sent: t('Sent you a visit or a request'), refused: t('Something it sent was not accepted'), study_taken: t('You took in a large file it sent'), study_declined: t('You declined a large file it sent'),
-    deposit_made: t('You sent a file for review'), deposit_accepted: t('Your file was accepted'), deposit_rejected: t('Your file was not accepted'), deposit_expired: t('Your file was not reviewed in time and was removed'),
     study_expired: t('A large file it sent was not taken in time'), history_window: t('You let it send your history'), inbox_ended: t('You stopped its visits'), ended: t('You ended it'),
   };
   // Allow the app to send the history now: whatever the answer (a window is open already, or was a short while ago), the card is read again and says where it stands.
@@ -74,7 +73,7 @@ export default function AppsCard() {
           {grants.map(g => (
             <li key={g.id} className="py-3">
               <p className="text-gray-900">{g.app?.name ?? t('An app no longer on Spine')} <span className="text-sm text-gray-500">{t('since {date}', { date: format.date(g.created_at) })}</span></p>
-              <p className="text-sm text-gray-600">{g.scopes.map(s => WHAT[s]).join(', ')}</p>
+              <p className="text-sm text-gray-600">{g.scopes.filter(s => s in WHAT).map(s => WHAT[s]).join(', ')}</p>
               <HistoryLine history={g.history} onOpen={() => void openHistory(g.id)} />
               <button type="button" onClick={() => showLog(g.id)} aria-expanded={shown === g.id} className="mt-1 text-sm text-brand-700 hover:underline">{shown === g.id ? t('Hide what it did') : t('What it did')}</button>
               {shown === g.id && (

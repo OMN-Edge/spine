@@ -272,7 +272,8 @@ describe('the clinic backbone', () => {
 
     // The owner chooses the care team alone: the admin stops opening it, and the file waits for a key without them.
     expect((await bb('toma', 'PUT', `${c}/access`, { access: 'care_team' })).statusCode).toBe(403);
-    expect((await bb('olga', 'PUT', `${c}/access`, { access: 'everyone' })).json().code).toBe('care_files');
+    // Nothing opens every care file to every member: a clinic's patients each have one.
+    expect((await bb('olga', 'PUT', `${c}/access`, { access: 'everyone' })).statusCode).toBe(400);
     expect((await bb('olga', 'PUT', `${c}/access`, { access: 'care_team' })).statusCode).toBe(200);
     expect((await bb('toma', 'GET', `${c}/records/${rid}`)).statusCode).toBe(403);
     expect((await bb('petra', 'GET', `${c}/files/${cf}`)).json().file.stale).toBe(true);
@@ -297,9 +298,8 @@ describe('the clinic backbone', () => {
     await deleteAccount((await getAccountsStore().users.findByEmail('toma-bb@example.com'))!.id);
     expect((await bb('petra', 'GET', `${c}/files/${cf}`)).json().file.stale).toBe(true);
 
-    // A clinic that opens every file to everyone has no care files.
-    const open = (await bb('radu', 'POST', '/api/backbone/clinics', { name: 'Cabinet Deschis', access: 'everyone', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) })).json().clinic;
-    expect((await bb('radu', 'POST', `/api/backbone/clinics/${open.id}/files`, { care_team: [], keys: [], recovery_wrapped: b64(80) })).json().code).toBe('everyone');
+    // Nor can a clinic be made that way.
+    expect((await bb('radu', 'POST', '/api/backbone/clinics', { name: 'Cabinet Deschis', access: 'everyone', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) })).statusCode).toBe(400);
   });
 
   it('passes the clinic on when its owner’s account is deleted, and removes one with nobody else in it, with its records', async () => {

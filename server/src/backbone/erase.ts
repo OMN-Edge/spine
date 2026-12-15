@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import type { AppEventKind, BackboneDeposit, BackboneUpload } from 'spine-core/store/types.js';
-import { noteApp } from '../apps/events.js';
+import type { BackboneDeposit, BackboneUpload } from 'spine-core/store/types.js';
 import { objects } from '../objects/index.js';
 import { logger } from 'spine-core/logger.js';
 import { reasonOf } from '../failure.js';
@@ -17,15 +16,10 @@ export async function handOverClinicsOf(userId: string): Promise<void> {
   const at = new Date().toISOString();
   // What the account was sending goes first, with its room, in every clinic it is in.
   for (const u of await s.backbone.uploadsBy(userId)) await discardUpload(u, 'ended');
-  // What the account was sending to a clinic's drop box goes too, with its room: a file waiting for review leaves with its patient; one accepted is the clinic's now.
-  const sent = await s.backbone.depositsBy(userId);
-  for (const d of sent) await discardOne(d, 'ended');
   const { passed, alone, memberships } = await s.backbone.handOver(userId, at);
   // The clinic's log says the owner changed, and that the account left: its members should move the key on, as after any removal.
   for (const p of passed) await s.backbone.log({ id: randomUUID(), clinic_id: p.clinic_id, member_id: p.from, action: 'owner_changed', target_id: p.to, file_id: null, record_id: null, at });
   for (const m of memberships) await s.backbone.log({ id: randomUUID(), clinic_id: m.clinic_id, member_id: m.member_id, action: 'account_deleted', target_id: m.member_id, file_id: null, record_id: null, at });
-  // The clinic's log named them by their identifier for the app: their account is gone, and the name with it.
-  for (const sub of new Set(sent.map(d => d.sub))) await s.backbone.forgetPatient(sub);
   for (const clinicId of alone) {
     for (const u of await s.backbone.uploadsOf(clinicId)) await discardUpload(u, 'ended');
     for (const d of await s.backbone.depositsIn(clinicId)) await removeDepositBytes(d);
@@ -74,8 +68,6 @@ export const recordKey = (clinicId: string, recordId: string) => `backbone/${cli
 /** Where a deposit's sealed bytes are kept: under its clinic, by ids the server made. */
 export const depositKey = (clinicId: string, depositId: string) => `backbone-deposits/${clinicId}/${depositId}`;
 
-const quiet = { warn: (obj: { err: string; kind: string }, msg: string) => logger.warn(msg, obj) };
-
 /** Whatever is stored of a deposit: a bucket's session or the pieces on a disk, and the object. */
 export async function removeDepositBytes(d: BackboneDeposit): Promise<void> {
   const r = objects().resumable;
@@ -85,25 +77,17 @@ export async function removeDepositBytes(d: BackboneDeposit): Promise<void> {
   await objects().remove(key);
 }
 
-/** One line of the clinic's log about a deposit: who did it (a patient is named by their identifier for the app, `system` is the hourly sweep), never what is in it. */
+/** One line of the clinic's log about a deposit: who did it (`patient`, whom Spine does not know; `system`, the hourly sweep), never what is in it. */
 export const logDeposit = (d: BackboneDeposit, actor: string, action: string, extra: { file?: string | null; record?: string | null } = {}) =>
   getAccountsStore().backbone.log({ id: randomUUID(), clinic_id: d.clinic_id, member_id: actor, action, target_id: d.id, file_id: extra.file ?? null, record_id: extra.record ?? null, at: new Date().toISOString() });
 
-/** The patient's own log under Account (docs/integrations.md, "What happened"): the kind and the time, with the deposit's id. Never in the app's feed. */
-export async function noteDeposit(log: Parameters<typeof noteApp>[0], d: BackboneDeposit, kind: Extract<AppEventKind, `deposit_${string}`>): Promise<void> {
-  if (!d.user_id) return;
-  const grant = await getAccountsStore().apps.grantById(d.grant_id);
-  if (grant) await noteApp(log, d.user_id, grant.app_id, kind, d.id);
-}
-
 /**
- * A deposit that will not be reviewed: one whose bytes are still on their way (cancelled by its patient, past its day, ended with its account) or one waiting
- * past its days, or with its account. The row changes first, in one statement, with the room; then the bytes. Logged in the clinic's log; an expired one
- * waiting for review is told to its patient. False when it had gone already.
+ * A deposit that will not be reviewed: one whose bytes are still on their way (cancelled by its patient, past its day, its app closed) or one waiting
+ * past its days. The row changes first, in one statement, with the room; then the bytes. Logged in the clinic's log. False when it had gone already.
  */
 export async function discardDeposit(d: BackboneDeposit, why: 'cancelled' | 'expired' | 'ended'): Promise<boolean> {
   const s = getAccountsStore();
-  const actor = why === 'cancelled' ? `patient:${d.sub}` : 'system';
+  const actor = why === 'cancelled' ? 'patient' : 'system';
   // What was read may have been decided since (accepted, finished): only the row as it stands is discarded.
   const now = await s.backbone.deposit(d.id);
   if (!now || now.state !== d.state) return false;
@@ -117,8 +101,7 @@ export async function discardDeposit(d: BackboneDeposit, why: 'cancelled' | 'exp
     const closed = await s.backbone.closeDeposit(d.id, 'expired', null, new Date().toISOString());
     if (!closed) return false;
     await removeDepositBytes(d);
-    await logDeposit(d, actor, why === 'expired' ? 'deposit_expired' : 'deposit_removed');
-    if (why === 'expired') await noteDeposit(quiet, d, 'deposit_expired');
+    await logDeposit(d, actor, 'deposit_expired');
     return true;
   }
   return false;

@@ -185,7 +185,7 @@ describe('Sign in with Spine', () => {
     expect(used.months[0].month).toBe(month);
     // Three sign-ins in all this month (one in the test before), by one person.
     expect(used.months[0].amounts).toMatchObject({ sign_ins: 3, people: 1, deliveries: 1, delivery_bytes: body.length });
-    expect(used.now).toEqual({ connected: 1, clinics: 0, stored_bytes: 0 });
+    expect(used.now).toEqual({ connected: 1, clinics: 0, stored_bytes: 0, patients: 0, treated: 0 });
     expect(JSON.stringify(used)).not.toContain('sofia');
     // Another account's app is not theirs to see; the support job sees it, marketing does not.
     expect((await call('GET', `/api/clinic-apps/${appId}/usage`, sofia)).statusCode).toBe(404);

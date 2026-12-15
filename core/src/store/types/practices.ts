@@ -341,6 +341,11 @@ export interface ClinicAppRecord {
   version: number;
   /** Whether its owner keeps a sealed copy of its key file here (the copy itself is read by `sealedKeys`). */
   has_sealed_keys: boolean;
+  /**
+   * The addresses its server asks for patients' key shares from (docs/clinic-backbone.md, step 11); empty, any address. A key file stolen from the
+   * server is then of no use for that elsewhere. Not something a person approves: it narrows what the app can do.
+   */
+  share_from: string[];
   state: 'review' | 'open' | 'declined';
   review_note: string | null;
   reviewed_by: string | null;
@@ -371,12 +376,12 @@ export interface AppGrantRecord {
  * device took that in), `inbox_ended` (the person disconnected the inbox, sign-in still works) and `ended` (the person ended all of it, or deleted
  * their account).
  */
-export const APP_EVENT_KINDS = ['allowed', 'signed_in', 'sent', 'taken', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'deposit_made', 'deposit_accepted', 'deposit_rejected', 'deposit_expired', 'inbox_ended', 'ended'] as const;
+export const APP_EVENT_KINDS = ['allowed', 'signed_in', 'sent', 'taken', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'inbox_ended', 'ended'] as const;
 export type AppEventKind = typeof APP_EVENT_KINDS[number];
 /** The kinds an app reads in its feed: what it cannot learn otherwise. */
 export const APP_FEED_KINDS: readonly AppEventKind[] = ['taken', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'inbox_ended', 'ended'];
 /** The kinds the person reads in their log: what the app did, and what they did about it. */
-export const APP_LOG_KINDS: readonly AppEventKind[] = ['allowed', 'signed_in', 'sent', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'deposit_made', 'deposit_accepted', 'deposit_rejected', 'deposit_expired', 'inbox_ended', 'ended'];
+export const APP_LOG_KINDS: readonly AppEventKind[] = ['allowed', 'signed_in', 'sent', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'inbox_ended', 'ended'];
 /** What an event adds to its kind, coarse and never content: a study's id, why a delivery was refused, how many files were not taken in, when a window ends. */
 export type AppEventDetail = Partial<Record<'study' | 'reason' | 'until', string>> & Partial<Record<'skipped', number>>;
 export interface AppEventRecord { id: string; app_id: string; grant_id: string; sub: string; inbox_id: string | null; kind: AppEventKind; ref: string | null; detail?: AppEventDetail | null; at: string }
@@ -404,11 +409,16 @@ export type ClinicAppDetails = Pick<ClinicAppRecord, 'name' | 'contact' | 'redir
  * (different people who signed in), `deliveries` and `delivery_bytes` (visits and link requests sent to inboxes), `records_written`,
  * `bytes_written`, `records_read` and `bytes_read` (on the clinic backbone).
  */
-export const APP_METRICS = ['sign_ins', 'people', 'deliveries', 'delivery_bytes', 'records_written', 'bytes_written', 'records_read', 'bytes_read'] as const;
+export const APP_METRICS = ['sign_ins', 'people', 'deliveries', 'delivery_bytes', 'records_written', 'bytes_written', 'records_read', 'bytes_read', 'key_shares'] as const;
 export type AppMetric = typeof APP_METRICS[number];
 export interface AppUsageMonth { month: string; amounts: Partial<Record<AppMetric, number>> }
 /** What an app holds now: the people who allowed it and have not ended it, and its clinics on the backbone with the bytes they keep. */
-export interface AppStanding { connected: number; clinics: number; stored_bytes: number }
+/**
+ * What an app holds now: the people who allow it, its clinics and their bytes, and their patients (docs/integrations.md, "What an app uses"): every
+ * patient of a clinic has a care file, so `patients` counts the care files of its clinics, and `treated` those with anything written to them since
+ * the month began (a record, a state, a version of a patient's copy, a deposit filed into it).
+ */
+export interface AppStanding { connected: number; clinics: number; stored_bytes: number; patients: number; treated: number }
 
 export interface AppRepository {
   // The account that registers apps.
@@ -421,6 +431,8 @@ export interface AppRepository {
   replaceKeys(userId: string, appId: string, keys: Pick<ClinicAppRecord, 'sign_key' | 'box_key'>, now: string): Promise<boolean>;
   /** Keeps (or with null, removes) the key file sealed under the owner's account key. */
   keepSealedKeys(userId: string, appId: string, sealed: string | null, now: string): Promise<boolean>;
+  /** The addresses its server asks for patients' key shares from, set by its owner; an empty list lets any address ask. */
+  shareFrom(userId: string, appId: string, addresses: string[], now: string): Promise<boolean>;
   /** The sealed key file, to its owner only. */
   sealedKeys(userId: string, appId: string): Promise<string | null>;
   /** A new secret for the app (its hash), or none. */
@@ -462,7 +474,8 @@ export interface AppRepository {
   prunePeople(month: string): Promise<number>;
   /** The counts of the months from `since` (`YYYY-MM`), newest first. */
   usage(appId: string, since: string): Promise<AppUsageMonth[]>;
-  standing(appId: string): Promise<AppStanding>;
+  /** What it holds now; `monthStart` is when this month began (an ISO time), for `treated`. */
+  standing(appId: string, monthStart: string): Promise<AppStanding>;
 
   // What happened (the kinds and times, never what was sent).
   /** Keeps one event of the person's. */

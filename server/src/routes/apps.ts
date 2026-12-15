@@ -9,11 +9,11 @@ import { mailAfter, secondFactorMethod, securityChangeMail } from '../identity/i
 import { publicUrl } from 'spine-core/config.js';
 import { needs, type Doors } from '../staff/jobs.js';
 import { adminEmails, historyEnds, inboxLimits } from '../config.js';
-import { hashOf, issuerOf, pkceMatches, sameHash, signerFrom, subjectFor, verifyAssertion, ASSERTION_MAX_S, type Signer } from '../apps/tokens.js';
+import { hashOf, pkceMatches, sameHash, signerFrom, subjectFor, type Signer } from '../apps/tokens.js';
+import { appOfAssertion, issuer, oneAddress } from '../apps/assertion.js';
 import { noteApp } from '../apps/events.js';
-import { discardDeposit } from '../backbone/erase.js';
 import { inboxFields, OPEN_INBOXES_LIMIT } from './inboxes.js';
-import { countUse, usageSince } from '../apps/usage.js';
+import { countUse, monthOf, usageSince } from '../apps/usage.js';
 import { windowCounter } from '../rate-limit.js';
 
 /**
@@ -24,9 +24,9 @@ import { windowCounter } from '../rate-limit.js';
  * Spine answers the app a one-time code, which the app exchanges for an ID token (EdDSA) with that sealed part beside it. The server never reads the
  * sealed part. A person ends what they allowed at any time, and the inbox made for it ends with it.
  */
-export const SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links', 'practice', 'clinic', 'upload'] as const;
-/** What a code can be made for with no window, within what the person allowed: nothing here needs the device to seal anything (`upload` is sealed by the patient's browser to the clinic's own key). */
-const SILENT_SCOPES: readonly Scope[] = ['openid', 'email', 'upload'];
+export const SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links', 'practice', 'clinic'] as const;
+/** What a code can be made for with no window, within what the person allowed: nothing here needs the device to seal anything. */
+const SILENT_SCOPES: readonly Scope[] = ['openid', 'email'];
 type Scope = typeof SCOPES[number];
 const APP_ID = /^[A-Za-z0-9_-]{22}$/;
 const KEY = /^[A-Za-z0-9_-]{43}$/;
@@ -87,7 +87,7 @@ const SEALED_KEYS = /^[A-Za-z0-9_-]{40,4000}$/;
 
 const appOut = (a: ClinicAppRecord) => ({
   id: a.id, name: a.name, contact: a.contact, redirect_uris: a.redirect_uris, sign_key: a.sign_key, box_key: a.box_key, confidential: a.secret_hash !== null,
-  keys_changed_at: a.keys_changed_at, has_sealed_keys: a.has_sealed_keys, reviewed_at: a.reviewed_at,
+  keys_changed_at: a.keys_changed_at, has_sealed_keys: a.has_sealed_keys, share_from: a.share_from, reviewed_at: a.reviewed_at,
   state: a.state, review_note: a.review_note, created_at: a.created_at, updated_at: a.updated_at,
 });
 /** Where the window for sending the patient's history stands for the inbox of a grant: when it ends if it is open, and whether the patient may open one now. */
@@ -122,7 +122,6 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
   const deskLook = needs(doors, 'support', 'look');
   const deskChange = needs(doors, 'support', 'change');
   const signer: Signer = signerFrom(opts.secret);
-  const issuer = () => publicUrl('').replace(/\/$/, '');
 
   // ---- What an app reads to sign people in (OpenID Connect Discovery) ----
 
@@ -222,7 +221,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
   const NOBODY = '00000000-0000-0000-0000-000000000000';
   // The consent page, asked to answer without showing anything. Only Spine's own page calls it (the cookie goes with it, so it is a same-origin route as the
   // consent is). Nobody being signed in is an answer, not a 401, and so is a person who never allowed this app: the same answer, `login_required`, so an
-  // app cannot find out whether a visitor has a Spine session (M-61). A code only for what needs nothing the device must seal (openid, email and upload), within
+  // app cannot find out whether a visitor has a Spine session (M-61). A code only for what needs nothing the device must seal (openid and email), within
   // what the person allowed; the grant and the inbox of it stay as they are.
   app.post<{ Body: Record<string, unknown> }>('/api/oauth/silent', { bodyLimit: 8_000, config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
     const b = req.body ?? {};
@@ -299,8 +298,6 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     if (g.inbox_id) await endInbox(req.userId, g.inbox_id, now);
     // And every session of the clinic backbone made from it (M-62).
     await store().backbone.endSessions(req.userId, g.id);
-    // And every file the person was still sending to a clinic's drop box through it: the bytes would not be reviewed, and they hold the clinic's room.
-    for (const d of await store().backbone.depositsBy(req.userId)) if (d.grant_id === g.id && d.state === 'uploading') await discardDeposit(d, 'ended');
     await noteApp(req.log, req.userId, g.app_id, 'ended');
     return reply.send({ ok: true });
   });
@@ -378,16 +375,10 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
   app.get<{ Querystring: { after?: string } }>('/api/apps/events', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
     openToApps(reply);
     const refuse = () => reply.status(401).header('WWW-Authenticate', 'Bearer error="invalid_client"').send({ error: 'invalid_client' });
-    const m = typeof req.headers.authorization === 'string' ? /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/.exec(req.headers.authorization) : null;
-    if (!m || m[1].length > 4_000) return refuse();
-    const iss = issuerOf(m[1]);
-    const a = iss && APP_ID.test(iss) ? await store().apps.byId(iss) : null;
-    if (!a || a.state !== 'open') return refuse();
-    const now = Date.now();
-    const claims = verifyAssertion(m[1], a.id, a.sign_key, `${issuer()}/api/apps/events`, now);
-    if (!claims) return refuse();
     // Each assertion once: one copied from a log or a proxy reads nothing.
-    if (await store().maintenance.hitWindow('app-assertion', `${a.id}:${claims.jti}`, (ASSERTION_MAX_S + 60) * 1000, now) > 1) return refuse();
+    const a = await appOfAssertion(req, '/api/apps/events');
+    if (!a) return refuse();
+    const now = Date.now();
     const after = cursorIn(req.query.after);
     if (after === undefined) return reply.status(400).send({ error: 'invalid_request', error_description: 'after: the next value of an earlier answer' });
     const rows = await store().apps.feed(a.id, APP_FEED_KINDS, after, daysAgo(FEED_DAYS), new Date(now - FEED_SETTLE_MS).toISOString(), FEED_PAGE + 1);
@@ -459,6 +450,16 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     return sealed ? reply.header('Cache-Control', 'no-store').send({ sealed }) : reply.status(404).send({ error: 'no copy is kept for this app' });
   });
 
+  // The addresses its server asks for patients' key shares from (docs/clinic-backbone.md, step 11): ten at most, each one address; none, any address.
+  // It only narrows what the app's key can do, so no person at Spine looks at it again.
+  app.put<{ Params: { id: string }; Body: { addresses?: unknown } }>('/api/clinic-apps/:id/share-from', { preHandler: [requireAuth, requireRecentAuth], config: { rateLimit: { max: 20, timeWindow: '1 hour' } } }, async (req, reply) => {
+    const given = req.body?.addresses;
+    const addresses = Array.isArray(given) && given.length <= 10 ? given.map(oneAddress) : null;
+    if (!addresses || addresses.some(x => x === null)) return reply.status(400).send({ error: 'addresses: up to ten IP addresses, each one address (no range or name)', code: 'invalid' });
+    const done = APP_ID.test(req.params.id) && await store().apps.shareFrom(req.userId, req.params.id, [...new Set(addresses as string[])], new Date().toISOString());
+    return done ? reply.send({ app: appOut((await store().apps.byId(req.params.id))!) }) : reply.status(404).send({ error: 'no such app' });
+  });
+
   app.post<{ Params: { id: string } }>('/api/clinic-apps/:id/secret', { preHandler: [requireAuth, requireRecentAuth], config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (req, reply) => {
     const secret = randomBytes(32).toString('base64url');
     const done = await store().apps.setSecret(req.userId, req.params.id, hashOf(secret), new Date().toISOString());
@@ -466,7 +467,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
   });
 
   // What the app used, month by month, and what it holds now: for its builder, and for the support job (billing later).
-  const usageOf = async (a: ClinicAppRecord) => ({ months: await store().apps.usage(a.id, usageSince()), now: await store().apps.standing(a.id) });
+  const usageOf = async (a: ClinicAppRecord) => ({ months: await store().apps.usage(a.id, usageSince()), now: await store().apps.standing(a.id, `${monthOf()}-01T00:00:00.000Z`) });
 
   app.get<{ Params: { id: string } }>('/api/clinic-apps/:id/usage', { preHandler: [requireAuth] }, async (req, reply) => {
     const a = APP_ID.test(req.params.id) ? (await store().apps.mine(req.userId)).find(x => x.id === req.params.id) : undefined;

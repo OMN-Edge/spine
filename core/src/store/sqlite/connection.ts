@@ -64,6 +64,8 @@ const IN_PLACE: InPlace[] = [
   ['source_files', 'received_at', 'TEXT'],
   // How many times an app changed what a person approves, and which of those each person approved (SECURITY.md M-61): none before.
   ['clinic_apps', 'version', 'INTEGER NOT NULL DEFAULT 0'],
+  // The addresses an app's server asks for patients' key shares from (docs/clinic-backbone.md, step 11): none before, any address.
+  ['clinic_apps', 'share_from', "TEXT NOT NULL DEFAULT '[]'"],
   ['app_grants', 'approved_version', 'INTEGER'],
   // What an app's event adds to its kind (a study, a reason, a count; docs/integrations.md, "What happened"): events from before have none.
   ['app_events', 'detail', 'TEXT'],
@@ -77,6 +79,10 @@ const IN_PLACE: InPlace[] = [
   ['backbone_clinics', 'deposit_roles', "TEXT NOT NULL DEFAULT 'owner,admin,doctor'"],
   ['backbone_clinics', 'deposit_confirm_mb', 'INTEGER NOT NULL DEFAULT 100'],
   ['backbone_sessions', 'kind', "TEXT NOT NULL DEFAULT 'clinic'"],
+  // A patient's copy's versions are records that name it (docs/clinic-backbone.md, "A patient's copy"), and a deposit names the drop-box session it was
+  // started in, not an account (docs/clinic-backbone.md, "Deposits from patients").
+  ['backbone_records', 'copy_id', 'TEXT'],
+  ['backbone_deposits', 'opened_by', 'TEXT'],
   // A passkey that opens the vault holds the account key sealed under a key its PRF output makes; the server cannot open it.
   ['user_passkeys', 'wrapped_key', 'TEXT'],
   // The sign-up a confirmation link is for (S-98): links from before are for the account's own.
@@ -183,6 +189,18 @@ function addColumnsInPlace(db: Database): void {
     const present = columns(table);
     if (present.length > 0 && !present.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
+
+  // A deposit named its patient's account, their grant and their identifier for the app; it names none of them now, so they go, with the index on the account.
+  const deposits = columns('backbone_deposits');
+  if (deposits.includes('grant_id')) {
+    db.transaction(() => {
+      db.exec('DROP INDEX IF EXISTS idx_backbone_deposits_user');
+      for (const column of ['user_id', 'grant_id', 'sub']) db.exec(`ALTER TABLE backbone_deposits DROP COLUMN ${column}`);
+    })();
+  }
+
+  // No clinic opens every file to every member any more: one that had chosen it keeps the default, and makes its patients' care files from now on.
+  if (columns('backbone_clinics').length > 0) db.exec("UPDATE backbone_clinics SET access = 'care_team_and_admins' WHERE access = 'everyone'");
 
   // The two that do more than add a column, each in a transaction of its own.
   const pages = columns('pages');

@@ -100,7 +100,7 @@ async function keepCopyOf(appId: string, file: AppKeyFile): Promise<boolean> {
 function AppCard({ app, secondStep, onChanged, onSecret }: { app: ClinicApp; secondStep: boolean; onChanged: () => void; onSecret: (s: string) => void }) {
   const { t } = useI18n();
   const format = useFormat();
-  const [open, setOpen] = useState<'change' | 'keys' | null>(null);
+  const [open, setOpen] = useState<'change' | 'keys' | 'addresses' | null>(null);
   const [error, setError] = useState('');
   const state = t(APP_STATE[app.state]);
   const downloadCopy = async () => {
@@ -122,18 +122,45 @@ function AppCard({ app, secondStep, onChanged, onSecret }: { app: ClinicApp; sec
         <dt className="text-gray-500">client_id</dt><dd className="break-all font-mono text-gray-900">{app.id}</dd>
         <dt className="text-gray-500">{t('Returns to')}</dt><dd className="break-all text-gray-900">{app.redirect_uris.join(', ')}</dd>
         {app.keys_changed_at && <><dt className="text-gray-500">{t('Keys replaced')}</dt><dd className="text-gray-900">{format.dateTime(app.keys_changed_at)}</dd></>}
+        <dt className="text-gray-500">{t('Server addresses')}</dt><dd className="break-all font-mono text-gray-900">{app.share_from.length ? app.share_from.join(', ') : <span className="font-sans">{t('Any (none named)')}</span>}</dd>
       </dl>
       <p className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm">
         <button type="button" aria-expanded={open === 'change'} onClick={() => setOpen(o => (o === 'change' ? null : 'change'))} className="text-brand-700 underline">{open === 'change' ? t('Cancel') : t('Change')}</button>
         {app.confidential && <button type="button" onClick={() => void api.apps.newSecret(app.id).then(r => onSecret(r.client_secret)).catch(() => setError(t('It was not saved. Check your connection and try again.')))} className="text-gray-600 underline">{t('A new secret')}</button>}
         {app.has_sealed_keys && <button type="button" onClick={() => void downloadCopy()} className="text-gray-600 underline">{t('Save the key file again')}</button>}
+        <button type="button" aria-expanded={open === 'addresses'} onClick={() => setOpen(o => (o === 'addresses' ? null : 'addresses'))} className="text-gray-600 underline">{open === 'addresses' ? t('Cancel') : t('Set the server’s addresses')}</button>
         <button type="button" aria-expanded={open === 'keys'} onClick={() => setOpen(o => (o === 'keys' ? null : 'keys'))} className="text-gray-600 underline">{open === 'keys' ? t('Cancel') : t('Replace the keys')}</button>
       </p>
       {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
       {app.state !== 'review' && <AppUsage load={() => api.apps.usage(app.id)} />}
       {open === 'change' && <AppForm app={app} secondStep={secondStep} onDone={() => { setOpen(null); onChanged(); }} />}
       {open === 'keys' && <ReplaceKeys app={app} secondStep={secondStep} onDone={() => { setOpen(null); onChanged(); }} />}
+      {open === 'addresses' && <ServerAddresses app={app} onDone={() => { setOpen(null); onChanged(); }} />}
     </li>
+  );
+}
+
+/**
+ * The addresses the app's server asks for patients' key shares from (docs/clinic-backbone.md, step 11): Spine answers only those, so the app's key file
+ * copied off its server is of no use for that. Saved at once: it only narrows what the key can do.
+ */
+function ServerAddresses({ app, onDone }: { app: ClinicApp; onDone: () => void }) {
+  const { t } = useI18n();
+  const [text, setText] = useState(app.share_from.join('\n'));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async () => {
+    setBusy(true); setError('');
+    try { await api.apps.shareFrom(app.id, text.split('\n').map(a => a.trim()).filter(Boolean)); onDone(); } catch { setError(t('Check the addresses: one IP address a line, ten at most.')); } finally { setBusy(false); }
+  };
+  return (
+    <form className="mt-4 rounded-lg border border-gray-200 p-4" onSubmit={e => { e.preventDefault(); void save(); }}>
+      <h2 className="font-medium text-gray-900">{t('The server’s addresses')}</h2>
+      <p className="mt-1 text-sm text-gray-700">{t('Spine gives patients’ keys only to requests from these addresses, so a copy of the app’s key file is of no use anywhere else. One IP address a line, ten at most; leave it empty to allow any.')}</p>
+      <label className="mt-3 block text-sm text-gray-700">{t('Server addresses')}<textarea rows={2} value={text} onChange={e => setText(e.target.value)} placeholder="203.0.113.7" className="mt-1 w-full rounded border border-gray-300 px-3 py-2 font-mono text-sm" /></label>
+      {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
+      <button type="submit" disabled={busy} className={`mt-4 ${action()}`}>{t('Save the change')}</button>
+    </form>
   );
 }
 

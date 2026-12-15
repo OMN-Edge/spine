@@ -12,8 +12,8 @@ describe('what a clinic’s app asks', () => {
     expect(requestOf(q({ code_challenge_method: 'plain' }))).toBeNull();
     expect(requestOf(q({ scope: 'email' }))).toBeNull();
     expect(requestOf(q({ scope: 'openid records' }))).toBeNull();
-    // Sending files to the clinic for its review is a scope of its own, which the window shows as a tick.
-    expect(requestOf(q({ scope: 'openid upload' }))?.scope).toEqual(['openid', 'upload']);
+    // Sending files to the clinic is no scope: the app's server opens a drop-box session itself, so a request for it is one Spine does not know.
+    expect(requestOf(q({ scope: 'openid upload' }))).toBeNull();
     expect(requestOf(q({ response_type: 'token' }))).toBeNull();
     expect(requestOf(q({ spine_doctor: 'abc123def4' }))?.doctor).toBe('abc123def4');
     expect(requestOf(q({ spine_doctor: '../x' }))?.doctor).toBeNull();

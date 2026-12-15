@@ -4,13 +4,15 @@ import { Transform } from 'node:stream';
 import { publicUrl } from 'spine-core/config.js';
 import { backboneDepositLimits, backboneStateBytes, type DepositLimits } from '../config.js';
 import { depositRoutes } from './deposits.js';
+import { copyRoutes } from './patient-copies.js';
+import { keyShareRoutes } from './key-shares.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import type { BackboneAccess, BackboneClinic, BackboneFile, BackboneMember, BackboneRecord, BackboneRole, BackboneUpload } from 'spine-core/store/types.js';
 import { hashOf, signerFrom } from '../apps/tokens.js';
 import { objects } from '../objects/index.js';
 import { RangeNotSatisfiable, spanOf } from '../objects/types.js';
 import { bytesSent, rangeAsked, rangeRefused, streamedHeaders } from '../ranges.js';
-import { abandonUpload, discardUpload, recordKey } from '../backbone/erase.js';
+import { abandonUpload, discardUpload, recordKey, removeDepositBytes } from '../backbone/erase.js';
 import { PIECE_UNIT, UPLOAD_MS, registerPieceRoute } from '../uploads/pieces.js';
 import { windowCounter, type WindowLimit } from '../rate-limit.js';
 import { readSlots } from '../read-slots.js';
@@ -39,12 +41,12 @@ const ROLES: BackboneRole[] = ['admin', 'doctor', 'desk'];
 const MANAGERS: BackboneRole[] = ['owner', 'admin'];
 /** Who can be on a care team: anyone but the front desk, which asks to open a care file for some hours. */
 const CARERS: BackboneRole[] = ['owner', 'admin', 'doctor'];
-const ACCESS: BackboneAccess[] = ['everyone', 'care_team_and_admins', 'care_team'];
+const ACCESS: BackboneAccess[] = ['care_team_and_admins', 'care_team'];
 const ASK_HOURS = 12;
 const MAX_FILE_VERSIONS = 200;
 
 const wrappedOk = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= WRAPPED && B64.test(v);
-const openToApps = (reply: FastifyReply) => reply.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Authorization, Content-Type, Content-Range, Range, If-Range, Idempotency-Key, X-Key-Version, X-Replaces, X-Upload-Token').header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS').header('Access-Control-Expose-Headers', 'X-Key-Version, X-State-Id, Range, Content-Range, Accept-Ranges, ETag, Idempotent-Replayed').header('Cache-Control', 'no-store');
+const openToApps = (reply: FastifyReply) => reply.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Authorization, Content-Type, Content-Range, Range, If-Range, Idempotency-Key, X-Key-Version, X-Replaces, X-Upload-Token').header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS').header('Access-Control-Expose-Headers', 'X-Key-Version, X-State-Id, X-Copy-Version, Range, Content-Range, Accept-Ranges, ETag, Idempotent-Replayed').header('Cache-Control', 'no-store');
 const clinicOut = (c: BackboneClinic) => ({ id: c.id, name: c.name, key_version: c.key_version, access: c.access, bytes: c.bytes, created_at: c.created_at });
 const uploadOut = (u: BackboneUpload, received: number) => ({ id: u.id, file_id: u.file_id, record_id: u.record_id, key_version: u.key_version, size: u.size, received, expires_at: u.expires_at });
 const memberOut = (m: BackboneMember) => ({ id: m.id, role: m.role, public_key: m.public_key, state: m.state, created_at: m.created_at, removed_at: m.removed_at });
@@ -99,7 +101,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     // person after a change keeps its clinics, so they are not cut off by an edit; one closed or deleted is not.
     const grant = s ? await store().apps.grantOf(s.user_id, s.app_id) : null;
     const state = s ? (await store().apps.byId(s.app_id))?.state : undefined;
-    // A session a patient made to leave files in a drop box (kind `deposit`) is none of a clinic's people: it opens nothing here.
+    // Only a clinic's people's session (a drop-box session is another table's, and an old patient's one of kind `deposit` is none of theirs): it opens nothing else here.
     if (!s || s.kind !== 'clinic' || !grant || grant.id !== s.grant_id || grant.state !== 'open' || !grant.scopes.includes('clinic') || (state !== 'open' && state !== 'review')) {
       // Checked before the body is read (`onRequest`), and counted for the address: made-up sessions cannot send bodies, nor be tried without end.
       if (await refusals.over(`ip:${req.ip}`, REFUSALS)) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
@@ -286,7 +288,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     if ('error' in found) return refuse(reply, found.error);
     const access = ACCESS.find(a => a === req.body?.access);
     if (!access) return reply.status(400).send({ error: `one of ${ACCESS.join(', ')}` });
-    if ((await store().backbone.setAccess(found.clinic.id, access, new Date().toISOString())) !== 'ok') return reply.status(409).send({ error: 'the clinic has care files: each keeps a care team', code: 'care_files' });
+    await store().backbone.setAccess(found.clinic.id, access, new Date().toISOString());
     await log(found.clinic.id, found.member.id, 'access_changed', { target: access });
     return reply.send({ ok: true, access });
   });
@@ -298,7 +300,6 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   app.post<{ Params: { id: string }; Body: { care_team?: unknown; keys?: unknown; recovery_wrapped?: unknown } }>('/api/backbone/clinics/:id/files', { onRequest: session, config: { rateLimit: { max: 600, timeWindow: '1 minute' }, perSession: { max: 60, windowMs: MINUTE } } }, async (req, reply) => {
     const found = await member(req);
     if ('error' in found) return refuse(reply, found.error);
-    if (found.clinic.access === 'everyone') return reply.status(409).send({ error: 'this clinic opens every file to everyone: write to a shared file', code: 'everyone' });
     const { care_team: team, keys, recovery_wrapped: recovery } = req.body ?? {};
     const list = keyList(keys);
     const care = Array.isArray(team) && team.length <= 50 && team.every(t => typeof t === 'string') && new Set(team).size === team.length ? team as string[] : null;
@@ -386,12 +387,32 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     const list = keyList(keys);
     if (typeof version !== 'number' || !Number.isInteger(version) || !list || !wrappedOk(recovery)) return reply.status(400).send({ error: 'the next version, sealed to each who opens the file and to the recovery key', code: 'invalid' });
     // Each version is sealed again to whoever joins the file, in one body: a bound keeps that body small.
-    if (version > MAX_FILE_VERSIONS) return reply.status(409).send({ error: `${MAX_FILE_VERSIONS} versions at most: copy the records into a new care file`, code: 'versions' });
+    if (version > MAX_FILE_VERSIONS) return reply.status(409).send({ error: `${MAX_FILE_VERSIONS} versions at most: copy the records into a new care file and delete this one`, code: 'versions' });
     const opening = await openers(found.clinic, f.file_id);
     if (!sameSet(list.map(k => k.member_id), opening)) return reply.status(409).send({ error: 'the key sealed to exactly those who open it', code: 'members', openers: opening });
     if ((await store().backbone.rotateFile(found.clinic.id, f.file_id, version, list, recovery)) !== 'ok') return reply.status(409).send({ error: 'not the next version', code: 'stale' });
     await log(found.clinic.id, found.member.id, 'file_rotated', { file: f.file_id });
     return reply.send({ ok: true, key_version: version });
+  });
+
+  // ---- Deleting a file: the owner or an admin, with everything it holds ----
+
+  // Whatever was being sent into it ends first; then its row, its records, its keys, its copies and the deposits filed into it go, and their bytes
+  // after their rows, so nothing is left that a row names. The clinic's log keeps who deleted it and when.
+  app.delete<{ Params: { id: string; file: string } }>('/api/backbone/clinics/:id/files/:file', { onRequest: session, config: { rateLimit: { max: 600, timeWindow: '1 hour' }, perSession: { max: 60, windowMs: HOUR } } }, async (req, reply) => {
+    const found = await member(req, MANAGERS);
+    if ('error' in found) return refuse(reply, found.error);
+    const f = FILE.test(req.params.file) ? await store().backbone.file(found.clinic.id, req.params.file) : null;
+    if (!f) return reply.status(404).send({ error: 'no such file', code: 'not_found' });
+    for (const u of await store().backbone.uploadsOf(found.clinic.id)) if (u.file_id === f.file_id) await discardUpload(u, 'ended');
+    const gone = await store().backbone.deleteFile(found.clinic.id, f.file_id);
+    if (!gone) return reply.status(404).send({ error: 'no such file', code: 'not_found' });
+    // The rows are gone and the room given back: a store that fails to remove some bytes now leaves them unnamed, said in the log, never a refusal.
+    const leftover = (err: unknown) => req.log.warn({ err: (err as Error).message, clinic: found.clinic.id }, 'a deleted file’s bytes were not all removed from the store');
+    for (const id of gone.records) await objects().remove(recordKey(found.clinic.id, id)).catch(leftover);
+    for (const d of gone.deposits) await removeDepositBytes(d).catch(leftover);
+    await log(found.clinic.id, found.member.id, 'file_deleted', { file: f.file_id });
+    return reply.send({ ok: true, records: gone.records.length });
   });
 
   // ---- Asking to open a care file, for some hours ----
@@ -518,6 +539,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
       if (kept !== 'ok') {
         await objects().remove(recordKey(found.clinic.id, record.id));
         if (kept === 'changed') return reply.status(409).send({ error: 'someone saved a newer state: read it, then save yours over it', code: 'changed', state_id: (await store().backbone.stateOf(found.clinic.id, record.file_id))?.id ?? null });
+        if (kept === 'gone') return reply.status(404).send({ error: 'the file was deleted', code: 'deleted' });
         return kept === 'full' ? reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' }) : reply.status(409).send({ error: 'the file was made a care file just now: send it again', code: 'kind' });
       }
       await log(found.clinic.id, found.member.id, state ? 'state_write' : 'write', { file: record.file_id, record: record.id });
@@ -731,6 +753,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     }
     if (kept !== 'ok') {
       await abandonUpload(u);
+      if (kept === 'gone') return reply.status(404).send({ error: 'the file was deleted', code: 'deleted' });
       return kept === 'full' ? reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' }) : reply.status(409).send({ error: 'the file was made a care file just now: send it again', code: 'kind' });
     }
     if (resumable.kind === 'pieces') {
@@ -741,6 +764,12 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
         await resumable.cancel(key);
         throw err;
       }
+    }
+    // The file deleted while the bytes were put in place: they go with the record, rather than stay with no row.
+    if (!(await store().backbone.file(found.clinic.id, record.file_id))) {
+      await store().backbone.dropRecord(found.clinic.id, record.id);
+      await objects().remove(key);
+      return reply.status(404).send({ error: 'the file was deleted', code: 'deleted' });
     }
     await log(found.clinic.id, found.member.id, 'write', { file: record.file_id, record: record.id });
     await countUse(req.log, req.backbone!.appId, { records_written: 1, bytes_written: record.size });
@@ -765,7 +794,11 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   });
 
   // ---- Deposits: files a patient sends to the clinic's drop box, which a person of the clinic accepts or rejects (docs/clinic-backbone.md, "Deposits from patients") ----
-  await depositRoutes(app, { store, signer, maxBytes, limits: { ...backboneDepositLimits(), ...opts.deposits }, member, refuse, log, accessTo, mayWrite, sendObject, session });
+  await depositRoutes(app, { store, maxBytes, limits: { ...backboneDepositLimits(), ...opts.deposits }, member, refuse, log, accessTo, mayWrite, sendObject, session });
+
+  // ---- A patient's copy of a care file, read by its id alone; Spine's halves of patients' keys (docs/clinic-backbone.md) ----
+  await copyRoutes(app, { maxBytes: stateBytes, clinicBytes: maxBytes, session, member, refuse, log, accessTo });
+  await keyShareRoutes(app);
 
   // ---- The log: who opened or wrote what, for the clinic's owner and admins ----
 

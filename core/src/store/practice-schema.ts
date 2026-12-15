@@ -206,6 +206,8 @@ CREATE TABLE IF NOT EXISTS clinic_apps (
   sealed_keys TEXT,
   -- Counted up each time what a person approves changes (its name, contact, return addresses or keys): an approval of an earlier one needs the window again (M-61).
   version INTEGER NOT NULL DEFAULT 0,
+  -- The addresses its server asks for patients' key shares from, as a JSON list (docs/clinic-backbone.md, step 11): none, any address.
+  share_from TEXT NOT NULL DEFAULT '[]',
   state TEXT NOT NULL DEFAULT 'review',
   review_note TEXT,
   reviewed_by TEXT,
@@ -300,10 +302,6 @@ export const PRACTICE_ERASE = [
   // Large records the account was sending (the server discards them first, with their bytes: `server/src/backbone/erase.ts`); any row left, and its room.
   'UPDATE backbone_clinics SET pending = CASE WHEN pending >= (SELECT COALESCE(SUM(u.size), 0) FROM backbone_uploads u WHERE u.clinic_id = backbone_clinics.id AND u.member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)) THEN pending - (SELECT COALESCE(SUM(u.size), 0) FROM backbone_uploads u WHERE u.clinic_id = backbone_clinics.id AND u.member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)) ELSE 0 END',
   'DELETE FROM backbone_uploads WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
-  // What the account was sending to a clinic's drop box (the server discards unfinished and waiting ones first, with their bytes: `server/src/backbone/erase.ts`);
-  // an accepted deposit is the clinic's file now and loses only the account.
-  "UPDATE backbone_deposits SET user_id = NULL, sub = 'gone' WHERE user_id = $1 AND state = 'accepted'",
-  'DELETE FROM backbone_deposits WHERE user_id = $1',
   // The drop box's keys sealed to the account's memberships: a reviewer who leaves takes theirs, and the drop box waits for a new version without them.
   'UPDATE backbone_clinics SET dropbox_stale = 1 WHERE EXISTS (SELECT 1 FROM backbone_dropbox_keys k WHERE k.clinic_id = backbone_clinics.id AND k.member_id IN (SELECT id FROM backbone_members WHERE user_id = $1))',
   'DELETE FROM backbone_dropbox_keys WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
@@ -322,6 +320,9 @@ export const PRACTICE_ERASE = [
   // The account's own log of what apps did, and every row of the apps it registered (the "ended" rows kept without an account for others' apps stay).
   'DELETE FROM app_events WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
   'DELETE FROM app_grants WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
+  // The drop-box sessions its apps' servers opened, and Spine's halves of their patients' keys: what was sealed to those keys cannot be opened again.
+  'DELETE FROM backbone_deposit_sessions WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
+  'DELETE FROM backbone_key_shares WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
   'DELETE FROM clinic_apps WHERE user_id = $1',
   'DELETE FROM inbox_studies WHERE user_id = $1',
   'DELETE FROM clinic_replies WHERE user_id = $1',

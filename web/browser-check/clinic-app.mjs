@@ -320,9 +320,12 @@ try {
   const issuer = (await (await fetch(`${base}/.well-known/openid-configuration`)).json()).issuer;
   const part = o => to64(s.from_string(JSON.stringify(o)));
   const now = Math.floor(Date.now() / 1000);
-  const head = `${part({ alg: 'EdDSA', typ: 'JWT' })}.${part({ iss: app.id, sub: app.id, aud: `${issuer}/api/apps/events`, iat: now, exp: now + 120, jti: randomBytes(18).toString('base64url') })}`;
-  const assertion = `${head}.${to64(s.crypto_sign_detached(s.from_string(head), b64(keyFile.sign.private)))}`;
-  const feed = await fetch(`${base}/api/apps/events`, { headers: { authorization: `Bearer ${assertion}` } });
+  /** An assertion as the app's server makes it: its own signing key, its id, the route's address, a few minutes, an id of its own (each good once). */
+  const assertFor = path => {
+    const head = `${part({ alg: 'EdDSA', typ: 'JWT' })}.${part({ iss: app.id, sub: app.id, aud: `${issuer}${path}`, iat: now, exp: now + 120, jti: randomBytes(18).toString('base64url') })}`;
+    return `${head}.${to64(s.crypto_sign_detached(s.from_string(head), b64(keyFile.sign.private)))}`;
+  };
+  const feed = await fetch(`${base}/api/apps/events`, { headers: { authorization: `Bearer ${assertFor('/api/apps/events')}` } });
   const events = feed.ok ? (await feed.json()).events : [];
   check(events.some(e => e.kind === 'taken' && e.delivery === delivery && e.sub === JSON.parse(s.to_string(b64(tokens.id_token.split('.')[1]))).sub), `the app reads in its feed that the visit was taken in (${feed.status} ${events.map(e => e.kind).join(', ')})`);
 
@@ -333,9 +336,10 @@ try {
   const studyVisit = (await studySent.json()).id;
   check(events.some(e => e.kind === 'study_taken' && e.study === study.id && e.delivery === studyVisit), `the feed says the study was taken in, by its id and the visit's delivery id (${events.map(e => e.kind).join(', ')})`);
 
-  // A patient sends the clinic a file (docs/clinic-backbone.md, step 9): the patient allows `upload` on the window (a tick of its own), the app opens a
-  // deposit session and sends 40 MB sealed in pieces; a person of the clinic (the developer's account, as the clinic's owner) sees it wait, must say the
-  // size back to accept a file above the clinic's limit, accepts it (nothing is moved) and reads it; a second deposit is rejected and its bytes go.
+  // A patient sends the clinic a file (docs/clinic-backbone.md, step 9): the app's server opens a drop-box session with its own key, for a patient it
+  // signed in its own way (no Spine account needed), and the patient's browser sends 40 MB sealed in pieces; a person of the clinic (the developer's
+  // account, as the clinic's owner) sees it wait, learns whose it is from the sealed header, must say the size back to accept a file above the clinic's
+  // limit, accepts it (nothing is moved) and reads it; a second deposit is rejected and its bytes go.
   const consentWith = async (who, scope, state, extra = {}) => {
     const page = who.p;
     const ver = randomBytes(48).toString('base64url');
@@ -347,20 +351,19 @@ try {
     await who.unlock();
     await who.go(`/connect-app?${qq}`);
     await who.waitFor('Tick what it may have', 15000);
-    const sawTick = await page.evaluate(() => document.body.innerText.includes('Send files to the clinic from this app, for its staff to review'));
     await page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim().toLowerCase().startsWith('allow'))?.click());
     for (let t = 0; t < 15000 && !landed; t += 250) await wait(250);
     page.off('request', watch);
     if (!landed) console.log('note: no return to the app; the page says:', (await page.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ').slice(0, 300));
     const code = landed?.searchParams.get('code') ?? '';
     const tk = await (await fetch(`${base}/api/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: app.id, redirect_uri: BACK, code_verifier: ver, ...(secret ? { client_secret: secret } : {}) }) })).json().catch(() => ({}));
-    return { token: tk.access_token, sawTick };
+    return { token: tk.access_token };
   };
   const bbCall = (session, method, url, body, headers = {}) => fetch(`${base}${url}`, { method, headers: { authorization: `Bearer ${session}`, origin: base, ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
   const staff = await consentWith(dev, 'openid clinic', 'st-clinic');
   const staffOpen = await fetch(`${base}/api/backbone/sessions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ access_token: staff.token }) });
   const staffSession = (await staffOpen.json().catch(() => ({}))).session;
-  check(!!staffSession && !staff.sawTick, `a person of the clinic signs in to its app and holds a clinic session, and the window did not offer to send files (${staffOpen.status})`);
+  check(!!staffSession, `a person of the clinic signs in to its app and holds a clinic session (${staffOpen.status})`);
   const rnd = n => to64(s.randombytes_buf(n));
   const made = await (await bbCall(staffSession, 'POST', '/api/backbone/clinics', { name: 'Clinica Exemplu', public_key: rnd(32), wrapped: rnd(80), recovery_key: rnd(32), recovery_wrapped: rnd(80) })).json();
   const clinicPath = `/api/backbone/clinics/${made.clinic?.id}`;
@@ -369,17 +372,18 @@ try {
   const lowered = await bbCall(staffSession, 'PUT', `${clinicPath}/deposits/settings`, { confirm_mb: 10 });
   check(!!made.clinic?.id && dropSet.ok && lowered.ok, `the clinic is made, its drop box set up for its owner, and the size above which accepting is confirmed lowered to 10 MB (${dropSet.status} ${lowered.status})`);
 
-  const patUp = await consentWith(pat, 'openid email visits upload', 'st-up');
-  check(patUp.sawTick, 'the patient’s window shows the tick "Send files to the clinic from this app, for its staff to review", though they allowed the app before');
-  const depOpen = await fetch(`${base}/api/backbone/deposits/sessions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ access_token: patUp.token }) });
+  const openProof = assertFor('/api/backbone/deposits/sessions');
+  const openDeposits = () => fetch(`${base}/api/backbone/deposits/sessions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${openProof}` }, body: JSON.stringify({ clinic: made.clinic.id }) });
+  const depOpen = await openDeposits();
   const depSession = (await depOpen.json().catch(() => ({}))).session;
-  check(!!depSession, `the app opens a deposit session from that token (${depOpen.status})`);
+  check(!!depSession, `the app’s server opens a drop-box session for the clinic with its own key, for a patient it signed in its own way (${depOpen.status})`);
+  check((await openDeposits()).status === 401, 'and the same proof again opens nothing');
   check((await bbCall(depSession, 'GET', '/api/backbone/clinics')).status === 401 && (await bbCall(staffSession, 'GET', `/api/backbone/deposits/clinics/${made.clinic.id}`)).status === 401, 'the deposit session opens none of the clinic’s people’s routes, and a clinic session none of the deposit routes');
   const info = await (await bbCall(depSession, 'GET', `/api/backbone/deposits/clinics/${made.clinic.id}`)).json();
   check(info.dropbox?.version === 1 && info.dropbox.public_key === to64(dropKeys.publicKey), 'the patient’s side reads the drop box’s public key and version');
 
   const sendDeposit = async (bytes, label) => {
-    const head = s.crypto_box_seal(s.from_string(JSON.stringify({ v: 1, name: label, type: 'application/zip', size: bytes.length, chunks: 1, key: rnd(32), record: rnd(16) })), dropKeys.publicKey);
+    const head = s.crypto_box_seal(s.from_string(JSON.stringify({ v: 1, name: label, type: 'application/zip', size: bytes.length, chunks: 1, key: rnd(32), record: rnd(16), patient: 'patient-0042' })), dropKeys.publicKey);
     const start = await bbCall(depSession, 'POST', `/api/backbone/deposits/clinics/${made.clinic.id}/uploads`, { size: bytes.length, header: to64(head), dropbox_version: 1 }, { 'idempotency-key': rnd(16) });
     const body = await start.json();
     let ok = start.ok;
@@ -397,7 +401,7 @@ try {
   const waiting = await (await bbCall(staffSession, 'GET', `${clinicPath}/deposits`)).json();
   const entry = waiting.deposits?.find(d => d.id === big.id);
   const opened = entry ? JSON.parse(s.to_string(s.crypto_box_seal_open(b64(entry.header), dropKeys.publicKey, dropKeys.privateKey))) : null;
-  check(entry?.state === 'pending' && entry.size === sealedDeposit.length && opened?.name === 'scan-exemplu.zip', 'the clinic’s person lists it, and opens the header with the drop box’s private key');
+  check(entry?.state === 'pending' && entry.size === sealedDeposit.length && opened?.name === 'scan-exemplu.zip' && opened.patient === 'patient-0042' && !('sub' in entry), 'the clinic’s person lists it, opens the header with the drop box’s private key, and learns from it whose it is: Spine names nobody');
   const files = await (await bbCall(staffSession, 'GET', `${clinicPath}/files`)).json();
   check((files.files ?? []).length === 0, 'it is in no care file while it waits');
   const care = await (await bbCall(staffSession, 'POST', `${clinicPath}/files`, { care_team: [made.member?.id], keys: [{ member_id: made.member?.id, wrapped: rnd(80) }], recovery_wrapped: rnd(80) })).json().catch(() => ({}));
@@ -412,12 +416,70 @@ try {
   const rejected = await bbCall(staffSession, 'POST', `${clinicPath}/deposits/${small.id}/reject`, null, { 'idempotency-key': rnd(16) });
   check(small.ok && rejected.ok && (await bbCall(staffSession, 'GET', `${clinicPath}/deposits/${small.id}/object`)).status === 404, 'a second file is rejected and its bytes are gone');
   const mineNow = (await (await bbCall(depSession, 'GET', `/api/backbone/deposits/clinics/${made.clinic.id}/mine`)).json()).deposits ?? [];
-  check(mineNow.find(d => d.id === big.id)?.state === 'accepted' && mineNow.find(d => d.id === small.id)?.state === 'rejected', 'the patient is told where each stands');
+  check(mineNow.find(d => d.id === big.id)?.state === 'accepted' && mineNow.find(d => d.id === small.id)?.state === 'rejected', 'the session that sent them is told where each stands');
   await pat.p.goto(`${base}/robots.txt`);
   const grantNow = await pat.p.evaluate(async () => (await (await fetch('/api/app-grants')).json()).grants?.[0]?.id);
   const patLog = grantNow ? (await pat.p.evaluate(async id => (await (await fetch(`/api/app-grants/${id}/log`)).json()), grantNow)) : {};
-  const kinds = JSON.stringify(patLog);
-  check(['deposit_made', 'deposit_accepted', 'deposit_rejected'].every(k => kinds.includes(k)) && !kinds.includes('scan-exemplu'), 'the patient’s own log has the deposits’ kinds and times, and no name');
+  check(!!grantNow && !JSON.stringify(patLog).includes('deposit'), 'nothing of it is in the patient’s own log in Spine, though they have an account there');
+
+  // A patient's chart (docs/clinic-backbone.md, steps 10 and 11): the app makes the patient's key from its own root and Spine's half, asked for with its
+  // key; the care team seals the chart to the patient's public key; the patient's browser reads it by its id, with no session, and opens it.
+  const root = s.randombytes_buf(32);
+  const label = to64(s.crypto_generichash(32, s.from_string('spine-patient-label:v1:patient-0042'), root));
+  const askShare = () => fetch(`${base}/api/backbone/key-shares`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${assertFor('/api/backbone/key-shares')}` }, body: JSON.stringify({ label }) });
+  const shareRes = await askShare();
+  const share = await shareRes.json().catch(() => ({}));
+  const shareAgain = await (await askShare()).json().catch(() => ({}));
+  check(share.made === true && shareAgain.made === false && shareAgain.share === share.share, `the app’s server is given Spine’s half of the patient’s key under its label, the same at the next sign-in (${shareRes.status})`);
+  // The developer names the app's server addresses on the developer page (the tab left Spine for the app's address when they allowed it, so Spine is
+  // opened again): a request for a share from anywhere else is refused, and none named lets
+  // any address ask again.
+  const setAddresses = async (text) => {
+    await dev.p.goto(`${base}/clinic-apps`); await dev.unlock(); await dev.go('/clinic-apps');
+    await dev.press('Set the server’s addresses'); await wait(300);
+    const typed = await dev.p.evaluate((v) => {
+      const box = [...document.querySelectorAll('label')].find(x => x.innerText.trim().startsWith('Server addresses'))?.querySelector('textarea');
+      if (!box) return false;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, v);
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    }, text);
+    await dev.press('Save the change'); await wait(1200);
+    return typed;
+  };
+  const named = await setAddresses('203.0.113.7');
+  const shown = await dev.p.evaluate(() => document.body.innerText.includes('203.0.113.7'));
+  const elsewhere = await askShare();
+  const elsewhereCode = (await elsewhere.json().catch(() => ({}))).code;
+  check(named && shown && elsewhere.status === 403 && elsewhereCode === 'address', `with the server’s address named on the developer page, Spine refuses the app’s key from another address (${elsewhere.status} ${elsewhereCode})`);
+  await setAddresses('');
+  const anywhere = await askShare();
+  check(anywhere.status === 200 && (await dev.p.evaluate(() => document.body.innerText.includes('Any (none named)'))), `with none named, any address asks again (${anywhere.status})`);
+  const both = new Uint8Array(64);
+  both.set(s.crypto_generichash(32, s.from_string('spine-patient-half:v1:patient-0042'), root), 0);
+  if (share.share) both.set(b64(share.share), 32);
+  const patientKey = s.crypto_box_seed_keypair(s.crypto_generichash(32, s.from_string('spine-patient-key'), both));
+  const chartV1 = s.crypto_box_seal(s.from_string(JSON.stringify({ clinic: made.clinic.id, file: fileId, teeth: { 36: 'crown' } })), patientKey.publicKey);
+  const copyMade = await fetch(`${base}${clinicPath}/files/${fileId}/copies`, { method: 'POST', headers: { authorization: `Bearer ${staffSession}`, origin: base, 'content-type': 'application/octet-stream' }, body: chartV1 });
+  const copy = (await copyMade.json().catch(() => ({}))).copy;
+  check(!!copy?.id, `the care team keeps the patient’s chart sealed to the patient’s key (${copyMade.status})`);
+  const readCopy = () => fetch(`${base}/api/backbone/copies/${copy?.id}`, { headers: { origin: 'https://clinic-app.example' } });
+  const chartRead = await readCopy();
+  const openedChart = chartRead.ok ? JSON.parse(s.to_string(s.crypto_box_seal_open(new Uint8Array(await chartRead.arrayBuffer()), patientKey.publicKey, patientKey.privateKey))) : null;
+  check(openedChart?.teeth?.['36'] === 'crown' && chartRead.headers.get('access-control-allow-origin') === '*', 'the patient’s browser reads it by its id, from the app’s page, with no session, and opens it with their key');
+  const chartV2 = s.crypto_box_seal(s.from_string(JSON.stringify({ clinic: made.clinic.id, file: fileId, teeth: { 36: 'crown', 37: 'filling' } })), patientKey.publicKey);
+  const saved = await fetch(`${base}${clinicPath}/files/${fileId}/copies/${copy?.id}`, { method: 'PUT', headers: { authorization: `Bearer ${staffSession}`, origin: base, 'content-type': 'application/octet-stream', 'x-replaces': copy?.version_id ?? '' }, body: chartV2 });
+  const newest = await readCopy();
+  const openedV2 = newest.ok ? JSON.parse(s.to_string(s.crypto_box_seal_open(new Uint8Array(await newest.arrayBuffer()), patientKey.publicKey, patientKey.privateKey))) : null;
+  const versions = await (await fetch(`${base}/api/backbone/copies/${copy?.id}/versions`)).json().catch(() => ({}));
+  check(saved.ok && openedV2?.teeth?.['37'] === 'filling' && versions.versions?.length === 2, `the next save is a new version the patient reads, and the earlier one is kept (${saved.status})`);
+  // The patient is counted for the app: on file (their care file) and treated this month (written to), on the developer's page.
+  await dev.p.goto(`${base}/clinic-apps`); await dev.unlock(); await dev.go('/clinic-apps');
+  await dev.press('What it used'); await wait(1500);
+  const counted = await dev.p.evaluate(() => { const t = document.body.innerText; const n = (label) => Number(new RegExp(`${label}\\s+(\\d+)`).exec(t)?.[1] ?? -1); return { on: n('Patients on file'), treated: n('Patients treated this month') }; });
+  check(counted.on >= 1 && counted.treated >= 1, `the developer’s page counts the clinics’ patients on file and treated this month (${counted.on}, ${counted.treated})`);
+  const clinicLog = (await (await bbCall(staffSession, 'GET', `${clinicPath}/log`)).json()).log ?? [];
+  check(clinicLog.some(e => e.action === 'copy_read' && e.member_id === 'patient' && e.target_id === copy?.id), 'the clinic’s log says the copy was read, by “patient”: Spine does not know whom');
 
   // Signing in again without the window (docs/integrations.md): the patient is signed in to Spine and allowed the app before.
   const subOf = idToken => JSON.parse(Buffer.from(idToken.split('.')[1], 'base64url').toString()).sub;
@@ -444,12 +506,6 @@ try {
   check(!!silentBack?.searchParams.get('code') && !silentBack.searchParams.get('error') && silentBack.searchParams.get('state') === 'st-s' && !!silentBack.searchParams.get('iss'), 'prompt=none: a patient signed in to Spine who allowed the app comes back with a code and the state, and was shown nothing');
   const silentTokens = await exchange2(silentBack?.searchParams.get('code') ?? '');
   check(silentTokens.spine_sealed === null && silentTokens.scope === 'openid email' && subOf(silentTokens.id_token) === subOf(tokens.id_token), 'the silent code gives an ID token with the same sub, the scopes asked, and no sealed part');
-  // The scope to send files rides the same shortcut while what the patient allowed holds it (it seals nothing on the device): a returning patient gets a new deposit session with no window.
-  const silentUp = await comeBack(pat.p, `${base}/connect-app?${ask({ scope: 'openid upload' })}`);
-  check(!!silentUp?.searchParams.get('code') && !silentUp.searchParams.get('error'), 'prompt=none for the scope to send files, which the patient allowed, comes back with a code, and shows no window');
-  const upTokens = await exchange2(silentUp?.searchParams.get('code') ?? '');
-  const upOpen = await fetch(`${base}/api/backbone/deposits/sessions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ access_token: upTokens.access_token }) });
-  check(upTokens.scope === 'openid upload' && upTokens.spine_sealed === null && upOpen.ok && !!(await upOpen.json().catch(() => ({}))).session, `and that code gives a token with the scope, from which a new deposit session opens (${upOpen.status})`);
   await pat.p.goto(base, { waitUntil: 'networkidle0' });
   check(JSON.stringify(await grantsOf(pat.p)) === JSON.stringify(grantsBefore), 'the grant and its inbox are as they were');
   const needsWindow = await comeBack(pat.p, `${base}/connect-app?${ask({ scope: 'openid email visits' })}`);
@@ -469,13 +525,6 @@ try {
   check(requested.some(u => u.includes('/api/oauth/silent')) && !requested.some(u => u.includes('/api/oauth/consent')), 'and no approval was made: the window was not used');
   await pat.p.goto(base, { waitUntil: 'networkidle0' });
   check(JSON.stringify(await grantsOf(pat.p)) === JSON.stringify(grantsBefore), 'and the grant and its inbox are still as they were');
-  // The same at the window's address for the scope to send files, which the patient allowed: the web's remembered approval covers it too.
-  requested.length = 0;
-  const interactiveUp = ask({ scope: 'openid upload' });
-  interactiveUp.delete('prompt');
-  const rememberedUp = await (async () => { await pat.p.goto(`${base}/connect-app?${interactiveUp}`, { waitUntil: 'networkidle0' }); back = null; await pat.unlock(); for (let t = 0; t < 15000 && !back; t += 250) await wait(250); return back; })();
-  check(!!rememberedUp?.searchParams.get('code') && rememberedUp.searchParams.get('state') === 'st-s', 'a returning patient who asks to send files is taken back with a code at the window\'s address');
-  check(requested.some(u => u.includes('/api/oauth/silent')) && !requested.some(u => u.includes('/api/oauth/consent')), 'and no approval was made for it either: the window was not used');
   await pat.p.goto(base, { waitUntil: 'networkidle0' });
   let held = null;
   const intercept = r => { if (r.url().includes('/api/oauth/silent')) { held = r; return; } if (r.url().startsWith(BACK)) { r.abort().catch(() => undefined); return; } r.continue().catch(() => undefined); };
@@ -512,12 +561,12 @@ try {
   check(await pat.waitFor('Tick what it may have', 15000) && !(await pat.text()).includes('This request is not complete'), 'prompt=none that the route limits falls back to the window, not to a dead end');
   pat.p.off('request', limited);
   await pat.p.setRequestInterception(false);
-  // She narrows what she allowed, on the window and without the scope to send files: the next prompt=none for it is sent back to the window.
+  // She narrows what she allowed, on the window and without her email address: the next prompt=none for it is sent back to the window.
   // `prompt=consent` asks for the window in so many words: a request the approval already covers would otherwise be answered without it.
-  await consentWith(pat, 'openid email', 'st-narrow', { prompt: 'consent' });
+  await consentWith(pat, 'openid', 'st-narrow', { prompt: 'consent' });
   await pat.p.goto(base, { waitUntil: 'networkidle0' });
-  const narrowed = await comeBack(pat.p, `${base}/connect-app?${ask({ scope: 'openid upload' })}`);
-  check(narrowed?.searchParams.get('error') === 'consent_required' && !narrowed.searchParams.get('code'), 'after the patient narrows what they allowed, prompt=none for the scope to send files goes back with consent_required');
+  const narrowed = await comeBack(pat.p, `${base}/connect-app?${ask()}`);
+  check(narrowed?.searchParams.get('error') === 'consent_required' && !narrowed.searchParams.get('code'), 'after the patient narrows what they allowed, prompt=none for their email address goes back with consent_required');
   await pat.p.goto(base, { waitUntil: 'networkidle0' });
   const grantsNow = await grantsOf(pat.p);
   // She ends the app under Account: the next silent request is answered as for a stranger.

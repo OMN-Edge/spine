@@ -10,18 +10,16 @@ const sent: Array<Record<string, string>> = [];
 const answering = (redirect: string) => async (body: Record<string, string>) => { sent.push(body); return { redirect }; };
 
 describe('the window skipped for a returning patient', () => {
-  it('is for a request of openid, email and the scope to send files alone, never for what the device must seal or a doctor to connect with', () => {
+  it('is for a request of openid and email alone, never for what the device must seal or a doctor to connect with', () => {
     expect(rememberable(ask())).toBe(true);
     expect(rememberable(ask({ scope: 'openid' }))).toBe(true);
-    // Sending files seals nothing on the device (the patient's browser seals the file to the clinic's own key): it goes with the rest, where the server finds it allowed.
-    for (const scope of ['openid upload', 'openid email upload']) expect(rememberable(ask({ scope })), scope).toBe(true);
-    for (const scope of ['openid profile', 'openid email visits', 'openid health', 'openid links', 'openid practice', 'openid clinic', 'openid upload visits', 'openid upload profile']) expect(rememberable(ask({ scope })), scope).toBe(false);
+    for (const scope of ['openid profile', 'openid email visits', 'openid health', 'openid links', 'openid practice', 'openid clinic']) expect(rememberable(ask({ scope })), scope).toBe(false);
     expect(rememberable(ask({ spine_doctor: 'abc123def4' }))).toBe(false);
   });
 
   it('is not for an app that asked for the window in so many words: prompt=login and prompt=consent show it', () => {
     for (const prompt of ['login', 'consent', 'select_account', 'login consent']) expect(rememberable(ask({ prompt })), prompt).toBe(false);
-    for (const prompt of ['login', 'consent']) expect(rememberable(ask({ prompt, scope: 'openid upload' })), prompt).toBe(false);
+    for (const prompt of ['login', 'consent']) expect(rememberable(ask({ prompt, scope: 'openid email' })), prompt).toBe(false);
     // An empty prompt is none at all.
     expect(rememberable(ask({ prompt: '' }))).toBe(true);
   });

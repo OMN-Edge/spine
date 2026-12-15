@@ -3,10 +3,10 @@ import { randomBytes } from 'node:crypto';
 import { publicUrl } from 'spine-core/config.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import type { BackboneClinic, BackboneDeposit, BackboneDepositState, BackboneFile, BackboneMember, BackboneRole } from 'spine-core/store/types.js';
-import { appSecret } from '../apps/events.js';
-import { hashOf, subjectFor, type signerFrom } from '../apps/tokens.js';
+import { appOfAssertion } from '../apps/assertion.js';
+import { hashOf } from '../apps/tokens.js';
 import { countUse } from '../apps/usage.js';
-import { depositKey, discardDeposit, liveUpload, logDeposit, noteDeposit, receivedOfDeposit, removeDepositBytes } from '../backbone/erase.js';
+import { depositKey, discardDeposit, liveUpload, logDeposit, receivedOfDeposit, removeDepositBytes } from '../backbone/erase.js';
 import type { DepositLimits } from '../config.js';
 import { spaceFor } from '../disk-space.js';
 import { bodyHash, onlyOnce } from '../idempotency.js';
@@ -19,8 +19,10 @@ import { recordKey } from '../backbone/erase.js';
  * Deposits from patients (docs/clinic-backbone.md, "Deposits from patients"; SECURITY.md **M-62**): a patient of a clinic's app sends it a file from the
  * app, and it waits in the clinic's drop box until a person of the clinic accepts it into a care file or rejects it. The patient is not a member of
  * the clinic and holds none of its keys: their device seals the file under a key of its own and seals that key, with the file's name and type, to the
- * drop box's public key, so Spine reads none of it. What a patient's session can do is this and nothing else (it opens no route of the clinic's
- * people); what a reviewer's can do is read a deposit, and accept or reject one at a time. Nothing reaches a care file but through a person's accept.
+ * drop box's public key, so Spine reads none of it. The app's server opens the session the patient's browser sends with, proving itself with its own
+ * key, for a patient it signed in its own way: Spine is told no account and no patient. What such a session can do is this and nothing else (it opens
+ * no route of the clinic's people); what a reviewer's can do is read a deposit, and accept or reject one at a time. Nothing reaches a care file but
+ * through a person's accept.
  */
 const ID = /^[A-Za-z0-9_-]{16,64}$/;
 const FILE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -39,16 +41,17 @@ const REVIEW_ROLES: BackboneRole[] = ['admin', 'doctor', 'desk'];
 const STATES: BackboneDepositState[] = ['pending', 'accepted', 'rejected', 'expired'];
 /** Requests refused for want of a session, from one address: counted before any body is read. */
 const REFUSALS: WindowLimit = { max: 60, windowMs: MINUTE };
+/** Drop-box sessions one app may open: one for each patient who sends, with room for a busy clinic's morning. */
+const SESSIONS_PER_APP: WindowLimit = { max: 600, windowMs: MINUTE };
 
 declare module 'fastify' {
-  interface FastifyRequest { deposit?: { userId: string; appId: string; grantId: string; tokenHash: string } }
+  interface FastifyRequest { deposit?: { appId: string; clinicId: string; tokenHash: string } }
 }
 
 type Found = { clinic: BackboneClinic; member: BackboneMember };
 
 export interface DepositContext {
   store: () => ReturnType<typeof getAccountsStore>;
-  signer: ReturnType<typeof signerFrom>;
   maxBytes: number;
   limits: DepositLimits;
   /** The clinic's people's session (a person of the clinic, scope clinic), checked before any handler. */
@@ -69,41 +72,43 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
   const perSession = windowCounter('deposit session calls');
   const resumable = () => objects().resumable;
 
-  // ---- A patient's session: made from an access token with the scope `upload`, for two hours, good for this and nothing else ----
+  const opened = windowCounter('deposit sessions of an app');
+
+  // ---- A drop-box session: opened by the app's server for one of its clinics, for two hours, good for this and nothing else ----
 
   const patient = async (req: FastifyRequest, reply: FastifyReply) => {
     const m = typeof req.headers.authorization === 'string' ? /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization) : null;
-    const s = m ? await store().backbone.session(hashOf(m[1]), new Date().toISOString()) : null;
-    const grant = s && s.kind === 'deposit' ? await store().apps.grantOf(s.user_id, s.app_id) : null;
-    const state = grant ? (await store().apps.byId(grant.app_id))?.state : undefined;
-    if (!s || s.kind !== 'deposit' || !grant || grant.id !== s.grant_id || grant.state !== 'open' || !grant.scopes.includes('upload') || state !== 'open') {
+    const s = m ? await store().backbone.depositSession(hashOf(m[1]), new Date().toISOString()) : null;
+    const state = s ? (await store().apps.byId(s.app_id))?.state : undefined;
+    if (!s || state !== 'open') {
       // Counted for the address, before any body is read: made-up sessions cannot send bodies, nor be tried without end.
       if (await refusals.over(`ip:${req.ip}`, REFUSALS)) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
-      return reply.status(401).send({ error: 'sign in again', code: 'session' });
+      return reply.status(401).send({ error: 'ask the app for a new session', code: 'session' });
     }
-    req.deposit = { userId: s.user_id, appId: s.app_id, grantId: grant.id, tokenHash: hashOf(m![1]) };
+    req.deposit = { appId: s.app_id, clinicId: s.clinic_id, tokenHash: hashOf(m![1]) };
     const limit = req.routeOptions.config?.perSession;
     if (limit && (await perSession.over(`${req.deposit.tokenHash}:${req.routeOptions.url}`, limit))) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
   };
 
-  app.post<{ Body: { access_token?: unknown } }>('/api/backbone/deposits/sessions', { config: { rateLimit: { max: 600, timeWindow: '1 minute' } } }, async (req, reply) => {
-    const token = req.body?.access_token;
-    const claims = typeof token === 'string' ? c.signer.verify(token, 'at+jwt') : null;
-    const grant = claims && typeof claims.gid === 'string' ? await store().apps.grantById(claims.gid) : null;
-    const a = grant ? await store().apps.byId(grant.app_id) : null;
-    // The token's own scope too, not only the grant's: a token made for `openid` alone does not open one, even where the patient's approval holds `upload`.
-    const tokenScopes = typeof claims?.scope === 'string' ? claims.scope.split(' ') : [];
-    if (!grant || grant.state !== 'open' || grant.app_id !== claims?.client_id || a?.state !== 'open' || !grant.scopes.includes('upload') || !tokenScopes.includes('upload')) return reply.status(401).send({ error: 'an access token of an open app, with the upload scope', code: 'token' });
+  // The app's server proves itself with an assertion signed by its own key (as for its feed), and names one of its clinics. It says nothing of the patient:
+  // which patient may send to which clinic, and how much over time, is the app's to decide (it signed them in, and Spine does not know them).
+  app.post<{ Body: { clinic?: unknown } }>('/api/backbone/deposits/sessions', { config: { rateLimit: { max: 600, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const a = await appOfAssertion(req, '/api/backbone/deposits/sessions');
+    if (!a) return reply.status(401).header('WWW-Authenticate', 'Bearer error="invalid_client"').send({ error: 'an assertion of an open app, signed with its key', code: 'invalid_client' });
+    const cid = req.body?.clinic;
+    const clinic = typeof cid === 'string' && ID.test(cid) ? await store().backbone.clinicById(cid) : null;
+    if (!clinic || clinic.app_id !== a.id) return reply.status(404).send({ error: 'no such clinic of this app', code: 'not_found' });
+    if (await opened.over(`app:${a.id}`, SESSIONS_PER_APP)) return reply.status(429).send({ error: 'too many sessions opened, try again later', code: 'rate_limited' });
     const value = randomBytes(32).toString('base64url');
     const now = new Date();
     const expires = new Date(now.getTime() + SESSION_MS).toISOString();
-    await store().backbone.putSession(grant.user_id, { token_hash: hashOf(value), app_id: a.id, grant_id: grant.id, expires_at: expires, created_at: now.toISOString(), kind: 'deposit' });
-    return reply.send({ session: value, expires_at: expires });
+    await store().backbone.putDepositSession({ token_hash: hashOf(value), app_id: a.id, clinic_id: clinic.id, expires_at: expires, created_at: now.toISOString() });
+    return reply.send({ session: value, expires_at: expires, clinic: { id: clinic.id } });
   });
 
-  /** The clinic a patient names, when it is one of the app their session is for: 404 otherwise, the same for a clinic that does not exist. */
+  /** The clinic a patient names, when it is the one their session was opened for: 404 otherwise, the same for a clinic that does not exist. */
   const clinicOf = async (req: FastifyRequest<{ Params: { cid: string } }>) => {
-    const clinic = ID.test(req.params.cid) ? await store().backbone.clinicById(req.params.cid) : null;
+    const clinic = req.params.cid === req.deposit!.clinicId ? await store().backbone.clinicById(req.params.cid) : null;
     return clinic && clinic.app_id === req.deposit!.appId ? clinic : null;
   };
   const gone = (reply: FastifyReply) => reply.status(404).send({ error: 'no such clinic', code: 'not_found' });
@@ -115,7 +120,7 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     return reply.send({
       clinic: { id: clinic.id, name: clinic.name },
       dropbox: key && clinic.dropbox_version > 0 ? { version: key.version, public_key: key.public_key, stale: clinic.dropbox_stale } : null,
-      limits: { max_bytes: limits.maxBytes, per_patient_bytes: limits.patientBytes, per_patient_count: limits.patientCount, days: limits.days },
+      limits: { max_bytes: limits.maxBytes, per_session_bytes: limits.sessionBytes, per_session_count: limits.sessionCount, days: limits.days },
     });
   });
 
@@ -128,7 +133,7 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
   app.get<{ Params: { cid: string } }>('/api/backbone/deposits/clinics/:cid/mine', { onRequest: patient, config: { rateLimit: { max: 3000, timeWindow: '1 minute' }, perSession: { max: 60, windowMs: MINUTE } } }, async (req, reply) => {
     const clinic = await clinicOf(req);
     if (!clinic) return gone(reply);
-    return reply.send({ deposits: (await store().backbone.depositsMine(clinic.id, req.deposit!.userId, 100)).map(d => out(d)) });
+    return reply.send({ deposits: (await store().backbone.depositsMine(clinic.id, req.deposit!.tokenHash, 100)).map(d => out(d)) });
   });
 
   app.post<{ Params: { cid: string }; Body: { size?: unknown; header?: unknown; dropbox_version?: unknown } }>('/api/backbone/deposits/clinics/:cid/uploads', { onRequest: patient, config: { rateLimit: { max: 1200, timeWindow: '1 minute' }, perSession: { max: 30, windowMs: MINUTE } } }, async (req, reply) => {
@@ -139,9 +144,9 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
       return reply.status(400).send({ error: `the file's size in bytes (at most ${limits.maxBytes}), the drop box's key version, and the sealed header`, code: 'invalid' });
     }
     // Sent again (its answer was lost): the same deposit, with a new token for a disk's pieces, since a token is kept only as its hash.
-    const again = await onlyOnce(req, reply, `deposit:${clinic.id}:${req.deposit!.userId}`, bodyHash(req, String(size), String(version), header), async kept => {
+    const again = await onlyOnce(req, reply, `deposit:${clinic.id}:${req.deposit!.tokenHash}`, bodyHash(req, String(size), String(version), header), async kept => {
       const earlier = await store().backbone.deposit(String((JSON.parse(kept) as { deposit_id?: unknown }).deposit_id ?? ''));
-      const received = earlier && earlier.user_id === req.deposit!.userId && earlier.state === 'uploading' && earlier.expires_at > new Date().toISOString() ? await receivedOf(earlier) : null;
+      const received = earlier && earlier.opened_by === req.deposit!.tokenHash && earlier.state === 'uploading' && earlier.expires_at > new Date().toISOString() ? await receivedOf(earlier) : null;
       if (!earlier || received === null) { reply.status(404).send({ error: 'the upload this request started has ended: start another', code: 'not_found' }); return; }
       let more: { url: string; headers: Record<string, string> };
       if (earlier.session) more = { url: earlier.session, headers: {} };
@@ -159,8 +164,7 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     if (resumable().kind === 'pieces' && !(await spaceFor(size))) return reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
     const now = new Date();
     const d: BackboneDeposit = {
-      id: randomBytes(16).toString('base64url'), clinic_id: clinic.id, user_id: req.deposit!.userId, grant_id: req.deposit!.grantId, sub: subjectFor(appSecret(), req.deposit!.appId, req.deposit!.userId),
-      size, state: 'uploading', dropbox_version: version, header, session: null, token_hash: null, file_id: null, record_id: null, decided_by: null, decided_at: null,
+      id: randomBytes(16).toString('base64url'), clinic_id: clinic.id, opened_by: req.deposit!.tokenHash, size, state: 'uploading', dropbox_version: version, header, session: null, token_hash: null, file_id: null, record_id: null, decided_by: null, decided_at: null,
       created_at: now.toISOString(), expires_at: new Date(now.getTime() + limits.emptyMs).toISOString(),
     };
     let headers: Record<string, string> = {};
@@ -171,10 +175,10 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
       headers = { 'X-Upload-Token': token };
     }
     // The room first (beside what is kept and on its way), then this patient's and the clinic's bounds on what waits; nothing is kept when one refuses.
-    const started = await store().backbone.startDeposit(d, { maxBytes: c.maxBytes, patientBytes: limits.patientBytes, patientCount: limits.patientCount, clinicBytes: limits.clinicBytes, patientUploading: limits.patientUploading, uploadingBytes: Math.floor(limits.clinicBytes * limits.uploadingShare) });
+    const started = await store().backbone.startDeposit(d, { maxBytes: c.maxBytes, sessionBytes: limits.sessionBytes, sessionCount: limits.sessionCount, clinicBytes: limits.clinicBytes, sessionUploading: limits.sessionUploading, uploadingBytes: Math.floor(limits.clinicBytes * limits.uploadingShare) });
     if (started === 'room') return reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' });
-    if (started === 'uploads') return reply.status(409).send({ error: 'you have uploads open already: finish or cancel one before starting another', code: 'uploads_open' });
-    if (started === 'caps') return reply.status(413).send({ error: 'too much of what you sent is waiting for review: wait for the clinic to answer, or send less', code: 'deposit_full' });
+    if (started === 'uploads') return reply.status(409).send({ error: 'this session has uploads open already: finish or cancel one before starting another', code: 'uploads_open' });
+    if (started === 'caps') return reply.status(413).send({ error: 'too much of what was sent waits for review: wait for the clinic to answer, or send less', code: 'deposit_full' });
     let url: string;
     const r = resumable();
     if (r.kind === 'direct') {
@@ -194,15 +198,18 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     return reply.send({ deposit: out(d, 0), upload: { url, headers, piece_multiple: PIECE_UNIT } });
   });
 
-  /** The patient's own deposit, in a clinic of their app. */
+  /**
+   * A deposit sent to the clinic this session was opened for, by its id (16 random bytes, which only the browser that started it and the app were told):
+   * any session of that clinic follows it, so a deposit whose session ended (they last two hours, an upload a day) is still finished or followed.
+   */
   const ownDeposit = async (req: FastifyRequest<{ Params: { dep: string } }>) => {
     const d = ID.test(req.params.dep) ? await store().backbone.deposit(req.params.dep) : null;
-    return d && d.user_id === req.deposit!.userId && d.grant_id === req.deposit!.grantId ? d : null;
+    return d && d.clinic_id === req.deposit!.clinicId ? d : null;
   };
 
   app.get<{ Params: { dep: string } }>('/api/backbone/deposits/:dep', { onRequest: patient, config: { rateLimit: { max: 6000, timeWindow: '1 minute' }, perSession: { max: 120, windowMs: MINUTE } } }, async (req, reply) => {
     const d = await ownDeposit(req);
-    if (!d) return reply.status(404).send({ error: 'no such deposit of yours', code: 'not_found' });
+    if (!d) return reply.status(404).send({ error: 'no such deposit', code: 'not_found' });
     const live = d.state === 'uploading' ? await liveUpload(d, new Date()) : null;
     const received = live && live.expires_at > new Date().toISOString() ? await receivedOf(live) : undefined;
     return reply.send({ deposit: out(d, received ?? undefined) });
@@ -213,9 +220,9 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     // Finished already (the answer was lost): the same answer again.
     if (found?.state === 'pending') return reply.send({ deposit: out(found) });
     const seen = found?.state === 'uploading' ? await liveUpload(found, new Date()) : null;
-    if (!seen || seen.expires_at <= new Date().toISOString()) return reply.status(404).send({ error: 'no such upload of yours, or its time has passed', code: 'not_found' });
+    if (!seen || seen.expires_at <= new Date().toISOString()) return reply.status(404).send({ error: 'no such upload, or its time has passed', code: 'not_found' });
     const received = await receivedOf(seen);
-    if (received === null) return reply.status(404).send({ error: 'no such upload of yours, or its time has passed', code: 'not_found' });
+    if (received === null) return reply.status(404).send({ error: 'no such upload, or its time has passed', code: 'not_found' });
     if (received < seen.size) return reply.status(409).send({ error: 'not every byte has come: send the rest, then finish', code: 'incomplete', received, size: seen.size });
     const key = depositKey(seen.clinic_id, seen.id);
     const r = resumable();
@@ -223,7 +230,7 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     const holds = r.kind === 'pieces' ? await r.received(key) : await objects().size(key);
     if (holds !== seen.size) {
       if (await store().backbone.endDeposit(seen.id)) await removeDepositBytes(seen);
-      await logDeposit(seen, `patient:${seen.sub}`, 'deposit_upload_ended');
+      await logDeposit(seen, 'patient', 'deposit_upload_ended');
       return reply.status(409).send({ error: 'the store does not hold the size that was declared; start again', code: 'size' });
     }
     // The bytes are put in their place first: a deposit is never waiting for review (nor open to an accept) with its bytes not whole. If this fails the
@@ -232,16 +239,15 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     const now = new Date();
     // Taken once, in one statement: it waits for review from now, for the clinic's days.
     const d = await store().backbone.finishDeposit(seen.id, now.toISOString(), new Date(now.getTime() + limits.days * 86_400_000).toISOString());
-    if (!d) return reply.status(404).send({ error: 'no such upload of yours, or its time has passed', code: 'not_found' });
-    await logDeposit(d, `patient:${d.sub}`, 'deposit_made');
-    await noteDeposit(req.log, d, 'deposit_made');
+    if (!d) return reply.status(404).send({ error: 'no such upload, or its time has passed', code: 'not_found' });
+    await logDeposit(d, 'patient', 'deposit_made');
     await countUse(req.log, req.deposit!.appId, { records_written: 1, bytes_written: d.size });
     return reply.send({ deposit: out(d) });
   });
 
   app.delete<{ Params: { dep: string } }>('/api/backbone/deposits/:dep', { onRequest: patient, config: { rateLimit: { max: 1200, timeWindow: '1 minute' }, perSession: { max: 60, windowMs: MINUTE } } }, async (req, reply) => {
     const d = await ownDeposit(req);
-    if (!d || d.state !== 'uploading' || !(await discardDeposit(d, 'cancelled'))) return reply.status(404).send({ error: 'no such upload of yours, or its time has passed', code: 'not_found' });
+    if (!d || d.state !== 'uploading' || !(await discardDeposit(d, 'cancelled'))) return reply.status(404).send({ error: 'no such upload, or its time has passed', code: 'not_found' });
     return reply.send({ ok: true });
   });
 
@@ -249,10 +255,10 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
   await registerPieceRoute<BackboneDeposit>(app, {
     path: '/api/backbone/deposit-uploads/:uid', name: 'deposit',
     find: async uid => { const d = await store().backbone.deposit(uid); return d && d.state === 'uploading' ? ((await liveUpload(d, new Date())) ?? d) : null; },
-    // The token proves the upload, not the person: a patient who ended what they allowed the app, or an app that is not open, sends nothing more.
+    // The token proves the upload, not the person: an app that is not open, or a clinic that is gone, takes nothing more.
     stillSending: async d => {
-      const g = await store().apps.grantById(d.grant_id);
-      return !!g && g.state === 'open' && g.scopes.includes('upload') && (await store().apps.byId(g.app_id))?.state === 'open';
+      const clinic = await store().backbone.clinicById(d.clinic_id);
+      return !!clinic && (await store().apps.byId(clinic.app_id))?.state === 'open';
     },
     discard: d => discardDeposit(d, 'ended'),
     keyOf: d => depositKey(d.clinic_id, d.id),
@@ -307,7 +313,7 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     const d = ID.test(id) ? await store().backbone.deposit(id) : null;
     return d && d.clinic_id === found.clinic.id ? d : null;
   };
-  const row = (d: BackboneDeposit) => ({ id: d.id, sub: d.sub, size: d.size, state: d.state, dropbox_version: d.dropbox_version, header: d.header, created_at: d.created_at, expires_at: d.expires_at, file_id: d.file_id, record_id: d.record_id });
+  const row = (d: BackboneDeposit) => ({ id: d.id, size: d.size, state: d.state, dropbox_version: d.dropbox_version, header: d.header, created_at: d.created_at, expires_at: d.expires_at, file_id: d.file_id, record_id: d.record_id });
 
   app.get<{ Params: { id: string }; Querystring: { state?: string; after?: string } }>('/api/backbone/clinics/:id/deposits', { onRequest: c.session, config: { rateLimit: { max: 3000, timeWindow: '1 minute' }, perSession: { max: 120, windowMs: MINUTE } } }, async (req, reply) => {
     const found = await c.member(req);
@@ -318,7 +324,7 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     if (states.length === 0 || (req.query.after !== undefined && !m)) return reply.status(400).send({ error: 'state: pending, accepted, rejected or expired (a comma between several); after: the `next` of the page before', code: 'invalid' });
     const rows = await store().backbone.depositsOf(found.clinic.id, states, m ? { at: m[1], id: m[2] } : null, 100);
     const last = rows.at(-1);
-    // A deposit filed into a care file is that file's now: a member who may not open the file is told neither whose it was nor where it went.
+    // A deposit filed into a care file is that file's now: a member who may not open the file is told neither what it said nor where it went.
     const opens = new Map<string, boolean>();
     const mayOpen = async (fileId: string | null) => {
       if (!fileId) return false;
@@ -326,7 +332,7 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
       return opens.get(fileId)!;
     };
     const shown = [];
-    for (const d of rows) shown.push(d.state !== 'accepted' || await mayOpen(d.file_id) ? row(d) : { ...row(d), sub: null, header: '', file_id: null, record_id: null });
+    for (const d of rows) shown.push(d.state !== 'accepted' || await mayOpen(d.file_id) ? row(d) : { ...row(d), header: '', file_id: null, record_id: null });
     return reply.send({ deposits: shown, next: rows.length === 100 && last ? `${last.created_at}~${last.id}` : null });
   });
 
@@ -385,16 +391,18 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     const kept = await store().backbone.putRecord(found.clinic.id, rec, c.maxBytes, existing?.kind ?? 'shared');
     if (kept !== 'ok') {
       await objects().remove(recordKey(found.clinic.id, rec.id));
+      if (kept === 'gone') return reply.status(404).send({ error: 'the file was deleted', code: 'deleted' });
       return kept === 'full' ? reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' }) : reply.status(409).send({ error: 'the file was made a care file just now: send it again', code: 'kind' });
     }
     // The deposit is taken once: of two accepts (or an accept and a reject) at the same moment, only one has it, and the record the other made goes.
     if (!(await store().backbone.acceptDeposit(d.id, found.member.id, file, rec.id, new Date().toISOString()))) {
       await store().backbone.dropRecord(found.clinic.id, rec.id);
       await objects().remove(recordKey(found.clinic.id, rec.id));
+      // The file deleted between its record and the accept: the deposit waits for another.
+      if (!(await store().backbone.file(found.clinic.id, file))) return reply.status(404).send({ error: 'the file was deleted', code: 'deleted' });
       return reply.status(409).send({ error: 'this deposit has been decided', code: 'not_pending' });
     }
     await c.log(found.clinic.id, found.member.id, 'deposit_accepted', { target: d.id, file, record: rec.id });
-    await noteDeposit(req.log, d, 'deposit_accepted');
     return reply.send({ deposit: { id: d.id, state: 'accepted', file_id: file, record_id: rec.id }, record: { id: rec.id, file_id: file, key_version: version, size: rec.size, created_at: rec.created_at } });
   });
 
@@ -412,7 +420,6 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     if (!closed) return reply.status(409).send({ error: 'this deposit has been decided', code: 'not_pending', state: d.state });
     await removeDepositBytes(closed);
     await c.log(found.clinic.id, found.member.id, 'deposit_rejected', { target: d.id });
-    await noteDeposit(req.log, closed, 'deposit_rejected');
     return reply.send({ deposit: { id: d.id, state: 'rejected' } });
   });
 }
