@@ -3,7 +3,8 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  backboneCall, newClinic, openRecord, recordReader, sealRecord, sealedSize, sendPieces, spineApp, studySource, toB64, type AppConfig, type SpineApp,
+  backboneCall, deleteFile, listCopies, makeCopy, newCareFile, newClinic, openCopy, openRecord, patientHalf, patientKeyPair, patientLabel, patientSeed, readCopy, recordReader,
+  saveCopy, sealCopy, sealRecord, sealedSize, sendPieces, spineApp, studySource, toB64, type AppConfig, type BackboneAt, type SpineApp,
 } from '@omn-edge/spine-client';
 import { resolveDataDir } from 'spine-core/config.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
@@ -150,17 +151,22 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     expect(first).toEqual(content.subarray(0, 4 * 1024 * 1024));
   });
 
+  let at: BackboneAt;
+  let clinicId = '', ownerId = '';
+  let clinic: ReturnType<typeof newClinic>;
+
   it('opens a clinic\'s area for a person of the clinic, and keeps a record the package seals, read back in parts and opened', async () => {
     const started = await spine.start({ scope: ['openid', 'clinic'] });
     const staffKeys = (await createAccountKeys('another long enough master password', FAST)).unlocked;
     const allowed = await allow(staff, staffKeys, started, false);
     const signed = await spine.finish(allowed.code, started.verifier, started.nonce);
     const { session } = await spine.backboneSession(signed.accessToken!);
-    const at = { server: issuer, session, fetch: bridge };
-    const clinic = newClinic(s, 'Cabinet Exemplu');
-    const made = await backboneCall<{ clinic: { id: string } }>(at, 'POST', '/clinics', clinic.body);
+    at = { server: issuer, session, fetch: bridge };
+    clinic = newClinic(s, 'Cabinet Exemplu');
+    const made = await backboneCall<{ clinic: { id: string }; member: { id: string } }>(at, 'POST', '/clinics', clinic.body);
     expect(made.status, JSON.stringify(made.body)).toBe(200);
-    const id = made.body.clinic.id;
+    const id = clinicId = made.body.clinic.id;
+    ownerId = made.body.member.id;
     const sealed = sealRecord(s, clinic.k, id, 'desk-file-1', { note: 'Programare joi' });
     const kept = await backboneCall<{ record: { id: string } }>(at, 'POST', `/clinics/${id}/files/desk-file-1/records`, sealed, { 'x-key-version': '1', 'idempotency-key': 'record-one' });
     expect(kept.status, JSON.stringify(kept.body)).toBe(200);
@@ -168,5 +174,51 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     const bytes = new Uint8Array([...await reader.read(0, 9), ...await reader.read(10, sealed.length - 1)]);
     expect(reader.version()).toBe(1);
     expect(openRecord<{ note: string }>(s, clinic.k, id, 'desk-file-1', bytes)?.note).toBe('Programare joi');
+  });
+
+  it('opens a drop-box session for the clinic from the app\'s server, naming no patient, which reads that clinic\'s drop box alone', async () => {
+    const { session } = await spine.depositSession(clinicId);
+    const box = await call('GET', `/api/backbone/deposits/clinics/${clinicId}`, null, undefined, { authorization: `Bearer ${session}` });
+    expect(box.statusCode, box.body).toBe(200);
+    expect(box.json().clinic.id).toBe(clinicId);
+    await expect(spine.depositSession('no-such-clinic')).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('makes a patient\'s key from the app\'s half and Spine\'s, seals their copy of a care file to it, and the patient\'s browser reads and opens it with no session until the file is deleted', async () => {
+    // The app's server, at the patient's sign-in: its half from its root, Spine's half under the label, the same key every time.
+    const root = new Uint8Array(32).fill(11);
+    const label = patientLabel(s, root, 1, 'patient-0042');
+    const first = await spine.keyShare(label);
+    expect(first.made).toBe(true);
+    const again = await spine.keyShare(label);
+    expect(again).toEqual({ share: first.share, made: false });
+    const patient = patientKeyPair(s, patientSeed(s, patientHalf(s, root, 1, 'patient-0042'), again.share));
+    // The care team writes the patient's copy, sealed to the public half the app gave them.
+    const care = newCareFile(s, [ownerId], [{ id: ownerId, public_key: clinic.me.publicKey }], clinic.recovery.publicKey);
+    const filed = await backboneCall<{ file: { file_id: string } }>(at, 'POST', `/clinics/${clinicId}/files`, care.body);
+    expect(filed.status, JSON.stringify(filed.body)).toBe(200);
+    const file = filed.body.file.file_id;
+    const made = await makeCopy(at, clinicId, file, sealCopy(s, patient.publicKey, { clinic: clinicId, file }, { chart: 'Control, nothing to do' }), 'copy-one');
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    const copy = made.body.copy.id;
+    const place = { clinic: clinicId, file, copy };
+    const reader = { server: issuer, fetch: bridge };
+    expect(openCopy<{ chart: string }>(s, patient, place, (await readCopy(reader, copy)).bytes)?.chart).toBe('Control, nothing to do');
+    // The next version names the copy, and is taken over the version it replaces only.
+    const saved = await saveCopy(at, clinicId, file, copy, made.body.copy.version_id, sealCopy(s, patient.publicKey, place, { chart: 'Filling, tooth 26' }));
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await saveCopy(at, clinicId, file, copy, made.body.copy.version_id, sealCopy(s, patient.publicKey, place, { chart: 'lost' }))).body.code).toBe('changed');
+    const now = await readCopy(reader, copy);
+    expect(now.version).toBe(saved.body.copy.version_id);
+    expect(openCopy<{ chart: string }>(s, patient, place, now.bytes)?.chart).toBe('Filling, tooth 26');
+    expect((await listCopies(at, clinicId, file)).body.copies.map(c => c.id)).toEqual([copy]);
+    // Deleting the file ends its copies: the patient's id reads nothing, and a late write answers deleted.
+    const gone = await deleteFile(at, clinicId, file);
+    expect(gone.status, JSON.stringify(gone.body)).toBe(200);
+    await expect(readCopy(reader, copy)).rejects.toMatchObject({ status: 404 });
+    expect((await makeCopy(at, clinicId, file, sealCopy(s, patient.publicKey, { clinic: clinicId, file }, { chart: 'late' }))).body.code).toBe('deleted');
+    // Forgetting Spine's half: the next ask makes another, so the key it made is gone for good.
+    expect(await spine.forgetKeyShare(label)).toBe(true);
+    expect((await spine.keyShare(label)).share).not.toBe(first.share);
   });
 });

@@ -194,6 +194,9 @@ export function backboneRepository(q: Query): BackboneRepository {
       const r = await one(q, `SELECT ${FILE_COLUMNS} FROM backbone_files WHERE clinic_id = $1 AND file_id = $2`, [clinicId, fileId]);
       return r ? asFile(r) : null;
     },
+    async wasDeleted(clinicId, fileId) {
+      return !!(await one(q, 'SELECT 1 AS x FROM backbone_deleted_files WHERE clinic_id = $1 AND file_id = $2', [clinicId, fileId]));
+    },
     async createCareFile(clinicId, f, now) {
       // The row is the claim on the id: one file of it, whoever asks at once.
       if ((await changed(q, `INSERT INTO backbone_files (clinic_id, file_id, kind, key_version, created_by, created_at, stale) VALUES ($1, $2, 'care', 1, $3, $4, $5) ON CONFLICT (clinic_id, file_id) DO NOTHING`, [clinicId, f.file_id, f.created_by, now, f.stale ? 1 : 0])) !== 1) return false;

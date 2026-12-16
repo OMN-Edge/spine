@@ -48,7 +48,12 @@ export async function copyRoutes(app: FastifyInstance, c: CopyContext): Promise<
   /** The care file in the address, which this member writes: a copy is of a care file, and only its writers make one. */
   const writable = async (found: Found, fileId: string, reply: FastifyReply) => {
     const f = FILE.test(fileId) ? await store().backbone.file(found.clinic.id, fileId) : null;
-    if (!f) { reply.status(404).send({ error: 'no such care file', code: 'not_found' }); return null; }
+    if (!f) {
+      // A page that still had a deleted file open is told it was deleted (docs/clinic-backbone.md, "Deleting a file"), as a late record is.
+      const deleted = FILE.test(fileId) && await store().backbone.wasDeleted(found.clinic.id, fileId);
+      reply.status(404).send(deleted ? { error: 'this file was deleted', code: 'deleted' } : { error: 'no such care file', code: 'not_found' });
+      return null;
+    }
     if (f.kind !== 'care') { reply.status(409).send({ error: 'a patient’s copy is of a care file', code: 'kind' }); return null; }
     if ((await c.accessTo(found.clinic, found.member, f)) !== 'write') { reply.status(403).send({ error: 'you do not write this care file', code: 'ask' }); return null; }
     return f;

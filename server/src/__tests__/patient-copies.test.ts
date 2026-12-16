@@ -242,6 +242,11 @@ describe('a patient’s copy of a care file, and Spine’s half of a patient’s
     // A write sent late to it, from a page that still had it open, is told it was deleted: no file is made again under its id.
     const late = await sealed('doc', 'POST', `${c}/files/${old}/records`, randomBytes(30), { 'x-key-version': '1' });
     expect([late.statusCode, late.json().code]).toEqual([404, 'deleted']);
+    const lateCopy = await sealed('doc', 'POST', `${c}/files/${old}/copies`, randomBytes(30));
+    expect([lateCopy.statusCode, lateCopy.json().code]).toEqual([404, 'deleted']);
+    const lateVersion = await sealed('doc', 'PUT', `${c}/files/${old}/copies/${copy.id}`, randomBytes(30), { 'x-replaces': copy.version_id });
+    expect([lateVersion.statusCode, lateVersion.json().code]).toEqual([404, 'deleted']);
+    expect((await sealed('doc', 'POST', `${c}/files/never-was-${'a'.repeat(20)}/copies`, randomBytes(30))).json().code).toBe('not_found');
     expect((await bb('doc', 'GET', `${c}/files/${old}`)).statusCode).toBe(404);
     expect((await bb('owner', 'GET', c)).json().clinic.bytes).toBe(before);
     // The log keeps who deleted it; a second delete finds nothing.
