@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { APP_FEED_KINDS, APP_LOG_KINDS } from 'spine-core/store/types.js';
+import { appKeys, assertionOf } from './helpers/app-keys.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { resolveDataDir } from 'spine-core/config.js';
 import { deleteAccount } from '../identity/index.js';
@@ -13,6 +14,7 @@ import { createTestUser, giveJob } from './helpers/seed.js';
 /**
  * Deposits from patients (docs/clinic-backbone.md, "Deposits from patients"), played from the two sides: a patient of a clinic's app sends a file to the
  * clinic's drop box, and a person of the clinic accepts it into a file or rejects it. Spine reads none of it: the bytes and the header are made up here.
+ * The app's server opens each drop-box session with its own key, for one clinic; Spine is told no patient, so a "patient" here is a session.
  */
 const BACK = 'https://clinic-app.example/after-spine';
 const ORIGIN = 'https://clinic-app.example';
@@ -26,8 +28,9 @@ describe('deposits from patients', () => {
   let otherAppId = '';
   const cookies: Record<string, string> = {};
   const sessions: Record<string, string> = {};
-  const patients: Record<string, string> = {};
-  const WHO = ['admin', 'dev', 'desk', 'ana', 'bogdan', 'carol', 'erin', 'pat1', 'pat2', 'pat3', 'pat4', 'pat5', 'pat6', 'pat7', 'pat8', 'pat9', 'dual'];
+  const WHO = ['admin', 'dev', 'desk', 'ana', 'bogdan', 'carol', 'erin', 'dual'];
+  const keys = { main: appKeys(), other: appKeys() };
+  let issuer = '';
 
   // The consent route allows thirty an hour from one address: each person comes from an address of their own, as they would.
   let from = 0;
@@ -38,28 +41,53 @@ describe('deposits from patients', () => {
     return (await app.inject({ method: 'POST', url: '/api/oauth/token', headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: client, redirect_uri: BACK, code_verifier: verifier }).toString() })).json().access_token as string;
   };
   const staffSession = async (who: string, client: string) => (await app.inject({ method: 'POST', url: '/api/backbone/sessions', payload: { access_token: await consent(who, client, ['openid', 'clinic']) } })).json().session as string;
-  const patientSession = async (who: string, client: string) => (await app.inject({ method: 'POST', url: '/api/backbone/deposits/sessions', payload: { access_token: await consent(who, client, ['openid', 'upload']) } })).json().session as string;
+  /** The app's server opens a drop-box session for one of its clinics, proving itself with its key. */
+  const openSession = (clinicId: string, client = appId, key = keys.main, proof = assertionOf(key.privateKey, client, issuer, '/api/backbone/deposits/sessions')) =>
+    app.inject({ method: 'POST', url: '/api/backbone/deposits/sessions', headers: { authorization: `Bearer ${proof}` }, payload: { clinic: clinicId } });
+  /** A patient's session in a clinic, opened the first time it is needed: each name is another patient, whom Spine knows only as their session. */
+  const patients: Record<string, string> = {};
+  const sessionOf = async (who: string, clinicId: string) => {
+    const k = who === 'patOther' ? who : `${who}@${clinicId}`;
+    if (!patients[k]) {
+      const opened = await openSession(clinicId);
+      if (opened.statusCode !== 200) throw new Error(`no session for ${who}: ${opened.statusCode} ${opened.body}`);
+      patients[k] = opened.json().session;
+    }
+    return patients[k];
+  };
+  /** The clinic a patient's request is about: in its address, or the clinic of the deposit it names, or the clinic made last. */
+  let current = '';
+  const clinicIn = async (url: string) => {
+    const named = /\/api\/backbone\/deposits\/clinics\/([^/?]+)/.exec(url);
+    if (named) return named[1];
+    const dep = /\/api\/backbone\/deposits\/([^/?]+)/.exec(url);
+    const d = dep ? await getAccountsStore().backbone.deposit(dep[1]) : null;
+    return d?.clinic_id ?? current;
+  };
 
   beforeAll(async () => {
-    app = await buildTestApp({ admin: { admins: () => new Set(['admin-dep@example.com']), secondStep: false }, backboneBytes: 50_000_000, deposits: { patientBytes: 3_000_000, patientCount: 3, clinicBytes: 5_000_000, days: 30 } });
+    app = await buildTestApp({ admin: { admins: () => new Set(['admin-dep@example.com']), secondStep: false }, backboneBytes: 50_000_000, deposits: { sessionBytes: 3_000_000, sessionCount: 3, clinicBytes: 5_000_000, days: 30 } });
     for (const who of WHO) await createTestUser(`${who}-dep@example.com`);
     await giveJob('desk-dep@example.com', { support: true }, false);
     for (const who of WHO) cookies[who] = await loginAs(app, `${who}-dep@example.com`);
     for (const name of ['Clinica Mare', 'Alta']) {
-      const made = (await app.inject({ method: 'POST', url: '/api/clinic-apps', headers: { cookie: cookies.dev }, payload: { name, redirect_uris: [BACK], sign_key: b64(32), box_key: b64(32) } })).json();
+      const made = (await app.inject({ method: 'POST', url: '/api/clinic-apps', headers: { cookie: cookies.dev }, payload: { name, redirect_uris: [BACK], sign_key: (name === 'Alta' ? keys.other : keys.main).x, box_key: b64(32) } })).json();
       await app.inject({ method: 'POST', url: `/api/admin/clinic-apps/${made.app.id}/decision`, headers: { cookie: cookies.desk }, payload: { decision: 'open' } });
       if (name === 'Clinica Mare') appId = made.app.id; else otherAppId = made.app.id;
     }
+    issuer = (await app.inject({ method: 'GET', url: '/.well-known/openid-configuration' })).json().issuer;
     for (const who of ['ana', 'bogdan', 'carol', 'erin']) sessions[who] = await staffSession(who, appId);
-    for (const who of WHO.filter(w => w.startsWith('pat'))) patients[who] = await patientSession(who, appId);
-    patients.patOther = await patientSession('pat7', otherAppId);
+    // A session the other app opened, for a clinic of its own.
+    sessions.alta = await staffSession('dual', otherAppId);
+    const theirs = (await bb('alta', 'POST', '/api/backbone/clinics', { name: 'Alta', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) })).json().clinic.id as string;
+    patients.patOther = (await openSession(theirs, otherAppId, keys.other)).json().session;
   });
   afterAll(async () => { useObjects(() => createObjects()); await app.close(); });
 
   const bb = (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) =>
     app.inject({ method, url, headers: { authorization: `Bearer ${sessions[who]}`, origin: ORIGIN, ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
-  const pt = (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) =>
-    app.inject({ method, url, headers: { authorization: `Bearer ${patients[who]}`, origin: ORIGIN, ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+  const pt = async (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) =>
+    app.inject({ method, url, headers: { authorization: `Bearer ${await sessionOf(who, await clinicIn(url))}`, origin: ORIGIN, ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
   const piece = (upload: { url: string; headers: Record<string, string> }, range: string, body: Buffer = Buffer.alloc(0)) =>
     app.inject({ method: 'PUT', url: new URL(upload.url).pathname, headers: { ...upload.headers, 'content-range': range, 'content-type': 'application/octet-stream' }, payload: body });
 
@@ -87,6 +115,7 @@ describe('deposits from patients', () => {
     }
     const dropbox = await bb(owner, 'POST', `${c}/dropbox`, { version: 1, public_key: b64(32), wrapped: [owner, 'bogdan'].map(w => ({ member_id: ids[w], wrapped: b64(80) })) });
     expect(dropbox.json()).toEqual({ ok: true, version: 1 });
+    current = made.clinic.id;
     return { c, id: made.clinic.id as string, ids, d: `/api/backbone/deposits/clinics/${made.clinic.id}`, o: owner };
   };
   /** A patient's deposit, sent whole (one piece) and finished; or only started. */
@@ -105,7 +134,7 @@ describe('deposits from patients', () => {
   it('keeps a patient’s file in the drop box, not in any care file, and shows the patient only its state', async () => {
     const { c, id, d, o } = await clinic();
     const info = (await pt('pat1', 'GET', d)).json();
-    expect(info).toMatchObject({ clinic: { id }, dropbox: { version: 1, stale: false }, limits: { per_patient_count: 3 } });
+    expect(info).toMatchObject({ clinic: { id }, dropbox: { version: 1, stale: false }, limits: { per_session_count: 3 } });
     const started = await start('pat1', d, 4 * UNIT);
     const up = started.json().upload;
     expect(started.json().deposit).toMatchObject({ size: 4 * UNIT, state: 'uploading', received: 0 });
@@ -118,22 +147,29 @@ describe('deposits from patients', () => {
     expect((await piece(up, `bytes 0-${4 * UNIT - 1}/${4 * UNIT}`, sealed)).statusCode).toBe(200);
     expect((await pt('pat1', 'POST', `/api/backbone/deposits/${started.json().deposit.id}/finish`)).json().deposit).toMatchObject({ state: 'pending' });
     expect((await bb(o, 'GET', c)).json().clinic.bytes).toBe(4 * UNIT);
-    // A reviewer lists it with the sealed header and the patient's identifier for the app; the bytes are the ones sent.
+    // A reviewer lists it with the sealed header (in which the app says whose it is); it names no patient and no account. The bytes are the ones sent.
     const listed = (await bb('bogdan', 'GET', `${c}/deposits`)).json().deposits;
-    expect(listed).toEqual([expect.objectContaining({ id: started.json().deposit.id, size: 4 * UNIT, state: 'pending', dropbox_version: 1, sub: expect.any(String), header: expect.stringMatching(/^[A-Za-z0-9_-]+$/), file_id: null })]);
+    expect(listed).toEqual([expect.objectContaining({ id: started.json().deposit.id, size: 4 * UNIT, state: 'pending', dropbox_version: 1, header: expect.stringMatching(/^[A-Za-z0-9_-]+$/), file_id: null })]);
+    expect(Object.keys(listed[0])).not.toContain('sub');
+    expect(Object.keys((await getAccountsStore().backbone.deposit(listed[0].id))!).filter(k => /user|grant|sub/.test(k))).toEqual([]);
     expect(await objects().get(depositKey(id, listed[0].id))).toEqual(sealed);
     const read = await bb('bogdan', 'GET', `${c}/deposits/${listed[0].id}/object`);
     expect([read.statusCode, read.headers['content-length']]).toEqual([200, String(4 * UNIT)]);
     expect(read.rawPayload.equals(sealed)).toBe(true);
     expect((await bb('bogdan', 'GET', `${c}/deposits/${listed[0].id}/object`, undefined, { range: 'bytes=10-19' })).statusCode).toBe(206);
-    // No care file or record exists for it; the patient sees state and size, nothing else, and nobody else's.
+    // No care file or record exists for it; the session sees state and size, nothing else, and lists only what it sent.
     expect((await bb(o, 'GET', `${c}/files`)).json().files).toEqual([]);
     const mine = (await pt('pat1', 'GET', `${d}/mine`)).json().deposits;
     expect(mine).toEqual([expect.objectContaining({ id: listed[0].id, size: 4 * UNIT, state: 'pending' })]);
     expect(JSON.stringify(mine)).not.toContain('header');
     expect((await pt('pat2', 'GET', `${d}/mine`)).json().deposits).toEqual([]);
-    expect((await pt('pat2', 'GET', `/api/backbone/deposits/${listed[0].id}`)).statusCode).toBe(404);
-    expect((await pt('pat2', 'POST', `/api/backbone/deposits/${listed[0].id}/finish`)).statusCode).toBe(404);
+    // A later session of the same clinic (the first lasts two hours, an upload a day) follows a deposit by its id, which only the app was told: its state alone.
+    const later = (await pt('pat2', 'GET', `/api/backbone/deposits/${listed[0].id}`)).json().deposit;
+    expect(Object.keys(later).sort()).toEqual(['created_at', 'expires_at', 'id', 'size', 'state']);
+    // A session of another clinic does not.
+    const elsewhere = await clinic();
+    current = id;
+    expect((await app.inject({ method: 'GET', url: `/api/backbone/deposits/${listed[0].id}`, headers: { authorization: `Bearer ${await sessionOf('pat1', elsewhere.id)}` } })).statusCode).toBe(404);
   });
 
   it('gives a patient’s session this and nothing else, and a clinic person’s session none of it', async () => {
@@ -151,31 +187,39 @@ describe('deposits from patients', () => {
     expect((await app.inject({ method: 'GET', url: d, headers: { authorization: `Bearer ${b64(32)}` } })).statusCode).toBe(401);
     // A clinic of another app, or one that does not exist, is the same 404 to a patient.
     expect((await pt('patOther', 'GET', d)).statusCode).toBe(404);
-    expect((await pt('pat1', 'GET', `/api/backbone/deposits/clinics/${b64(16)}`)).statusCode).toBe(404);
+    expect((await app.inject({ method: 'GET', url: `/api/backbone/deposits/clinics/${b64(16)}`, headers: { authorization: `Bearer ${await sessionOf('pat1', id)}` } })).statusCode).toBe(404);
     expect((await pt('patOther', 'POST', `${d}/uploads`, { size: 10, header: b64(10), dropbox_version: 1 })).statusCode).toBe(404);
     expect(id).toBeTruthy();
   });
 
-  it('keeps the two sessions apart even for one person who allowed both scopes, and ends the patient’s when they narrow what they allowed', async () => {
-    const { c, d } = await clinic();
-    const token = await consent('dual', appId, ['openid', 'clinic', 'upload']);
-    sessions.dual = (await app.inject({ method: 'POST', url: '/api/backbone/sessions', payload: { access_token: token } })).json().session;
-    patients.dual = (await app.inject({ method: 'POST', url: '/api/backbone/deposits/sessions', payload: { access_token: token } })).json().session;
-    expect(sessions.dual && patients.dual).toBeTruthy();
-    // Each opens its own routes, and none of the other's.
-    expect((await bb('dual', 'GET', '/api/backbone/clinics')).statusCode).toBe(200);
-    expect((await pt('dual', 'GET', d)).statusCode).toBe(200);
-    expect((await pt('dual', 'GET', '/api/backbone/clinics')).statusCode).toBe(401);
-    expect((await pt('dual', 'GET', `${c}/deposits`)).statusCode).toBe(401);
-    expect((await bb('dual', 'GET', d)).statusCode).toBe(401);
-    expect((await bb('dual', 'POST', `${d}/uploads`, { size: 10, header: b64(10), dropbox_version: 1 })).statusCode).toBe(401);
-    // A token with the clinic scope alone does not make a deposit session, nor the upload scope alone a clinic one.
-    const staffOnly = await consent('dual', appId, ['openid', 'clinic']);
-    expect((await app.inject({ method: 'POST', url: '/api/backbone/deposits/sessions', payload: { access_token: staffOnly } })).statusCode).toBe(401);
-    // The patient narrows what they allowed: the session made while it held the upload scope stops at once.
-    await consent('dual', appId, ['openid']);
-    expect((await pt('dual', 'GET', d)).statusCode).toBe(401);
-    expect((await bb('dual', 'GET', '/api/backbone/clinics')).statusCode).toBe(401);
+  it('opens a drop-box session only for the clinic’s own app’s server, proving itself with its key, each proof once, and for that clinic alone', async () => {
+    const { c, d, id } = await clinic();
+    const path = '/api/backbone/deposits/sessions';
+    const proof = assertionOf(keys.main.privateKey, appId, issuer, path);
+    const first = await openSession(id, appId, keys.main, proof);
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toEqual({ session: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), expires_at: expect.any(String), clinic: { id } });
+    // Kept only as its hash (the table's columns, which name no account and no patient, are held by core's backbone-in-place.test.ts).
+    expect(await getAccountsStore().backbone.depositSession(first.json().session, new Date().toISOString())).toBeNull();
+    expect(await getAccountsStore().backbone.depositSession(createHash('sha256').update(first.json().session).digest('base64url'), new Date().toISOString())).toMatchObject({ app_id: appId, clinic_id: id });
+    // The same proof again, a proof for another route, another app's key, or the other app naming this clinic: refused.
+    expect((await openSession(id, appId, keys.main, proof)).statusCode).toBe(401);
+    expect((await openSession(id, appId, keys.main, assertionOf(keys.main.privateKey, appId, issuer, '/api/apps/events'))).statusCode).toBe(401);
+    expect((await openSession(id, appId, keys.main, assertionOf(keys.other.privateKey, appId, issuer, path))).statusCode).toBe(401);
+    expect((await openSession(id, otherAppId, keys.other)).statusCode).toBe(404);
+    expect((await openSession(b64(16))).statusCode).toBe(404);
+    // The way a patient's own sign-in opened one is gone: an access token in the body opens nothing.
+    const token = await consent('dual', appId, ['openid', 'clinic']);
+    expect((await app.inject({ method: 'POST', url: path, payload: { access_token: token } })).statusCode).toBe(401);
+    // The session is the clinic's it was opened for, and none of the clinic's people's routes.
+    const session = first.json().session as string;
+    const as = (url: string) => app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${session}` } });
+    expect((await as(d)).statusCode).toBe(200);
+    expect((await as(`${c}/deposits`)).statusCode).toBe(401);
+    expect((await as('/api/backbone/clinics')).statusCode).toBe(401);
+    const other = await clinic();
+    expect((await as(other.d)).statusCode).toBe(404);
+    current = id;
   });
 
   it('lets only those who may review list, read and decide, and says who else is refused', async () => {
@@ -230,7 +274,7 @@ describe('deposits from patients', () => {
     // The log says who did what, never what was in it.
     const log = (await bb(o, 'GET', `${c}/log`)).json().log as Array<{ member_id: string; action: string; target_id: string | null; file_id: string | null }>;
     expect(log.find(e => e.action === 'deposit_accepted')).toMatchObject({ member_id: ids.bogdan, target_id: made.id, file_id: 'pat-36' });
-    expect(log.find(e => e.action === 'deposit_made')?.member_id).toMatch(/^patient:/);
+    expect(log.find(e => e.action === 'deposit_made')?.member_id).toBe('patient');
     // Into a care file the reviewer does not write: refused, and the deposit still waits.
     const other = await deposit('pat2', d, 1000);
     const care = await bb(o, 'POST', `${c}/files`, { care_team: [ids[o]], keys: [{ member_id: ids[o], wrapped: b64(80) }], recovery_wrapped: b64(80) });
@@ -243,6 +287,18 @@ describe('deposits from patients', () => {
     expect((await bb(o, 'POST', `${c}/deposits/${other.id}/accept`, { file: careFile, key_version: 1, record: manifest.toString('base64url') })).statusCode).toBe(200);
     expect((await bb('bogdan', 'GET', `${c}/deposits/${other.id}/object`)).json().code).toBe('ask');
     expect((await bb(o, 'GET', `${c}/deposits/${other.id}/object`)).statusCode).toBe(200);
+    // The care file deleted by the owner: the deposit filed into it goes with its bytes and its room, as its record does.
+    const was = (await bb(o, 'GET', c)).json().clinic.bytes;
+    expect((await bb(o, 'DELETE', `${c}/files/${careFile}`)).json()).toEqual({ ok: true, records: 1 });
+    expect(await getAccountsStore().backbone.deposit(other.id)).toBeNull();
+    expect(await objects().size(depositKey(id, other.id))).toBeNull();
+    expect((await bb(o, 'GET', c)).json().clinic.bytes).toBe(was - 1000 - 300);
+    // A deposit is not filed into it after: refused, and it waits for another file. Nor is one whose record was written just before the delete.
+    const third = await deposit('pat3', d, 500);
+    const late = await bb(o, 'POST', `${c}/deposits/${third.id}/accept`, { file: careFile, key_version: 1, record: manifest.toString('base64url') });
+    expect([late.statusCode, late.json().code]).toEqual([404, 'deleted']);
+    expect(await getAccountsStore().backbone.acceptDeposit(third.id, ids[o], careFile, 'a-record-made-before', new Date().toISOString())).toBe(false);
+    expect((await getAccountsStore().backbone.deposit(third.id))!.state).toBe('pending');
   });
 
   it('files nothing when another decision took the deposit first: the record the accept made goes, and the room is as it was', async () => {
@@ -258,7 +314,7 @@ describe('deposits from patients', () => {
     expect(await objects().list(`backbone/${id}/`)).toEqual([]);
     expect((await getAccountsStore().backbone.deposit(made.id))!.state).toBe('pending');
     // And at the store, of an accept and a reject at the same moment only one has the deposit.
-    const both = await Promise.all([getAccountsStore().backbone.acceptDeposit(made.id, 'x', 'f', 'r', new Date().toISOString()), getAccountsStore().backbone.closeDeposit(made.id, 'rejected', 'y', new Date().toISOString())]);
+    const both = await Promise.all([getAccountsStore().backbone.acceptDeposit(made.id, 'x', 'race-1', 'r', new Date().toISOString()), getAccountsStore().backbone.closeDeposit(made.id, 'rejected', 'y', new Date().toISOString())]);
     expect([both[0], both[1] !== null].filter(Boolean)).toHaveLength(1);
   });
 
@@ -300,9 +356,9 @@ describe('deposits from patients', () => {
     expect((await bb(o, 'GET', c)).json().clinic.bytes).toBeLessThan(2000);
   });
 
-  it('bounds what one patient and one clinic have waiting, and keeps room for uploads on their way', async () => {
+  it('bounds what one session and one clinic have waiting, and keeps room for uploads on their way', async () => {
     const { c, d, id, o } = await clinic();
-    // Three files at most for one patient (the test's limit), and 3 MB of bytes.
+    // Three files at most for one session (the test's limit), and 3 MB of bytes.
     for (let i = 0; i < 3; i++) await deposit('pat3', d, 1000);
     const fourth = await start('pat3', d, 1000);
     expect([fourth.statusCode, fourth.json().code]).toEqual([413, 'deposit_full']);
@@ -387,54 +443,49 @@ describe('deposits from patients', () => {
     expect(await sweepDeposits(new Date(Date.now() + 40 * 86_400_000))).toBe(0);
   });
 
-  it('puts the patient’s own log in Spine, kind and time only, and never in the app’s feed', async () => {
-    expect(APP_LOG_KINDS).toEqual(expect.arrayContaining(['deposit_made', 'deposit_accepted', 'deposit_rejected', 'deposit_expired']));
-    for (const kind of ['deposit_made', 'deposit_accepted', 'deposit_rejected', 'deposit_expired'] as const) expect(APP_FEED_KINDS).not.toContain(kind);
+  it('tells no account anything: no line in a patient’s log under Account or in the app’s feed, and the clinic’s log says only “patient”', async () => {
+    for (const kind of ['deposit_made', 'deposit_accepted', 'deposit_rejected', 'deposit_expired']) {
+      expect(APP_LOG_KINDS as readonly string[]).not.toContain(kind);
+      expect(APP_FEED_KINDS as readonly string[]).not.toContain(kind);
+    }
     const { c, d, o } = await clinic();
     const accepted = await deposit('pat8', d, 1000);
-    const rejected = await deposit('pat8', d, 1000);
-    const expired = await deposit('pat8', d, 1000);
-    const bystander = await deposit('pat9', d, 1000);
     await bb('bogdan', 'POST', `${c}/deposits/${accepted.id}/accept`, { file: 'log-1', key_version: 1, record: b64(40) });
-    await bb(o, 'POST', `${c}/deposits/${rejected.id}/reject`);
-    const grantId = (await app.inject({ method: 'GET', url: '/api/app-grants', headers: { cookie: cookies.pat8 } })).json().grants[0].id as string;
-    const own = async () => (await app.inject({ method: 'GET', url: `/api/app-grants/${grantId}/log`, headers: { cookie: cookies.pat8 } })).json().entries.map((e: { kind: string }) => e.kind);
-    expect(await own()).toEqual(expect.arrayContaining(['deposit_made', 'deposit_accepted', 'deposit_rejected']));
-    // Each entry is its kind and its time; nothing of the file.
-    const entries = (await app.inject({ method: 'GET', url: `/api/app-grants/${grantId}/log`, headers: { cookie: cookies.pat8 } })).json().entries;
-    for (const e of entries) expect(Object.keys(e).sort()).toEqual(['at', 'kind']);
-    // The expiry job tells the patient too.
-    await sweepDeposits(new Date(Date.now() + 31 * 86_400_000));
-    expect((await own()).filter((k: string) => k === 'deposit_expired')).toHaveLength(1);
-    expect(expired.id).toBeTruthy();
-    // Four made for this patient, so four "made" lines; the bystander's are not here, and neither of them is in the app's feed.
-    expect((await own()).filter((k: string) => k === 'deposit_made')).toHaveLength(3);
-    const store = getAccountsStore();
-    const feed = await store.apps.feed(appId, APP_FEED_KINDS, null, '2000-01-01T00:00:00.000Z', '9999-01-01T00:00:00.000Z', 500);
+    const cancelled = (await start('pat8', d, 1000)).json();
+    expect((await pt('pat8', 'DELETE', `/api/backbone/deposits/${cancelled.deposit.id}`)).statusCode).toBe(200);
+    const feed = await getAccountsStore().apps.feed(appId, APP_FEED_KINDS, null, '2000-01-01T00:00:00.000Z', '9999-01-01T00:00:00.000Z', 500);
     expect(feed.filter(e => e.kind.startsWith('deposit_'))).toEqual([]);
-    const otherLog = (await app.inject({ method: 'GET', url: '/api/app-grants', headers: { cookie: cookies.pat9 } })).json().grants[0].id as string;
-    const others = (await app.inject({ method: 'GET', url: `/api/app-grants/${otherLog}/log`, headers: { cookie: cookies.pat9 } })).json().entries.map((e: { kind: string }) => e.kind);
-    expect(others.filter((k: string) => k === 'deposit_made')).toHaveLength(1);
-    expect(others.filter((k: string) => k === 'deposit_accepted' || k === 'deposit_rejected')).toEqual([]);
-    expect(bystander.id).toBeTruthy();
-    // Another person's grant is not this patient's to read.
-    expect((await app.inject({ method: 'GET', url: `/api/app-grants/${otherLog}/log`, headers: { cookie: cookies.pat8 } })).statusCode).toBe(404);
+    const log = (await bb(o, 'GET', `${c}/log`)).json().log as Array<{ action: string; member_id: string }>;
+    const byPatient = log.filter(e => ['deposit_made', 'deposit_upload_cancelled'].includes(e.action));
+    expect(byPatient.map(e => e.action).sort()).toEqual(['deposit_made', 'deposit_upload_cancelled']);
+    for (const e of byPatient) expect(e.member_id).toBe('patient');
   });
 
-  it('stops deposits when the patient ends what they allowed, and keeps what the clinic already holds', async () => {
-    const { c, d, o } = await clinic();
-    const accepted = await deposit('pat6', d, 1000);
-    expect((await bb(o, 'POST', `${c}/deposits/${accepted.id}/accept`, { file: 'end-1', key_version: 1, record: b64(40) })).statusCode).toBe(200);
-    const waiting = await deposit('pat6', d, 1000);
-    const going = await start('pat6', d, 2 * UNIT);
-    const grants = (await app.inject({ method: 'GET', url: '/api/app-grants', headers: { cookie: cookies.pat6 } })).json().grants;
-    const grant = grants[0];
-    expect((await app.inject({ method: 'POST', url: `/api/app-grants/${grant.id}/end`, headers: { cookie: cookies.pat6 } })).statusCode).toBe(200);
-    // Their session and the pieces of an upload on its way stop; what was sent stays the clinic's to review or hold.
-    expect((await pt('pat6', 'GET', d)).statusCode).toBe(401);
-    expect((await piece(going.json().upload, `bytes 0-${UNIT - 1}/${2 * UNIT}`, randomBytes(UNIT))).statusCode).toBe(404);
-    expect((await bb(o, 'GET', `${c}/deposits?state=pending`)).json().deposits.map((x: { id: string }) => x.id)).toEqual([waiting.id]);
-    expect((await bb(o, 'GET', `${c}/deposits/${accepted.id}/object`)).statusCode).toBe(200);
+  it('takes no more pieces once the app is closed, and the upload goes with its room; what waits stays the clinic’s', async () => {
+    // An app of its own, closed at the end: the others go on.
+    const third = appKeys();
+    const made = (await app.inject({ method: 'POST', url: '/api/clinic-apps', headers: { cookie: cookies.dev }, payload: { name: 'Trei', redirect_uris: [BACK], sign_key: third.x, box_key: b64(32) } })).json();
+    await app.inject({ method: 'POST', url: `/api/admin/clinic-apps/${made.app.id}/decision`, headers: { cookie: cookies.desk }, payload: { decision: 'open' } });
+    sessions.trei = await staffSession('erin', made.app.id);
+    const clinicMade = (await bb('trei', 'POST', '/api/backbone/clinics', { name: 'Trei', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) })).json();
+    const id = clinicMade.clinic.id as string;
+    expect((await bb('trei', 'POST', `/api/backbone/clinics/${id}/dropbox`, { version: 1, public_key: b64(32), wrapped: [{ member_id: clinicMade.member.id, wrapped: b64(80) }] })).statusCode).toBe(200);
+    const session = (await openSession(id, made.app.id, third)).json().session as string;
+    const as = (method: 'GET' | 'POST', url: string, payload?: Record<string, unknown>) => app.inject({ method, url, headers: { authorization: `Bearer ${session}` }, ...(payload ? { payload } : {}) });
+    const d = `/api/backbone/deposits/clinics/${id}`;
+    const first = (await as('POST', `${d}/uploads`, { size: 1000, header: b64(220), dropbox_version: 1 })).json();
+    expect((await piece(first.upload, 'bytes 0-999/1000', randomBytes(1000))).statusCode).toBe(200);
+    expect((await as('POST', `/api/backbone/deposits/${first.deposit.id}/finish`)).statusCode).toBe(200);
+    const going = (await as('POST', `${d}/uploads`, { size: 2 * UNIT, header: b64(220), dropbox_version: 1 })).json();
+    expect(await getAccountsStore().backbone.pendingBytes(id)).toBe(2 * UNIT);
+    const admin = (await getAccountsStore().users.findByEmail('desk-dep@example.com'))!.id;
+    expect(await getAccountsStore().apps.close(made.app.id, 'closed for this test', admin, new Date().toISOString())).toBe(true);
+    expect((await as('GET', d)).statusCode).toBe(401);
+    expect((await openSession(id, made.app.id, third)).statusCode).toBe(401);
+    expect((await piece(going.upload, `bytes 0-${UNIT - 1}/${2 * UNIT}`, randomBytes(UNIT))).statusCode).toBe(404);
+    expect(await getAccountsStore().backbone.deposit(going.deposit.id)).toBeNull();
+    expect(await getAccountsStore().backbone.pendingBytes(id)).toBe(0);
+    expect((await getAccountsStore().backbone.deposit(first.deposit.id))!.state).toBe('pending');
   });
 
   it('sends a start again with its key and gets the same deposit, not a second', async () => {
@@ -453,24 +504,7 @@ describe('deposits from patients', () => {
     expect((await pt('pat1', 'POST', `${d}/uploads`, { ...body, size: 1001 }, key)).json().code).toBe('idempotency_mismatch');
   });
 
-  it('removes a patient’s waiting files with their account, and a clinic’s deposits with the clinic; an accepted one stays the clinic’s', async () => {
-    const { c, id, d } = await clinic('erin');
-    const accepted = await deposit('pat5', d, 1000);
-    expect((await bb('erin', 'POST', `${c}/deposits/${accepted.id}/accept`, { file: 'gone-1', key_version: 1, record: b64(40) })).statusCode).toBe(200);
-    const waiting = await deposit('pat5', d, 2 * UNIT);
-    const unfinished = (await start('pat5', d, 3 * UNIT)).json();
-    const before = (await bb('erin', 'GET', c)).json().clinic.bytes;
-    expect(before).toBe(1000 + 40 + 2 * UNIT);
-    const user = await getAccountsStore().users.findByEmail('pat5-dep@example.com');
-    await deleteAccount(user!.id);
-    // What was waiting, and what was on its way, left with their account and gave the room back; the file the clinic accepted is its own.
-    expect(await objects().get(depositKey(id, waiting.id))).toBeNull();
-    expect(await objects().get(depositKey(id, accepted.id))).not.toBeNull();
-    expect((await piece(unfinished.upload, `bytes */${3 * UNIT}`)).statusCode).toBe(404);
-    expect((await bb('erin', 'GET', c)).json().clinic.bytes).toBe(1000 + 40);
-    expect(await getAccountsStore().backbone.pendingBytes(id)).toBe(0);
-    expect((await getAccountsStore().backbone.deposit(accepted.id))).toMatchObject({ state: 'accepted', user_id: null, sub: 'gone' });
-    expect(await getAccountsStore().backbone.deposit(waiting.id)).toBeNull();
+  it('removes a clinic’s deposits with the clinic, accepted or waiting', async () => {
     // A clinic whose owner leaves with nobody else in it goes, with every deposit's bytes, accepted or waiting.
     await createTestUser('solo-dep@example.com');
     cookies.solo = await loginAs(app, 'solo-dep@example.com');
@@ -489,15 +523,10 @@ describe('deposits from patients', () => {
     expect(await getAccountsStore().backbone.depositsIn(made.clinic.id)).toEqual([]);
   });
 
-  /** A patient who is made when the test needs one (the shared ones are used by the tests above). */
-  const fresh = async (name: string) => {
-    await createTestUser(`${name}-dep@example.com`);
-    cookies[name] = await loginAs(app, `${name}-dep@example.com`);
-    patients[name] = await patientSession(name, appId);
-    return name;
-  };
+  /** Another patient: their session is opened when it is first used. */
+  const fresh = async (name: string) => name;
 
-  it('keeps uploads that are never filled from holding a clinic’s allowance or its room: two open for a patient, and no more on their way than the drop box’s bound (S-158)', async () => {
+  it('keeps uploads that are never filled from holding a clinic’s allowance or its room: two open for a session, and no more on their way than the drop box’s bound (S-158)', async () => {
     const { id, d } = await clinic();
     const greedy = [await fresh('hold1'), await fresh('hold2'), await fresh('hold3'), await fresh('hold4')];
     // Each starts two uploads of a megabyte and sends nothing; a third of one patient is refused, whatever room is left.
@@ -560,16 +589,16 @@ describe('deposits from patients', () => {
     expect(await getAccountsStore().backbone.deposit(day.deposit.id)).toBeNull();
   });
 
-  it('files an accepted deposit without its sealed header, and shows a member who may not open the care file neither whose it was nor where it went', async () => {
+  it('files an accepted deposit without its sealed header, and shows a member who may not open the care file neither what it said nor where it went', async () => {
     const { c, d, ids, o } = await clinic();
     const made = await deposit('pat1', d, 1000);
     const care = (await bb(o, 'POST', `${c}/files`, { care_team: [ids[o]], keys: [{ member_id: ids[o], wrapped: b64(80) }], recovery_wrapped: b64(80) })).json().file.file_id as string;
     expect((await bb(o, 'POST', `${c}/deposits/${made.id}/accept`, { file: care, key_version: 1, record: b64(40) })).statusCode).toBe(200);
     expect((await getAccountsStore().backbone.deposit(made.id))!.header).toBe('');
     const mine = (await bb(o, 'GET', `${c}/deposits?state=accepted`)).json().deposits[0];
-    expect(mine).toMatchObject({ id: made.id, header: '', file_id: care, sub: expect.any(String) });
+    expect(mine).toMatchObject({ id: made.id, header: '', file_id: care });
     const theirs = (await bb('bogdan', 'GET', `${c}/deposits?state=accepted`)).json().deposits[0];
-    expect(theirs).toMatchObject({ id: made.id, state: 'accepted', header: '', sub: null, file_id: null, record_id: null });
+    expect(theirs).toMatchObject({ id: made.id, state: 'accepted', header: '', file_id: null, record_id: null });
   });
 
   it('keeps a member who became a reviewer later from deciding or reading a deposit sealed for those who held a key, and says the drop box needs a key for them', async () => {
@@ -607,18 +636,6 @@ describe('deposits from patients', () => {
     expect(await getAccountsStore().backbone.dropboxKey(id)).toEqual({ version: 2, public_key: key });
   });
 
-  it('forgets who a patient was in the clinic’s log when their account is deleted', async () => {
-    const { c, d, o } = await clinic();
-    const who = await fresh('erased1');
-    const made = await deposit(who, d, 1000);
-    const sub = (await getAccountsStore().backbone.deposit(made.id))!.sub;
-    expect(JSON.stringify((await bb(o, 'GET', `${c}/log`)).json().log)).toContain(`patient:${sub}`);
-    await deleteAccount((await getAccountsStore().users.findByEmail('erased1-dep@example.com'))!.id);
-    const log = JSON.stringify((await bb(o, 'GET', `${c}/log`)).json().log);
-    expect(log).not.toContain(sub);
-    expect(log).toContain('patient:gone');
-  });
-
   it('keeps a finish whose bytes could not be put in place a deposit still uploading, and never one waiting with its bytes not whole', async () => {
     const { id, d, o } = await clinic();
     const who = await fresh('fin1');
@@ -634,7 +651,8 @@ describe('deposits from patients', () => {
     expect([done.statusCode, done.json().deposit.state]).toEqual([200, 'pending']);
     const again = await pt(who, 'POST', `/api/backbone/deposits/${started.deposit.id}/finish`);
     expect([again.statusCode, again.json().deposit.state]).toEqual([200, 'pending']);
-    expect((await pt('pat2', 'POST', `/api/backbone/deposits/${started.deposit.id}/finish`)).statusCode).toBe(404);
+    // Another session of the clinic is told the same: a deposit is followed by its id.
+    expect((await pt('pat2', 'POST', `/api/backbone/deposits/${started.deposit.id}/finish`)).json().deposit.state).toBe('pending');
   });
 
   it('goes on past a deposit that cannot be removed, and takes its bytes away at the next pass', async () => {
@@ -650,17 +668,6 @@ describe('deposits from patients', () => {
     expect(await objects().get(stuck)).not.toBeNull();
     await sweepDeposits(new Date(Date.now() + 3_600_000));
     expect(await objects().get(stuck)).toBeNull();
-  });
-
-  it('discards what a patient was sending when they end what they allowed, with its room', async () => {
-    const { id, d } = await clinic();
-    const who = await fresh('end1');
-    const started = (await start(who, d, 2 * UNIT)).json();
-    expect(await getAccountsStore().backbone.pendingBytes(id)).toBe(2 * UNIT);
-    const grant = (await getAccountsStore().apps.grantById((await getAccountsStore().backbone.deposit(started.deposit.id))!.grant_id))!;
-    expect((await app.inject({ method: 'POST', url: `/api/app-grants/${grant.id}/end`, headers: { cookie: cookies[who] } })).statusCode).toBe(200);
-    expect(await getAccountsStore().backbone.deposit(started.deposit.id)).toBeNull();
-    expect(await getAccountsStore().backbone.pendingBytes(id)).toBe(0);
   });
 
   it('refuses a finish after the upload’s time, and an accept after the deposit’s days, and keeps an accepted deposit through the sweep', async () => {
@@ -690,6 +697,8 @@ describe('deposits from patients', () => {
   it('lets only one of two accepts at the same moment have a deposit', async () => {
     const { c, d, o } = await clinic();
     const made = await deposit(await fresh('race1'), d, 1000);
+    // A deposit is filed only into a file that is there: both are.
+    for (const f of ['f-1', 'f-2']) expect((await bb(o, 'POST', `${c}/files/${f}/records`, randomBytes(10), { 'content-type': 'application/octet-stream', 'x-key-version': '1' })).statusCode).toBe(200);
     const both = await Promise.all([getAccountsStore().backbone.acceptDeposit(made.id, 'a', 'f-1', 'r-1', new Date().toISOString()), getAccountsStore().backbone.acceptDeposit(made.id, 'b', 'f-2', 'r-2', new Date().toISOString())]);
     expect(both.filter(Boolean)).toHaveLength(1);
     const other = await deposit(await fresh('race2'), d, 1000);

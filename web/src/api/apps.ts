@@ -1,13 +1,13 @@
 /** Clinic apps and "Sign in with Spine" (the server's `routes/apps.ts`, docs/integrations.md, SECURITY.md M-61). */
 import { path, req, post, put } from './http';
 
-export const APP_SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links', 'practice', 'clinic', 'upload'] as const;
+export const APP_SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links', 'practice', 'clinic'] as const;
 export type AppScope = typeof APP_SCOPES[number];
 
 /** An app as the consent page shows it: open, and only for a return address it registered. */
 export interface AppForConsent { id: string; name: string; box_key: string; sign_key: string; /** Which version of the app this is: an approval names it, so a change made while the window is open is not approved unseen. */ version: number }
 /** What an app did, and what the person did about it: the kind and the time, never what was sent (docs/integrations.md, "What happened"). */
-export interface AppLogEntry { kind: 'allowed' | 'signed_in' | 'sent' | 'refused' | 'study_taken' | 'study_declined' | 'study_expired' | 'history_window' | 'deposit_made' | 'deposit_accepted' | 'deposit_rejected' | 'deposit_expired' | 'inbox_ended' | 'ended'; at: string }
+export interface AppLogEntry { kind: 'allowed' | 'signed_in' | 'sent' | 'refused' | 'study_taken' | 'study_declined' | 'study_expired' | 'history_window' | 'inbox_ended' | 'ended'; at: string }
 
 export interface AppGrant {
   id: string; app: AppForConsent | null; scopes: AppScope[]; profile_id: string | null; inbox_id: string | null;
@@ -20,13 +20,15 @@ export interface ClinicApp {
   state: 'review' | 'open' | 'declined'; review_note: string | null; created_at: string; updated_at: string;
   /** When its keys were last replaced, and when a person last looked at it; whether a sealed copy of its key file is kept. */
   keys_changed_at: string | null; reviewed_at: string | null; has_sealed_keys: boolean;
+  /** The addresses its server asks for patients' key shares from; empty, any address. */
+  share_from: string[];
 }
 export type ClinicAppFields = Pick<ClinicApp, 'name' | 'contact' | 'redirect_uris' | 'sign_key' | 'box_key'>;
 export type ClinicAppDetails = Pick<ClinicApp, 'name' | 'contact' | 'redirect_uris'>;
 /** What an app used, month by month, and holds now (the server's `apps/usage.ts`), for billing it later. */
-export const APP_METRICS = ['sign_ins', 'people', 'deliveries', 'delivery_bytes', 'records_written', 'bytes_written', 'records_read', 'bytes_read'] as const;
+export const APP_METRICS = ['sign_ins', 'people', 'deliveries', 'delivery_bytes', 'records_written', 'bytes_written', 'records_read', 'bytes_read', 'key_shares'] as const;
 export type AppMetric = typeof APP_METRICS[number];
-export interface AppUsage { months: Array<{ month: string; amounts: Partial<Record<AppMetric, number>> }>; now: { connected: number; clinics: number; stored_bytes: number } }
+export interface AppUsage { months: Array<{ month: string; amounts: Partial<Record<AppMetric, number>> }>; now: { connected: number; clinics: number; stored_bytes: number; patients: number; treated: number } }
 export type GuideName = 'integrations' | 'clinic-backbone';
 export interface ConsentInbox { id: string; profile_id: string; public_key: string; sealed_private_key: string; token_hash: string; clinic_pin: string }
 
@@ -47,6 +49,7 @@ export const appsApi = {
     register: (fields: ClinicAppFields & { confidential: boolean }) => post<{ app: ClinicApp; client_secret: string | null }>('/api/clinic-apps', fields),
     change: (id: string, fields: ClinicAppDetails) => put<{ app: ClinicApp }>(path`/api/clinic-apps/${id}`, fields),
     replaceKeys: (id: string, keys: Pick<ClinicApp, 'sign_key' | 'box_key'>) => put<{ app: ClinicApp }>(path`/api/clinic-apps/${id}/keys`, keys),
+    shareFrom: (id: string, addresses: string[]) => put<{ app: ClinicApp }>(path`/api/clinic-apps/${id}/share-from`, { addresses }),
     keepSealedKeys: (id: string, sealed: string | null) => put<{ ok: boolean }>(path`/api/clinic-apps/${id}/sealed-keys`, { sealed }),
     sealedKeys: (id: string) => req<{ sealed: string }>(path`/api/clinic-apps/${id}/sealed-keys`),
     newSecret: (id: string) => post<{ client_secret: string }>(path`/api/clinic-apps/${id}/secret`, {}),

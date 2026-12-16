@@ -634,7 +634,17 @@ ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS dropbox_stale INTEGER NOT 
 ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS deposit_roles TEXT NOT NULL DEFAULT 'owner,admin,doctor';
 ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS deposit_confirm_mb INTEGER NOT NULL DEFAULT 100;
 ALTER TABLE backbone_sessions ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'clinic';
+ALTER TABLE backbone_records ADD COLUMN IF NOT EXISTS copy_id TEXT;
+ALTER TABLE backbone_deposits ADD COLUMN IF NOT EXISTS opened_by TEXT;
+ALTER TABLE backbone_deposits DROP COLUMN IF EXISTS user_id;
+ALTER TABLE backbone_deposits DROP COLUMN IF EXISTS grant_id;
+ALTER TABLE backbone_deposits DROP COLUMN IF EXISTS sub;
+-- No clinic opens every file to every member any more: one that had chosen it keeps the default, and makes its patients' care files from now on.
+UPDATE backbone_clinics SET access = 'care_team_and_admins' WHERE access = 'everyone';
+-- A patient's copy's versions, found by the copy (its id is read with no session): after the column, which an older database gains in place.
+CREATE INDEX IF NOT EXISTS idx_backbone_records_copy ON backbone_records(copy_id);
 ALTER TABLE app_events ADD COLUMN IF NOT EXISTS detail TEXT;
 ALTER TABLE clinic_inboxes ADD COLUMN IF NOT EXISTS history_until TEXT;
 ALTER TABLE clinic_apps ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE clinic_apps ADD COLUMN IF NOT EXISTS share_from TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE app_grants ADD COLUMN IF NOT EXISTS approved_version INTEGER;`;

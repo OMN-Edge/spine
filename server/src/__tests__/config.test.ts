@@ -123,21 +123,21 @@ describe('SPINE_BACKBONE_STATE_KB', () => {
 });
 
 describe('SPINE_BACKBONE_DEPOSIT_*', () => {
-  it('bound what patients may leave in a clinic’s drop box: 2 GB and 20 files for one patient, 10 GB for a clinic, 30 days, files of 2 GiB', () => {
-    expect(backboneDepositLimits({})).toEqual({ patientBytes: 2048 * 1024 * 1024, patientCount: 20, clinicBytes: 10_240 * 1024 * 1024, maxBytes: 2 * 1024 ** 3, days: 30, patientUploading: 2, uploadingShare: 0.25, emptyMs: 3_600_000 });
-    expect(backboneDepositLimits({ SPINE_BACKBONE_DEPOSIT_PATIENT_MB: '500', SPINE_BACKBONE_DEPOSIT_COUNT: '5', SPINE_BACKBONE_DEPOSIT_CLINIC_MB: '4096', SPINE_BACKBONE_DEPOSIT_DAYS: '7' }))
-      .toEqual({ patientBytes: 500 * 1024 * 1024, patientCount: 5, clinicBytes: 4096 * 1024 * 1024, maxBytes: 2 * 1024 ** 3, days: 7, patientUploading: 2, uploadingShare: 0.25, emptyMs: 3_600_000 });
+  it('bound what patients may leave in a clinic’s drop box: 2 GB and 20 files for one session, 10 GB for a clinic, 30 days, files of 2 GiB', () => {
+    expect(backboneDepositLimits({})).toEqual({ sessionBytes: 2048 * 1024 * 1024, sessionCount: 20, clinicBytes: 10_240 * 1024 * 1024, maxBytes: 2 * 1024 ** 3, days: 30, sessionUploading: 2, uploadingShare: 0.25, emptyMs: 3_600_000 });
+    expect(backboneDepositLimits({ SPINE_BACKBONE_DEPOSIT_SESSION_MB: '500', SPINE_BACKBONE_DEPOSIT_COUNT: '5', SPINE_BACKBONE_DEPOSIT_CLINIC_MB: '4096', SPINE_BACKBONE_DEPOSIT_DAYS: '7' }))
+      .toEqual({ sessionBytes: 500 * 1024 * 1024, sessionCount: 5, clinicBytes: 4096 * 1024 * 1024, maxBytes: 2 * 1024 ** 3, days: 7, sessionUploading: 2, uploadingShare: 0.25, emptyMs: 3_600_000 });
   });
 
   it('stop the start on a value that is not a whole number in range, naming the setting', () => {
-    for (const name of ['SPINE_BACKBONE_DEPOSIT_PATIENT_MB', 'SPINE_BACKBONE_DEPOSIT_COUNT', 'SPINE_BACKBONE_DEPOSIT_CLINIC_MB', 'SPINE_BACKBONE_DEPOSIT_DAYS', 'SPINE_BACKBONE_DEPOSIT_UPLOADING', 'SPINE_BACKBONE_DEPOSIT_UPLOADING_PERCENT', 'SPINE_BACKBONE_DEPOSIT_EMPTY_MINUTES']) {
+    for (const name of ['SPINE_BACKBONE_DEPOSIT_SESSION_MB', 'SPINE_BACKBONE_DEPOSIT_COUNT', 'SPINE_BACKBONE_DEPOSIT_CLINIC_MB', 'SPINE_BACKBONE_DEPOSIT_DAYS', 'SPINE_BACKBONE_DEPOSIT_UPLOADING', 'SPINE_BACKBONE_DEPOSIT_UPLOADING_PERCENT', 'SPINE_BACKBONE_DEPOSIT_EMPTY_MINUTES']) {
       for (const bad of ['0', '-5', '1.5', 'lots', '99999999999']) expect(() => loadConfig({ ...valid, [name]: bad })).toThrow(new RegExp(name));
       expect(() => loadConfig({ ...valid, [name]: '10' })).not.toThrow();
     }
   });
 
-  it('read the uploads one patient may have open, the share of the bound they count for, and the minutes an empty upload lives', () => {
-    expect(backboneDepositLimits({ SPINE_BACKBONE_DEPOSIT_UPLOADING: '3', SPINE_BACKBONE_DEPOSIT_UPLOADING_PERCENT: '50', SPINE_BACKBONE_DEPOSIT_EMPTY_MINUTES: '10' })).toMatchObject({ patientUploading: 3, uploadingShare: 0.5, emptyMs: 600_000 });
+  it('read the uploads one session may have open, the share of the bound they count for, and the minutes an empty upload lives', () => {
+    expect(backboneDepositLimits({ SPINE_BACKBONE_DEPOSIT_UPLOADING: '3', SPINE_BACKBONE_DEPOSIT_UPLOADING_PERCENT: '50', SPINE_BACKBONE_DEPOSIT_EMPTY_MINUTES: '10' })).toMatchObject({ sessionUploading: 3, uploadingShare: 0.5, emptyMs: 600_000 });
   });
 
   it('stop the start when the clinic’s room is not larger than twice the drop box’s bound, since deposits waiting and on their way could fill all of it (S-158)', () => {

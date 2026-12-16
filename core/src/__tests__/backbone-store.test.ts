@@ -169,7 +169,6 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect((await store.backbone.ask({ id: 'a4', clinic_id: 'c1', file_id: 'care-1', member_id: 'm-dan', created_at: new Date(Date.parse(T(40)) + 2 * 86_400_000).toISOString() })).id).toBe('a4');
       expect((await store.backbone.askById('c1', 'a3'))?.state).toBe('lapsed');
       // Owner and admins off it by the owner's choice: their keys go, the file is stale; a new version only as the next number, once.
-      expect(await store.backbone.setAccess('c1', 'everyone', T(7))).toBe('care_files');
       expect(await store.backbone.setAccess('c1', 'care_team', T(7))).toBe('ok');
       expect(await store.backbone.fileKeysOf('c1', 'care-1', 'm-car')).toEqual([]);
       expect(await store.backbone.holders('c1', 'care-1', 1)).toEqual(['m-bog']);

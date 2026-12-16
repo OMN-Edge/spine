@@ -76,12 +76,24 @@ CREATE TABLE IF NOT EXISTS backbone_sessions (
   user_id TEXT NOT NULL REFERENCES users(id),
   app_id TEXT NOT NULL,
   grant_id TEXT NOT NULL,
-  -- 'clinic': a person of the clinic (scope clinic); 'deposit': a patient sending files to a clinic's drop box (scope upload), who can do nothing else.
+  -- 'clinic': a person of the clinic (scope clinic). ('deposit' was a patient's, made from their sign-in; an app's server opens those now, in
+  -- backbone_deposit_sessions, and none of this kind is made or taken.)
   kind TEXT NOT NULL DEFAULT 'clinic',
   expires_at TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_backbone_sessions_user ON backbone_sessions(user_id);
+
+-- A session for sending files to one clinic's drop box, by the hash of its token, for two hours: opened by the clinic's app's server, proving itself
+-- with its own key, for a patient it signed in its own way. It names no account and no patient: Spine does not learn who sends.
+CREATE TABLE IF NOT EXISTS backbone_deposit_sessions (
+  token_hash TEXT PRIMARY KEY,
+  app_id TEXT NOT NULL,
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_backbone_deposit_sessions_clinic ON backbone_deposit_sessions(clinic_id);
 
 -- A file of the clinic: shared (sealed with the clinic's key, which every member holds) or a patient's care file (sealed with a key of its own, in
 -- versions, sealed to whoever opens it). A care file is stale when someone who held its key left it, until a new version is made. state_id is the
@@ -136,7 +148,8 @@ CREATE INDEX IF NOT EXISTS idx_backbone_asks_file ON backbone_asks(clinic_id, fi
 
 -- A record of a clinic's file (the clinic's own id for a patient's file, which Spine does not read), sealed by the app; its bytes are in the object
 -- store. Records are never changed: a new version is a new record. A state (state 1) is a record the app replaces as a whole: the file's
--- state_id names the current one, and the ones it replaced stay as its history.
+-- state_id names the current one, and the ones it replaced stay as its history. A version of a patient's copy (state 2) names its copy (copy_id):
+-- it is sealed to the patient, not under the file's key (key_version 0), and is in neither the file's records nor its states.
 CREATE TABLE IF NOT EXISTS backbone_records (
   id TEXT PRIMARY KEY,
   clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
@@ -144,6 +157,7 @@ CREATE TABLE IF NOT EXISTS backbone_records (
   key_version INTEGER NOT NULL,
   size BIGINT NOT NULL,
   state INTEGER NOT NULL DEFAULT 0,
+  copy_id TEXT,
   created_by TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
@@ -204,14 +218,12 @@ CREATE INDEX IF NOT EXISTS idx_backbone_dropbox_keys_member ON backbone_dropbox_
 -- A file a patient sent to a clinic, waiting for a person of the clinic to accept or reject it (docs/clinic-backbone.md, "Deposits from patients"). The
 -- bytes are in the object store, sealed by the patient's device under a key of the file's own; header (its name, type, size and that key) is sealed to
 -- the clinic's drop-box key, so Spine reads none of it. States: uploading (its bytes are on their way, until expires_at), pending (waiting for review,
--- until expires_at), accepted (a care file's record names it), rejected and expired (the bytes are gone). user_id is the patient, and goes (null)
--- with their account once the clinic holds the file; sub is the patient's identifier for the app.
+-- until expires_at), accepted (a care file's record names it), rejected and expired (the bytes are gone). It names no account and no patient:
+-- opened_by is the hash of the drop-box session it was started in (backbone_deposit_sessions), which bounds what one session has open and waiting.
 CREATE TABLE IF NOT EXISTS backbone_deposits (
   id TEXT PRIMARY KEY,
   clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
-  user_id TEXT REFERENCES users(id),
-  grant_id TEXT NOT NULL,
-  sub TEXT NOT NULL,
+  opened_by TEXT,
   size BIGINT NOT NULL,
   state TEXT NOT NULL DEFAULT 'uploading',
   dropbox_version INTEGER NOT NULL,
@@ -226,6 +238,38 @@ CREATE TABLE IF NOT EXISTS backbone_deposits (
   expires_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_backbone_deposits_clinic ON backbone_deposits(clinic_id, state, created_at);
-CREATE INDEX IF NOT EXISTS idx_backbone_deposits_user ON backbone_deposits(user_id);
 CREATE INDEX IF NOT EXISTS idx_backbone_deposits_expires ON backbone_deposits(expires_at);
+
+-- A file the owner or an admin deleted (docs/clinic-backbone.md, "Deleting a file"): its id is not made again, so a write sent late, from a page
+-- that still had it open, is refused instead of making a shared file under a care file's id. Only the ids and when; nothing of what it held.
+CREATE TABLE IF NOT EXISTS backbone_deleted_files (
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  file_id TEXT NOT NULL,
+  deleted_at TEXT NOT NULL,
+  PRIMARY KEY (clinic_id, file_id)
+);
+
+-- A patient's copy of what a care file holds (docs/clinic-backbone.md, "A patient's copy"): written by those who write the care file, sealed on their
+-- device to the patient's own public key, and read by its id alone, with no session, by the patient's browser. Its id is the only thing that names it:
+-- Spine keeps no patient, no key and no account for it. version_id is the record that is its current version; every version is a record (state 2).
+CREATE TABLE IF NOT EXISTS backbone_copies (
+  id TEXT PRIMARY KEY,
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  file_id TEXT NOT NULL,
+  version_id TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_backbone_copies_file ON backbone_copies(clinic_id, file_id);
+
+-- Spine's half of a patient's key, for an app whose patients sign in without a key of their own (docs/clinic-backbone.md, "Patients who sign in
+-- without a key of their own"): 32 random bytes kept under a label the app made up, given only to the app's server when it proves itself. The app's
+-- half never reaches Spine, and neither half alone makes the key.
+CREATE TABLE IF NOT EXISTS backbone_key_shares (
+  app_id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  share TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (app_id, label)
+);
 `;

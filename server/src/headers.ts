@@ -38,7 +38,9 @@ export function securityHeaders(env: NodeJS.ProcessEnv = process.env): Record<st
 }
 
 /** A request as the log keeps it: Fastify's own line without what follows the `?`, where an address, a code or a link's signature can be (S-140). */
-export const loggedRequest = (req: FastifyRequest) => ({ method: req.method, url: req.url.split('?', 1)[0], host: req.host, remoteAddress: req.ip, remotePort: req.socket?.remotePort });
+/** A patient's copy is read by its id, a capability (docs/clinic-backbone.md, step 10): the address is logged without it, as a query string is. */
+const withoutCapabilities = (url: string) => url.replace(/^\/api\/backbone\/copies\/[^/?]+/, '/api/backbone/copies/:copy');
+export const loggedRequest = (req: FastifyRequest) => ({ method: req.method, url: withoutCapabilities(req.url.split('?', 1)[0]), host: req.host, remoteAddress: req.ip, remotePort: req.socket?.remotePort });
 
 export const serverHeadersOn = (env: NodeJS.ProcessEnv = process.env): boolean => (env.SPINE_SERVER_HEADERS ?? 'off') === 'on';
 

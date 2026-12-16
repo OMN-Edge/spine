@@ -88,4 +88,37 @@ describe('the clinic backbone’s keys', () => {
     // Every device lost: the recovery key opens the care file's key too.
     expect(app.open(chart, app.openAs(sealed.recovery, app.recoveryPair(recovery)))).toContain('root_canal');
   });
+
+  it('makes a patient’s key from the app’s half and Spine’s, as step 11 says, and opens their copy with it on any device and with neither half alone', async () => {
+    const { s } = await clinicApp();
+    const enc = (text: string) => new TextEncoder().encode(text);
+    // The app's patient key root (in its settings, never its database) and Spine's share for the label: both made up here.
+    const root = s.randombytes_buf(32);
+    const share = s.randombytes_buf(32);
+    const patientId = 'patient-0042';
+    const label = toB64(s, s.crypto_generichash(32, enc(`spine-patient-label:v1:${patientId}`), root));
+    const half = s.crypto_generichash(32, enc(`spine-patient-half:v1:${patientId}`), root);
+    // The label is what Spine is told: 43 characters it takes, and nothing of the patient's id in it.
+    expect(label).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(label).not.toContain(patientId);
+    const keyOf = (a: Uint8Array, b: Uint8Array) => {
+      const both = new Uint8Array(64);
+      both.set(a, 0);
+      both.set(b, 32);
+      return s.crypto_box_seed_keypair(s.crypto_generichash(32, enc('spine-patient-key'), both));
+    };
+    const pair = keyOf(half, share);
+    // The same key at every sign-in, on any device: the care team seals the copy to its public half, and the patient's browser opens it.
+    const again = keyOf(s.crypto_generichash(32, enc(`spine-patient-half:v1:${patientId}`), root), share);
+    expect(toB64(s, again.publicKey)).toBe(toB64(s, pair.publicKey));
+    const copy = enc(JSON.stringify({ clinic: 'clinic-1', file: 'care-1', copy: 'copy-1', teeth: { 36: 'crown' } }));
+    const sealed = s.crypto_box_seal(copy, pair.publicKey);
+    expect(new TextDecoder().decode(s.crypto_box_seal_open(sealed, again.publicKey, again.privateKey))).toContain('crown');
+    // Without Spine's half (another share, or none kept), and without the app's (another root), the key is another one, and opens nothing.
+    for (const other of [keyOf(half, s.randombytes_buf(32)), keyOf(s.randombytes_buf(32), share)]) {
+      expect(() => s.crypto_box_seal_open(sealed, other.publicKey, other.privateKey)).toThrow();
+    }
+    // Another patient of the same app has another label and another key.
+    expect(toB64(s, s.crypto_generichash(32, enc('spine-patient-label:v1:patient-0043'), root))).not.toBe(label);
+  });
 });

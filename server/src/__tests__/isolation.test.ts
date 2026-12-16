@@ -181,6 +181,9 @@ describe('P1 — deny by default', () => {
     'PUT /api/backbone/uploads/:uid',
     // A patient's deposit on a disk, the same: the upload's token proves it; without it, one 404 (patient-deposits.test.ts).
     'PUT /api/backbone/deposit-uploads/:uid',
+    // A patient's copy of a care file (M-62, clinic-backbone.md "A patient's copy"): read by its id alone (32 random bytes), sealed to the patient's own key,
+    // since a patient may have no Spine account; an id that is none is one 404, and too many from one address a 429 (patient-copies.test.ts).
+    'GET /api/backbone/copies/:copy', 'GET /api/backbone/copies/:copy/versions', 'GET /api/backbone/copies/:copy/versions/:version',
     // Answers nobody signed in as an answer, not a 401: `login_required`, the same as for a person who never allowed the app, so an app cannot tell whether a visitor has a Spine session (M-61, "Signing in again without the window"; silent-signin.test.ts).
     'POST /api/oauth/silent',
     // Public on purpose: what whoever builds an app reads; they describe routes and call none (developers.test.ts).

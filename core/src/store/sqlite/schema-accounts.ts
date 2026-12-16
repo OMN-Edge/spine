@@ -651,4 +651,7 @@ CREATE TABLE IF NOT EXISTS family_left (
   organizer_id TEXT NOT NULL,
   left_at TEXT NOT NULL
 );
-${practiceSchema}`;
+${practiceSchema}
+-- A patient's copy's versions, found by the copy (its id is read with no session): after the column, which an older database gains in place.
+CREATE INDEX IF NOT EXISTS idx_backbone_records_copy ON backbone_records(copy_id);
+`;

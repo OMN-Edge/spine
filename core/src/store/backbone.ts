@@ -1,7 +1,7 @@
 import type { Query } from './postgres/query.js';
 import { changed, many, one } from './postgres/query.js';
 import { owner } from './owner.js';
-import type { BackboneAsk, BackboneClinic, BackboneDeposit, BackboneFile, BackboneLogEntry, BackboneMember, BackboneRecord, BackboneRepository, BackboneRole, BackboneUpload } from './types.js';
+import type { BackboneAsk, BackboneClinic, BackboneCopy, BackboneDeposit, BackboneFile, BackboneLogEntry, BackboneMember, BackboneRecord, BackboneRepository, BackboneRole, BackboneUpload } from './types.js';
 
 
 /** An invitation's maker still an active owner or admin of its clinic, for the invitations row under `alias` (S-156). */
@@ -18,6 +18,7 @@ const ASK_COLUMNS = 'id, clinic_id, file_id, member_id, state, decided_by, until
 const asFile = (r: Record<string, unknown>): BackboneFile => ({ ...(r as unknown as BackboneFile), key_version: Number(r.key_version), stale: Number(r.stale) === 1 });
 const MEMBER_COLUMNS = 'id, clinic_id, user_id, role, public_key, state, created_at, removed_at';
 const RECORD_COLUMNS = 'id, clinic_id, file_id, key_version, size, created_by, created_at';
+const COPY_COLUMNS = 'id, clinic_id, file_id, version_id, created_by, created_at';
 const UPLOAD_COLUMNS = 'id, clinic_id, file_id, member_id, record_id, key_version, size, session, token_hash, created_at, expires_at';
 const asUpload = (r: Record<string, unknown>): BackboneUpload => ({ ...(r as unknown as BackboneUpload), key_version: Number(r.key_version), size: Number(r.size) });
 const LOG_COLUMNS = 'id, clinic_id, member_id, action, target_id, file_id, record_id, at';
@@ -42,7 +43,7 @@ async function markKeyless(q: Query, clinicId: string): Promise<void> {
 /** Who may review deposits, as kept (a list of roles): the owner always may. */
 const rolesOf = (v: unknown): BackboneRole[] => [...new Set(['owner', ...String(v ?? 'owner,admin,doctor').split(',')])].filter((x): x is BackboneRole => (ROLE_SET as readonly string[]).includes(x));
 const asClinic = (r: Record<string, unknown>): BackboneClinic => ({ ...(r as unknown as BackboneClinic), key_version: Number(r.key_version), bytes: Number(r.bytes), dropbox_version: Number(r.dropbox_version ?? 0), dropbox_stale: Number(r.dropbox_stale ?? 0) === 1, deposit_roles: rolesOf(r.deposit_roles), deposit_confirm_mb: Number(r.deposit_confirm_mb ?? 100) });
-const DEPOSIT_COLUMNS = 'id, clinic_id, user_id, grant_id, sub, size, state, dropbox_version, header, session, token_hash, file_id, record_id, decided_by, decided_at, created_at, expires_at';
+const DEPOSIT_COLUMNS = 'id, clinic_id, opened_by, size, state, dropbox_version, header, session, token_hash, file_id, record_id, decided_by, decided_at, created_at, expires_at';
 const asDeposit = (r: Record<string, unknown>): BackboneDeposit => ({ ...(r as unknown as BackboneDeposit), size: Number(r.size), dropbox_version: Number(r.dropbox_version) });
 const DEPOSIT_STATES = ['uploading', 'pending', 'accepted', 'rejected', 'expired'];
 const asRecord = (r: Record<string, unknown>): BackboneRecord => ({ ...(r as unknown as BackboneRecord), key_version: Number(r.key_version), size: Number(r.size) });
@@ -60,7 +61,14 @@ export function backboneRepository(q: Query): BackboneRepository {
   return {
     async putSession(userId, s) {
       await q('DELETE FROM backbone_sessions WHERE expires_at <= $1', [s.created_at]);
-      await q('INSERT INTO backbone_sessions (token_hash, user_id, app_id, grant_id, kind, expires_at, created_at) VALUES ($1, $2, $3, $4, $7, $5, $6)', [s.token_hash, owner(userId), s.app_id, s.grant_id, s.expires_at, s.created_at, s.kind ?? 'clinic']);
+      await q("INSERT INTO backbone_sessions (token_hash, user_id, app_id, grant_id, kind, expires_at, created_at) VALUES ($1, $2, $3, $4, 'clinic', $5, $6)", [s.token_hash, owner(userId), s.app_id, s.grant_id, s.expires_at, s.created_at]);
+    },
+    async putDepositSession(s) {
+      await q('DELETE FROM backbone_deposit_sessions WHERE expires_at <= $1', [s.created_at]);
+      await q('INSERT INTO backbone_deposit_sessions (token_hash, app_id, clinic_id, expires_at, created_at) VALUES ($1, $2, $3, $4, $5)', [s.token_hash, s.app_id, s.clinic_id, s.expires_at, s.created_at]);
+    },
+    async depositSession(tokenHash, now) {
+      return one<{ app_id: string; clinic_id: string }>(q, 'SELECT app_id, clinic_id FROM backbone_deposit_sessions WHERE token_hash = $1 AND expires_at > $2', [tokenHash, now]);
     },
     async session(tokenHash, now) {
       return one<{ user_id: string; app_id: string; grant_id: string; kind: 'clinic' | 'deposit' }>(q, 'SELECT user_id, app_id, grant_id, kind FROM backbone_sessions WHERE token_hash = $1 AND expires_at > $2', [tokenHash, now]);
@@ -170,8 +178,6 @@ export function backboneRepository(q: Query): BackboneRepository {
     },
 
     async setAccess(clinicId, access, now) {
-      const care = await one<{ n: number | string }>(q, "SELECT COUNT(*) AS n FROM backbone_files WHERE clinic_id = $1 AND kind = 'care'", [clinicId]);
-      if (access === 'everyone' && Number(care?.n ?? 0) > 0) return 'care_files';
       if (access === 'care_team') {
         // The owner and admins who are not on a care team stop opening that file: what was sealed to them goes, and the file waits for a new key.
         const away = `SELECT k.file_id FROM backbone_file_keys k JOIN backbone_members m ON m.id = k.holder WHERE k.clinic_id = $1 AND m.role IN ('owner', 'admin')
@@ -275,28 +281,39 @@ export function backboneRepository(q: Query): BackboneRepository {
     },
     async putRecord(clinicId, r, maxBytes, kind, state, reserved) {
       // The file first: a record for a shared file never lands in a care file made at the same moment, nor the other way round.
-      await q(`INSERT INTO backbone_files (clinic_id, file_id, kind, created_by, created_at) VALUES ($1, $2, 'shared', $3, $4) ON CONFLICT (clinic_id, file_id) DO NOTHING`, [clinicId, r.file_id, r.created_by, r.created_at]);
+      // Never under the id of a file that was deleted: a late write gets 'gone', not a new shared file where a care file was.
+      await q(`INSERT INTO backbone_files (clinic_id, file_id, kind, created_by, created_at) SELECT $1, $2, 'shared', $3, $4
+        WHERE NOT EXISTS (SELECT 1 FROM backbone_deleted_files WHERE clinic_id = $1 AND file_id = $2) ON CONFLICT (clinic_id, file_id) DO NOTHING`, [clinicId, r.file_id, r.created_by, r.created_at]);
       const f = await one<{ kind: string }>(q, 'SELECT kind FROM backbone_files WHERE clinic_id = $1 AND file_id = $2', [clinicId, r.file_id]);
-      if (f?.kind !== kind) return 'kind';
+      if (!f) return 'gone';
+      if (f.kind !== kind) return 'kind';
       // A large record's room was kept when it started: it moves to the stored bytes. Any other record needs room beside what is kept and on its way.
       const n = reserved
         ? await changed(q, 'UPDATE backbone_clinics SET bytes = bytes + CAST($2 AS BIGINT), pending = pending - CAST($2 AS BIGINT), updated_at = $3 WHERE id = $1 AND pending >= CAST($2 AS BIGINT)', [clinicId, r.size, r.created_at])
         : await changed(q, 'UPDATE backbone_clinics SET bytes = bytes + CAST($2 AS BIGINT), updated_at = $3 WHERE id = $1 AND bytes + pending + CAST($2 AS BIGINT) <= CAST($4 AS BIGINT)', [clinicId, r.size, r.created_at, maxBytes]);
       if (n !== 1) return 'full';
       await q(`INSERT INTO backbone_records (${RECORD_COLUMNS}, state) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [r.id, clinicId, r.file_id, r.key_version, r.size, r.created_by, r.created_at, state ? 1 : 0]);
+      // Its bytes are given back only by the statement that removed its row: a file deleted at the same moment counted them already. A large record's
+      // room goes back to what is on its way, as it was before, since its caller gives that back with the upload it ends.
+      const undo = async () => {
+        if (await one(q, 'DELETE FROM backbone_records WHERE id = $1 RETURNING id', [r.id])) await q('UPDATE backbone_clinics SET bytes = CASE WHEN bytes >= CAST($2 AS BIGINT) THEN bytes - CAST($2 AS BIGINT) ELSE 0 END WHERE id = $1', [clinicId, r.size]);
+        if (reserved) await q('UPDATE backbone_clinics SET pending = pending + CAST($2 AS BIGINT) WHERE id = $1', [clinicId, r.size]);
+      };
+      const fileThere = async () => !!(await one(q, 'SELECT 1 AS x FROM backbone_files WHERE clinic_id = $1 AND file_id = $2', [clinicId, r.file_id]));
       // A state takes the file's place in one statement, and only from the one its writer read: two writers never both win.
       if (state && await changed(q, "UPDATE backbone_files SET state_id = $3 WHERE clinic_id = $1 AND file_id = $2 AND COALESCE(state_id, '') = $4", [clinicId, r.file_id, r.id, state.replaces ?? '']) !== 1) {
-        await q('DELETE FROM backbone_records WHERE id = $1', [r.id]);
-        await q('UPDATE backbone_clinics SET bytes = bytes - CAST($2 AS BIGINT) WHERE id = $1', [clinicId, r.size]);
-        return 'changed';
+        await undo();
+        return (await fileThere()) ? 'changed' : 'gone';
       }
+      // The file deleted while this was written: the record goes too, rather than stay with no file.
+      if (!(await fileThere())) { await undo(); return 'gone'; }
       return 'ok';
     },
     async files(clinicId, who, limit, after) {
       // Shared files, and the care files the member opens: on its care team, given for now, or every one when the clinic lets admins open them.
       const rows = await many<{ file_id: string; kind: 'shared' | 'care'; key_version: number | string; stale: number | string; records: number | string; state_id: string | null; updated_at: string | null; created_at: string }>(q, `SELECT f.file_id, f.kind, f.key_version, f.stale, f.state_id, f.created_at,
           (SELECT COUNT(*) FROM backbone_records r WHERE r.clinic_id = f.clinic_id AND r.file_id = f.file_id AND r.state = 0) AS records,
-          (SELECT MAX(r.created_at) FROM backbone_records r WHERE r.clinic_id = f.clinic_id AND r.file_id = f.file_id) AS updated_at
+          (SELECT MAX(r.created_at) FROM backbone_records r WHERE r.clinic_id = f.clinic_id AND r.file_id = f.file_id AND r.state < 2) AS updated_at
         FROM backbone_files f WHERE f.clinic_id = $1 AND f.file_id > $2 AND (f.kind = 'shared' OR $3 = 1
           OR EXISTS (SELECT 1 FROM backbone_care c WHERE c.clinic_id = f.clinic_id AND c.file_id = f.file_id AND c.member_id = $4)
           OR EXISTS (SELECT 1 FROM backbone_asks a WHERE a.clinic_id = f.clinic_id AND a.file_id = f.file_id AND a.member_id = $4 AND a.state = 'given' AND a.until > $5))
@@ -409,19 +426,19 @@ export function backboneRepository(q: Query): BackboneRepository {
       // The room first, in one statement on the clinic's row (as a large record's): two starts at once cannot both take the last of it.
       const kept = await changed(q, 'UPDATE backbone_clinics SET pending = pending + CAST($2 AS BIGINT) WHERE id = $1 AND bytes + pending + CAST($2 AS BIGINT) <= CAST($3 AS BIGINT)', [d.clinic_id, d.size, caps.maxBytes]);
       if (kept !== 1) return 'room';
-      await q(`INSERT INTO backbone_deposits (${DEPOSIT_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
-        [d.id, d.clinic_id, d.user_id === null ? null : owner(d.user_id), d.grant_id, d.sub, d.size, d.state, d.dropbox_version, d.header, d.session, d.token_hash, d.file_id, d.record_id, d.decided_by, d.decided_at, d.created_at, d.expires_at]);
-      // Then what waits, for this patient and for the clinic, counted with this row in; over a bound, the row goes with its room. Two starts that raced may both
+      await q(`INSERT INTO backbone_deposits (${DEPOSIT_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+        [d.id, d.clinic_id, d.opened_by, d.size, d.state, d.dropbox_version, d.header, d.session, d.token_hash, d.file_id, d.record_id, d.decided_by, d.decided_at, d.created_at, d.expires_at]);
+      // Then what waits, for this session and for the clinic, counted with this row in; over a bound, the row goes with its room. Two starts that raced may both
       // be refused where one would have fitted: the app sends it again.
-      const mine = await one<{ n: number | string; bytes: number | string; up: number | string }>(q, "SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes, COALESCE(SUM(CASE WHEN state = 'uploading' THEN 1 ELSE 0 END), 0) AS up FROM backbone_deposits WHERE clinic_id = $1 AND user_id = $2 AND state IN ('uploading', 'pending')", [d.clinic_id, d.user_id]);
+      const mine = await one<{ n: number | string; bytes: number | string; up: number | string }>(q, "SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes, COALESCE(SUM(CASE WHEN state = 'uploading' THEN 1 ELSE 0 END), 0) AS up FROM backbone_deposits WHERE clinic_id = $1 AND opened_by = $2 AND state IN ('uploading', 'pending')", [d.clinic_id, d.opened_by]);
       // What waits for review counts in full; what is still on its way counts only up to a share of the bound, so uploads that are never filled cannot hold all of it.
       const all = await one<{ pending: number | string; uploading: number | string }>(q, "SELECT COALESCE(SUM(CASE WHEN state = 'pending' THEN size ELSE 0 END), 0) AS pending, COALESCE(SUM(CASE WHEN state = 'uploading' THEN size ELSE 0 END), 0) AS uploading FROM backbone_deposits WHERE clinic_id = $1 AND state IN ('uploading', 'pending')", [d.clinic_id]);
-      const tooMany = Number(mine?.up ?? 0) > caps.patientUploading;
+      const tooMany = Number(mine?.up ?? 0) > caps.sessionUploading;
       // Those on their way are bounded on their own too, at the drop box's bound: counted only up to a share above, so uploads never filled do not keep real ones out,
       // they would otherwise be bounded only by the clinic's whole room, and fill it (S-158). What deposits reserve is then at most twice the drop box's bound,
       // which the start-up check keeps below the clinic's room.
       const uploading = Number(all?.uploading ?? 0);
-      if (tooMany || Number(mine?.n ?? 0) > caps.patientCount || Number(mine?.bytes ?? 0) > caps.patientBytes || uploading > caps.clinicBytes
+      if (tooMany || Number(mine?.n ?? 0) > caps.sessionCount || Number(mine?.bytes ?? 0) > caps.sessionBytes || uploading > caps.clinicBytes
         || Number(all?.pending ?? 0) + Math.min(uploading, caps.uploadingBytes) > caps.clinicBytes) {
         await q('DELETE FROM backbone_deposits WHERE id = $1', [d.id]);
         await release(d.clinic_id, d.size);
@@ -448,13 +465,12 @@ export function backboneRepository(q: Query): BackboneRepository {
       return d;
     },
     async acceptDeposit(depositId, by, fileId, recordId, now) {
-      return (await changed(q, "UPDATE backbone_deposits SET state = 'accepted', decided_by = $2, file_id = $3, record_id = $4, decided_at = $5, header = '' WHERE id = $1 AND state = 'pending'", [depositId, by, fileId, recordId, now])) === 1;
+      // Only into a file that is there: one deleted since its record was written would leave the deposit naming nothing, its bytes kept for good.
+      return (await changed(q, `UPDATE backbone_deposits SET state = 'accepted', decided_by = $2, file_id = $3, record_id = $4, decided_at = $5, header = '' WHERE id = $1 AND state = 'pending'
+        AND EXISTS (SELECT 1 FROM backbone_files f WHERE f.clinic_id = backbone_deposits.clinic_id AND f.file_id = $3)`, [depositId, by, fileId, recordId, now])) === 1;
     },
     async extendDeposit(depositId, until) {
       return (await changed(q, "UPDATE backbone_deposits SET expires_at = $2 WHERE id = $1 AND state = 'uploading' AND expires_at < $2", [depositId, until])) === 1;
-    },
-    async forgetPatient(sub) {
-      await q('UPDATE backbone_log SET member_id = $2 WHERE member_id = $1', [`patient:${sub}`, 'patient:gone']);
     },
     async closeDeposit(depositId, to, by, now) {
       const r = await one(q, `UPDATE backbone_deposits SET state = $2, decided_by = $3, decided_at = $4, header = '' WHERE id = $1 AND state = 'pending' RETURNING ${DEPOSIT_COLUMNS}`, [depositId, to, by, now]);
@@ -476,11 +492,8 @@ export function backboneRepository(q: Query): BackboneRepository {
       return (await many(q, `SELECT ${DEPOSIT_COLUMNS} FROM backbone_deposits WHERE clinic_id = $1 AND state IN (${wanted.map(x => `'${x}'`).join(', ')}) AND (created_at > $2 OR (created_at = $2 AND id > $3))
         ORDER BY created_at, id LIMIT ${Math.max(1, Math.min(100, Math.floor(limit)))}`, [clinicId, after?.at ?? '', after?.id ?? ''])).map(asDeposit);
     },
-    async depositsMine(clinicId, userId, limit) {
-      return (await many(q, `SELECT ${DEPOSIT_COLUMNS} FROM backbone_deposits WHERE clinic_id = $1 AND user_id = $2 ORDER BY created_at DESC, id DESC LIMIT ${Math.max(1, Math.min(100, Math.floor(limit)))}`, [clinicId, owner(userId)])).map(asDeposit);
-    },
-    async depositsBy(userId) {
-      return (await many(q, `SELECT ${DEPOSIT_COLUMNS} FROM backbone_deposits WHERE user_id = $1`, [owner(userId)])).map(asDeposit);
+    async depositsMine(clinicId, openedBy, limit) {
+      return (await many(q, `SELECT ${DEPOSIT_COLUMNS} FROM backbone_deposits WHERE clinic_id = $1 AND opened_by = $2 ORDER BY created_at DESC, id DESC LIMIT ${Math.max(1, Math.min(100, Math.floor(limit)))}`, [clinicId, openedBy])).map(asDeposit);
     },
     async depositsIn(clinicId) {
       return (await many(q, `SELECT ${DEPOSIT_COLUMNS} FROM backbone_deposits WHERE clinic_id = $1`, [clinicId])).map(asDeposit);
@@ -493,6 +506,80 @@ export function backboneRepository(q: Query): BackboneRepository {
     },
     async pruneDeposits(before) {
       return changed(q, "DELETE FROM backbone_deposits WHERE state IN ('rejected', 'expired') AND decided_at < $1", [before]);
+    },
+
+    async putCopy(clinicId, copy, r, maxBytes, replaces) {
+      const there = await one<{ file_id: string; version_id: string }>(q, 'SELECT file_id, version_id FROM backbone_copies WHERE id = $1 AND clinic_id = $2', [copy.id, clinicId]);
+      if (replaces === null ? there : (!there || there.file_id !== copy.file_id)) return replaces === null ? 'changed' : 'gone';
+      if (there && there.version_id !== replaces) return 'changed';
+      const n = await changed(q, 'UPDATE backbone_clinics SET bytes = bytes + CAST($2 AS BIGINT), updated_at = $3 WHERE id = $1 AND bytes + pending + CAST($2 AS BIGINT) <= CAST($4 AS BIGINT)', [clinicId, r.size, r.created_at, maxBytes]);
+      if (n !== 1) return 'full';
+      await q(`INSERT INTO backbone_records (${RECORD_COLUMNS}, state, copy_id) VALUES ($1, $2, $3, $4, $5, $6, $7, 2, $8)`, [r.id, clinicId, r.file_id, r.key_version, r.size, r.created_by, r.created_at, copy.id]);
+      // A new copy is one row, made once; a version takes the copy's place in one statement, and only from the one its writer read: two writers never both win.
+      const placed = replaces === null
+        ? await changed(q, `INSERT INTO backbone_copies (${COPY_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING`, [copy.id, clinicId, copy.file_id, r.id, copy.created_by, copy.created_at])
+        : await changed(q, 'UPDATE backbone_copies SET version_id = $3 WHERE id = $1 AND clinic_id = $2 AND version_id = $4', [copy.id, clinicId, r.id, replaces]);
+      // Its bytes are given back only by the statement that removed its row: a copy ended, or a file deleted, at the same moment counted them already.
+      const undo = async () => {
+        if (await one(q, 'DELETE FROM backbone_records WHERE id = $1 RETURNING id', [r.id])) await q('UPDATE backbone_clinics SET bytes = CASE WHEN bytes >= CAST($2 AS BIGINT) THEN bytes - CAST($2 AS BIGINT) ELSE 0 END WHERE id = $1', [clinicId, r.size]);
+      };
+      if (placed !== 1) { await undo(); return 'changed'; }
+      // The care file deleted while this was written: the copy goes too, rather than stay readable with no file.
+      if (!(await one(q, 'SELECT 1 AS x FROM backbone_files WHERE clinic_id = $1 AND file_id = $2', [clinicId, copy.file_id]))) {
+        if (replaces === null) await q('DELETE FROM backbone_copies WHERE id = $1 AND clinic_id = $2', [copy.id, clinicId]);
+        await undo();
+        return 'gone';
+      }
+      return 'ok';
+    },
+    async copy(copyId) {
+      return one<BackboneCopy>(q, `SELECT ${COPY_COLUMNS} FROM backbone_copies WHERE id = $1`, [copyId]);
+    },
+    async copiesOf(clinicId, fileId) {
+      return many<BackboneCopy>(q, `SELECT ${COPY_COLUMNS} FROM backbone_copies WHERE clinic_id = $1 AND file_id = $2 ORDER BY created_at, id LIMIT 500`, [clinicId, fileId]);
+    },
+    async copyVersion(copyId, recordId) {
+      const r = await one(q, `SELECT ${RECORD_COLUMNS} FROM backbone_records WHERE id = $1 AND copy_id = $2 AND state = 2`, [recordId, copyId]);
+      return r ? asRecord(r) : null;
+    },
+    async copyVersions(copyId, before) {
+      return (await many(q, `SELECT ${RECORD_COLUMNS} FROM backbone_records WHERE copy_id = $1 AND state = 2 AND created_at < $2 ORDER BY created_at DESC, id DESC LIMIT 500`, [copyId, before ?? '9999'])).map(asRecord);
+    },
+    async deleteFile(clinicId, fileId) {
+      // The file's row is the claim: of two deletes at once, one has it. Then what hangs on it, each statement giving back only the bytes it removed.
+      if ((await changed(q, 'DELETE FROM backbone_files WHERE clinic_id = $1 AND file_id = $2', [clinicId, fileId])) !== 1) return null;
+      await q('INSERT INTO backbone_deleted_files (clinic_id, file_id, deleted_at) VALUES ($1, $2, $3) ON CONFLICT (clinic_id, file_id) DO NOTHING', [clinicId, fileId, new Date().toISOString()]);
+      for (const t of ['backbone_care', 'backbone_file_keys', 'backbone_asks', 'backbone_copies']) await q(`DELETE FROM ${t} WHERE clinic_id = $1 AND file_id = $2`, [clinicId, fileId]);
+      const records = await many<{ id: string; size: number | string }>(q, 'DELETE FROM backbone_records WHERE clinic_id = $1 AND file_id = $2 RETURNING id, size', [clinicId, fileId]);
+      const deposits = (await many(q, `DELETE FROM backbone_deposits WHERE clinic_id = $1 AND file_id = $2 RETURNING ${DEPOSIT_COLUMNS}`, [clinicId, fileId])).map(asDeposit);
+      // An accepted deposit's bytes count toward the clinic's room from its accept on, as a record's do.
+      const size = records.reduce((n, r) => n + Number(r.size), 0) + deposits.filter(d => d.state === 'accepted').reduce((n, d) => n + d.size, 0);
+      if (size > 0) await q('UPDATE backbone_clinics SET bytes = CASE WHEN bytes >= CAST($2 AS BIGINT) THEN bytes - CAST($2 AS BIGINT) ELSE 0 END WHERE id = $1', [clinicId, size]);
+      return { records: records.map(r => r.id), deposits };
+    },
+    async endCopy(clinicId, copyId) {
+      if ((await changed(q, 'DELETE FROM backbone_copies WHERE id = $1 AND clinic_id = $2', [copyId, clinicId])) !== 1) return [];
+      // The rows this statement removed, and only those, give their bytes back: a version a writer was keeping at the same moment gives back its own.
+      const rows = await many<{ id: string; size: number | string }>(q, 'DELETE FROM backbone_records WHERE clinic_id = $1 AND copy_id = $2 AND state = 2 RETURNING id, size', [clinicId, copyId]);
+      const size = rows.reduce((n, r) => n + Number(r.size), 0);
+      if (size > 0) await q('UPDATE backbone_clinics SET bytes = CASE WHEN bytes >= CAST($2 AS BIGINT) THEN bytes - CAST($2 AS BIGINT) ELSE 0 END WHERE id = $1', [clinicId, size]);
+      return rows.map(r => r.id);
+    },
+
+    async keyShare(appId, label, fresh, now) {
+      // Made once: of two first sign-ins at the same moment, both read the share the first one kept.
+      const made = await changed(q, 'INSERT INTO backbone_key_shares (app_id, label, share, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (app_id, label) DO NOTHING', [appId, label, fresh, now]);
+      const r = await one<{ share: string }>(q, 'SELECT share FROM backbone_key_shares WHERE app_id = $1 AND label = $2', [appId, label]);
+      if (r) return { share: r.share, made: made === 1 };
+      // Forgotten between the two: it is made again, once.
+      await q('INSERT INTO backbone_key_shares (app_id, label, share, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (app_id, label) DO NOTHING', [appId, label, fresh, now]);
+      return { share: (await one<{ share: string }>(q, 'SELECT share FROM backbone_key_shares WHERE app_id = $1 AND label = $2', [appId, label]))!.share, made: true };
+    },
+    async dropKeyShare(appId, label) {
+      return (await changed(q, 'DELETE FROM backbone_key_shares WHERE app_id = $1 AND label = $2', [appId, label])) === 1;
+    },
+    async keySharesOf(appId) {
+      return Number((await one<{ n: number | string }>(q, 'SELECT COUNT(*) AS n FROM backbone_key_shares WHERE app_id = $1', [appId]))?.n ?? 0);
     },
 
     async log(e) {
@@ -523,7 +610,7 @@ export function backboneRepository(q: Query): BackboneRepository {
     },
     async deleteClinic(clinicId) {
       const ids = (await many<{ id: string }>(q, 'SELECT id FROM backbone_records WHERE clinic_id = $1', [clinicId])).map(r => r.id);
-      for (const t of ['backbone_log', 'backbone_deposits', 'backbone_dropbox_keys', 'backbone_dropbox', 'backbone_uploads', 'backbone_records', 'backbone_asks', 'backbone_file_keys', 'backbone_care', 'backbone_files', 'backbone_keys', 'backbone_invites', 'backbone_recovery']) await q(`DELETE FROM ${t} WHERE clinic_id = $1`, [clinicId]);
+      for (const t of ['backbone_log', 'backbone_deleted_files', 'backbone_copies', 'backbone_deposit_sessions', 'backbone_deposits', 'backbone_dropbox_keys', 'backbone_dropbox', 'backbone_uploads', 'backbone_records', 'backbone_asks', 'backbone_file_keys', 'backbone_care', 'backbone_files', 'backbone_keys', 'backbone_invites', 'backbone_recovery']) await q(`DELETE FROM ${t} WHERE clinic_id = $1`, [clinicId]);
       await q('DELETE FROM backbone_members WHERE clinic_id = $1', [clinicId]);
       await q('DELETE FROM backbone_clinics WHERE id = $1', [clinicId]);
       return ids;

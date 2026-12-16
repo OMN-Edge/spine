@@ -102,6 +102,10 @@ describe('screen text', () => {
   // The developers' page (web/src/pages/Developers.tsx): the server here is the clinic app's own, not Spine's: an app that has one is given a
   // secret, and one that runs only in a browser or on a phone is not (docs/integrations.md, "Registering the app, and its keys").
   "You get the app’s id, and a secret for an app that runs on a server.",
+  // The same page's addresses a clinic app's own server asks for patients' key shares from (docs/clinic-backbone.md, step 11): the app's server, not Spine's.
+  "Server addresses",
+  "Set the server’s addresses",
+  "The server’s addresses",
 ]);
   it('says "the server" only where it was checked to be the server', () => {
     const english = Object.keys(JSON.parse(read('web/src/i18n/ro.json')) as Record<string, string>);
