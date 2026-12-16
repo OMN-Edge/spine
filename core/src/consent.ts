@@ -6,7 +6,7 @@ import type { UserRecord } from './store/index.js';
  * sign-in, because the consent they gave was to the old words.
  */
 export const HEALTH_CONSENT_VERSION = '2026-12-14';
-export const TERMS_VERSION = '2026-12-03';
+export const TERMS_VERSION = '2026-12-16';
 
 export type ConsentNeed = { health: boolean; terms: boolean };
 
