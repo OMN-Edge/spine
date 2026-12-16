@@ -45,7 +45,7 @@
   },
   "devDependencies": {
     "@fastify/multipart": "^10.1.4",
-    "@omn-edge/spine-client": "https://github.com/OMN-Edge/spine-client/releases/download/v0.1.1/omn-edge-spine-client-0.1.1.tgz",
+    "@omn-edge/spine-client": "https://github.com/OMN-Edge/spine-client/releases/download/v0.2.0/omn-edge-spine-client-0.2.0.tgz",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22.20.5",
     "@types/pdfkit": "^0.17.7",

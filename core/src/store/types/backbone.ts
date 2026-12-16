@@ -262,6 +262,8 @@ export interface BackboneRepository {
    * removes the records' and the deposits' bytes from the object store; the clinic's log keeps what was done to it.
    */
   deleteFile(clinicId: string, fileId: string): Promise<{ records: string[]; deposits: BackboneDeposit[] } | null>;
+  /** Whether this id was a file of the clinic that was deleted: a late write to it is told so, rather than that it never was. */
+  wasDeleted(clinicId: string, fileId: string): Promise<boolean>;
   endCopy(clinicId: string, copyId: string): Promise<string[]>;
 
   // Spine's halves of patients' keys (docs/clinic-backbone.md, "Patients who sign in without a key of their own").
