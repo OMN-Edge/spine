@@ -3599,6 +3599,8 @@
  "Not everything {app} had waiting for you was taken in:": "Nicht alles, was {app} für Sie bereithielt, wurde übernommen:",
  "Continuing to {app}…": "Weiter zu {app}…",
  "You allowed it before. You can end this at any time from Account.": "Sie haben es schon erlaubt. Sie können das jederzeit unter Konto beenden.",
+ "{app} has changed its keys since you allowed it. If you did not expect that, ask the clinic before you allow it again.": "{app} hat seine Schlüssel geändert, seit Sie es erlaubt haben. Wenn Sie das nicht erwartet haben, fragen Sie die Klinik, bevor Sie es wieder erlauben.",
+ "This app’s request could not be checked. Go back to the app and try again.": "Die Anfrage dieser App konnte nicht geprüft werden. Gehen Sie zurück in die App und versuchen Sie es noch einmal.",
  "Taking in the visits {app} had waiting for you…": "Die Besuche, die {app} für Sie bereithielt, werden übernommen…",
  "The visits {app} had waiting for you were taken in.": "Die Besuche, die {app} für Sie bereithielt, wurden übernommen.",
  "Some visits {app} had waiting for you could not be taken in first. If you allow it again, what is still waiting is lost.": "Einige Besuche, die {app} für Sie bereithielt, konnten nicht zuerst übernommen werden. Wenn Sie es erneut erlauben, geht verloren, was noch wartet.",

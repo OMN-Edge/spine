@@ -24,7 +24,7 @@ export interface AppPayload {
    * The public half of this person's key for the app's copies of their chart, its version, and the key of the app's page it was sealed to (`spine_page_sealed`):
    * the app's clinics seal copies to `public_key`, and the app checks that `page_key` is the one its page sent (docs/clinic-backbone.md, step 10).
    */
-  copy_key?: { public_key: string; version: number; page_key: string };
+  copy_key?: { public_key: string; version: number; proof: string; page_key?: string };
 }
 
 /** This person's key pair for one app. */
@@ -51,6 +51,23 @@ export async function copyKeyFor(unlocked: UnlockedKeys, appId: string, version:
   const seed = s.crypto_generichash(32, input, null);
   input.fill(0);
   return { seed, publicKey: toB64(s, s.crypto_box_seed_keypair(seed).publicKey) };
+}
+
+/**
+ * That this device holds the key for the app's copies, as the app checks it before it keeps the key for a patient (docs/clinic-backbone.md, step 10): a box from the key's
+ * private half to the app's box key of `spine-copy-key:v1`, the app's id, the version and the sign-in's nonce, one to a line (base64url of nonce || box): good for that sign-in only. Knowing the public half (the care team
+ * does) is not enough to make it, so nobody can have the app keep a patient's key under another sign-in and be given page keys signed for it.
+ */
+export async function copyKeyProof(seed: Uint8Array, appId: string, version: number, appBoxKey: string, signInNonce: string | null): Promise<string> {
+  const s = await sodium();
+  const pair = s.crypto_box_seed_keypair(seed);
+  const nonce = s.randombytes_buf(s.crypto_box_NONCEBYTES);
+  const boxed = s.crypto_box_easy(s.from_string(`spine-copy-key:v1\n${appId}\n${version}\n${signInNonce ?? ''}`), nonce, fromB64(s, appBoxKey), pair.privateKey);
+  pair.privateKey.fill(0);
+  const out = new Uint8Array(nonce.length + boxed.length);
+  out.set(nonce, 0);
+  out.set(boxed, nonce.length);
+  return toB64(s, out);
 }
 
 /** The seed sealed to the key the app's page made for this sign-in (`crypto_box_seal`), as the token response carries it (`spine_page_sealed`): only that page opens it. */

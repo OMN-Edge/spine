@@ -130,6 +130,24 @@ describe('the key for an app’s copies of the chart', () => {
     expect((await call('POST', '/api/oauth/unlock', sofia, { ...base, page_sealed: pageSealed(), copy_key_version: 1 })).json().code).toBe('confidential');
   });
 
+  it('keeps the app’s key as the device pinned it with the approval, gives it back to the device, and never changes it on its own', async () => {
+    const pin = b64(72);
+    expect((await consent({ app_pin: pin })).statusCode).toBe(200);
+    expect((await call('GET', `/api/oauth/apps/${appId}/copy-key`, sofia)).json().pin).toBe(pin);
+    // An approval that names none keeps the one kept; one the device made again replaces it; something that is not one is refused, and nothing is written.
+    expect((await consent()).statusCode).toBe(200);
+    expect((await grant()).app_pin).toBe(pin);
+    expect((await consent({ app_pin: 'not a pin!' })).json().code).toBe('app_pin');
+    const again = b64(72);
+    expect((await consent({ app_pin: again })).statusCode).toBe(200);
+    expect((await grant()).app_pin).toBe(again);
+    // Asking for the key alone leaves it as it is; an ended approval still names it, so the next window can say whether the app's key changed.
+    expect((await unlock()).statusCode).toBe(200);
+    expect((await grant()).app_pin).toBe(again);
+    await end();
+    expect((await call('GET', `/api/oauth/apps/${appId}/copy-key`, sofia)).json().pin).toBe(again);
+  });
+
   it('is never in a silent sign-in', async () => {
     expect((await consent()).statusCode).toBe(200);
     const res = await call('POST', '/api/oauth/silent', sofia, { client_id: appId, redirect_uri: BACK, response_type: 'code', scope: 'openid', prompt: 'none', code_challenge: challenge, code_challenge_method: 'S256' });

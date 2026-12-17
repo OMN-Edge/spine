@@ -365,6 +365,8 @@ export interface AppGrantRecord {
   approved_version: number | null;
   /** Which of this person's keys for the app's copies of their chart is current: their device makes it from their account key and this number. One until they end the approval and approve again, which counts it up. */
   copy_key_version: number;
+  /** The app's signing key as the person's device pinned it at the approval, sealed under their account key; null for an approval from before pins were kept. */
+  app_pin: string | null;
 }
 
 /**
@@ -451,7 +453,7 @@ export interface AppRepository {
 
   // What a person allowed.
   /** Keeps what the person allowed the app, replacing what they allowed it before; returns the inbox it had, if another, to end. */
-  allow(userId: string, grant: Pick<AppGrantRecord, 'id' | 'app_id' | 'scopes' | 'profile_id' | 'inbox_id'> & { /** The version of the app the person was shown; the current one when not given. */ approved_version?: number }, now: string): Promise<string | null>;
+  allow(userId: string, grant: Pick<AppGrantRecord, 'id' | 'app_id' | 'scopes' | 'profile_id' | 'inbox_id'> & { /** The app's key pinned by the device; the one kept stays when none is given. */ app_pin?: string | null; /** The version of the app the person was shown; the current one when not given. */ approved_version?: number }, now: string): Promise<string | null>;
   grants(userId: string): Promise<AppGrantRecord[]>;
   grantOf(userId: string, appId: string): Promise<AppGrantRecord | null>;
   /** Ends what the person allowed; returns the grant as it was, so its inbox is ended too. */
