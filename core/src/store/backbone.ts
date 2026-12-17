@@ -569,22 +569,6 @@ export function backboneRepository(q: Query): BackboneRepository {
       return rows.map(r => r.id);
     },
 
-    async keyShare(appId, label, fresh, now) {
-      // Made once: of two first sign-ins at the same moment, both read the share the first one kept.
-      const made = await changed(q, 'INSERT INTO backbone_key_shares (app_id, label, share, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (app_id, label) DO NOTHING', [appId, label, fresh, now]);
-      const r = await one<{ share: string }>(q, 'SELECT share FROM backbone_key_shares WHERE app_id = $1 AND label = $2', [appId, label]);
-      if (r) return { share: r.share, made: made === 1 };
-      // Forgotten between the two: it is made again, once.
-      await q('INSERT INTO backbone_key_shares (app_id, label, share, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (app_id, label) DO NOTHING', [appId, label, fresh, now]);
-      return { share: (await one<{ share: string }>(q, 'SELECT share FROM backbone_key_shares WHERE app_id = $1 AND label = $2', [appId, label]))!.share, made: true };
-    },
-    async dropKeyShare(appId, label) {
-      return (await changed(q, 'DELETE FROM backbone_key_shares WHERE app_id = $1 AND label = $2', [appId, label])) === 1;
-    },
-    async keySharesOf(appId) {
-      return Number((await one<{ n: number | string }>(q, 'SELECT COUNT(*) AS n FROM backbone_key_shares WHERE app_id = $1', [appId]))?.n ?? 0);
-    },
-
     async log(e) {
       await q(`INSERT INTO backbone_log (${LOG_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [e.id, e.clinic_id, e.member_id, e.action, e.target_id, e.file_id, e.record_id, e.at]);
     },

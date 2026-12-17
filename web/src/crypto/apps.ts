@@ -20,6 +20,11 @@ export interface AppPayload {
   health?: { medications: string[]; allergies: string[]; conditions: string[]; blood_type: string; notes: string; written_on: string };
   /** Where the app sends visits: the inbox made for it on this device. */
   inbox?: InboxCode;
+  /**
+   * The public half of this person's key for the app's copies of their chart, its version, and the key of the app's page it was sealed to (`spine_page_sealed`):
+   * the app's clinics seal copies to `public_key`, and the app checks that `page_key` is the one its page sent (docs/clinic-backbone.md, step 10).
+   */
+  copy_key?: { public_key: string; version: number; page_key: string };
 }
 
 /** This person's key pair for one app. */
@@ -31,6 +36,31 @@ async function keysForApp(unlocked: UnlockedKeys, appId: string) {
   input.set(label, unlocked.privateKey.length);
   return s.crypto_box_seed_keypair(s.crypto_generichash(32, input, null));
 }
+
+/**
+ * This person's key for an app's copies of their chart, at a version (docs/clinic-backbone.md, step 10): made from the account key as `keysForApp` is, under
+ * a label of its own, so the key that seals to the app and the key that opens its copies are never one, and the same on every device of the account. A new
+ * version (the person ended the approval and approved again) is a new key, so one that leaked opens nothing sealed after. `seed` is what the app's page gets.
+ */
+export async function copyKeyFor(unlocked: UnlockedKeys, appId: string, version: number): Promise<{ seed: Uint8Array; publicKey: string }> {
+  const s = await sodium();
+  const label = s.from_string(`spine/v1/app-copy/${appId}/${version}`);
+  const input = new Uint8Array(unlocked.privateKey.length + label.length);
+  input.set(unlocked.privateKey, 0);
+  input.set(label, unlocked.privateKey.length);
+  const seed = s.crypto_generichash(32, input, null);
+  input.fill(0);
+  return { seed, publicKey: toB64(s, s.crypto_box_seed_keypair(seed).publicKey) };
+}
+
+/** The seed sealed to the key the app's page made for this sign-in (`crypto_box_seal`), as the token response carries it (`spine_page_sealed`): only that page opens it. */
+export async function sealToPage(seed: Uint8Array, pageKey: string): Promise<string> {
+  const s = await sodium();
+  return toB64(s, s.crypto_box_seal(seed, fromB64(s, pageKey)));
+}
+
+/** A key an app's page made for a sign-in (`page_key`): 32 bytes in base64url. */
+export const isPageKey = (v: string | null): v is string => !!v && /^[A-Za-z0-9_-]{43}$/.test(v);
 
 /** The sealed part, as the token response carries it (`spine_sealed`): base64url of `{"v":1,"from":<this person's public key for the app>,"box":<nonce || box>}`. */
 export async function sealForApp(unlocked: UnlockedKeys, app: { id: string; box_key: string }, payload: AppPayload): Promise<string> {

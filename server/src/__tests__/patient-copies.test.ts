@@ -1,10 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { deleteAccount } from '../identity/index.js';
 import { objects } from '../objects/index.js';
 import { recordKey } from '../backbone/erase.js';
-import { appKeys, assertionOf } from './helpers/app-keys.js';
+import { appKeys } from './helpers/app-keys.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob } from './helpers/seed.js';
 
@@ -16,7 +15,7 @@ import { createTestUser, giveJob } from './helpers/seed.js';
 const BACK = 'https://clinic-app.example/after-spine';
 const b64 = (n: number) => randomBytes(n).toString('base64url');
 
-describe('a patient’s copy of a care file, and Spine’s half of a patient’s key', () => {
+describe('a patient’s copy of a care file', () => {
   let app: Awaited<ReturnType<typeof buildTestApp>>;
   let appId = '';
   let otherAppId = '';
@@ -252,83 +251,5 @@ describe('a patient’s copy of a care file, and Spine’s half of a patient’s
     // The log keeps who deleted it; a second delete finds nothing.
     expect((await bb('owner', 'GET', `${c}/log`)).json().log[0]).toMatchObject({ action: 'file_deleted', member_id: ids.owner, file_id: old });
     expect((await bb('owner', 'DELETE', `${c}/files/${old}`)).statusCode).toBe(404);
-  });
-
-  // ---- Spine's half of a patient's key ----
-
-  const path = '/api/backbone/key-shares';
-  const ask = (label: string, key = keys.main, client = appId, proof = assertionOf(key.privateKey, client, issuer, path)) =>
-    app.inject({ method: 'POST', url: path, headers: { authorization: `Bearer ${proof}` }, payload: { label } });
-
-  it('gives the app’s server the share kept under its label, made once, and another for another label or another app', async () => {
-    const label = `patient-${b64(24)}`;
-    const first = await ask(label);
-    expect([first.statusCode, first.headers['cache-control']]).toEqual([200, 'no-store']);
-    expect(first.json()).toEqual({ share: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), made: true });
-    expect((await ask(label)).json()).toEqual({ share: first.json().share, made: false });
-    expect((await ask(`patient-${b64(24)}`)).json().share).not.toBe(first.json().share);
-    // The other app under the same label has a share of its own.
-    expect((await ask(label, keys.other, otherAppId)).json().share).not.toBe(first.json().share);
-    // Counted for the app, by month, where its builder reads what it used.
-    const usage = (await app.inject({ method: 'GET', url: `/api/clinic-apps/${appId}/usage`, headers: { cookie: cookies.dev } })).json();
-    expect(usage.months[0].amounts.key_shares).toBeGreaterThanOrEqual(3);
-  });
-
-  it('is asked for only by the app’s server with its own key, each proof once, and with a label that says nothing', async () => {
-    const proof = assertionOf(keys.main.privateKey, appId, issuer, path);
-    expect((await ask(`patient-${b64(24)}`, keys.main, appId, proof)).statusCode).toBe(200);
-    expect((await ask(`patient-${b64(24)}`, keys.main, appId, proof)).statusCode).toBe(401);
-    expect((await ask(`patient-${b64(24)}`, keys.other, appId)).statusCode).toBe(401);
-    expect((await ask(`patient-${b64(24)}`, keys.main, appId, assertionOf(keys.main.privateKey, appId, issuer, '/api/backbone/deposits/sessions'))).statusCode).toBe(401);
-    expect((await app.inject({ method: 'POST', url: path, payload: { label: `patient-${b64(24)}` } })).statusCode).toBe(401);
-    // A clinic person's session is no app's proof.
-    expect((await app.inject({ method: 'POST', url: path, headers: { authorization: `Bearer ${sessions.doc}` }, payload: { label: `patient-${b64(24)}` } })).statusCode).toBe(401);
-    for (const label of ['short', 'a'.repeat(129), 'ana.popescu@example.com', undefined]) expect((await ask(label as string)).json().code, String(label)).toBe('invalid');
-  });
-
-  it('is answered only from the addresses the app named for its server, so its key copied elsewhere asks for nothing', async () => {
-    const from = (ip: string, url = path, label = `patient-${b64(24)}`) =>
-      app.inject({ method: 'POST', url, headers: { authorization: `Bearer ${assertionOf(keys.other.privateKey, otherAppId, issuer, url)}`, 'x-forwarded-for': ip }, payload: { label } });
-    const name = (addresses: unknown) => app.inject({ method: 'PUT', url: `/api/clinic-apps/${otherAppId}/share-from`, headers: { cookie: cookies.dev }, payload: { addresses } });
-    // Named by the app's owner, each one address written one way; a range, a name or more than ten are refused.
-    expect((await name(['203.0.113.7', '2001:0DB8:0000::0001', '203.0.113.7'])).json().app.share_from).toEqual(['203.0.113.7', '2001:db8::1']);
-    for (const bad of [['10.0.0.0/8'], ['clinic.example'], ['fe80::1%eth0'], Array.from({ length: 11 }, (_, i) => `198.51.100.${i}`), '203.0.113.7']) expect((await name(bad)).statusCode, String(bad)).toBe(400);
-    expect((await app.inject({ method: 'PUT', url: `/api/clinic-apps/${otherAppId}/share-from`, headers: { cookie: cookies.owner }, payload: { addresses: [] } })).statusCode).toBe(404);
-    // Its own key from another address: refused, for a share and for forgetting one.
-    for (const url of [path, `${path}/forget`]) expect([(await from('198.51.100.9', url)).statusCode, (await from('198.51.100.9', url)).json().code], url).toEqual([403, 'address']);
-    // From its server, however the address is written.
-    for (const ip of ['203.0.113.7', '2001:db8:0::1', '::ffff:203.0.113.7']) expect((await from(ip)).statusCode, ip).toBe(200);
-    // An IPv4 address the owner wrote as IPv6, in any spelling, is that IPv4 address, as a request from it is.
-    expect((await name(['::ffff:c000:204', '0:0:0:0:0:ffff:192.0.2.4'])).json().app.share_from).toEqual(['192.0.2.4']);
-    for (const ip of ['192.0.2.4', '::ffff:192.0.2.4']) expect((await from(ip)).statusCode, ip).toBe(200);
-    // None named: any address again.
-    expect((await name([])).json().app.share_from).toEqual([]);
-    expect((await from('198.51.100.9')).statusCode).toBe(200);
-  });
-
-  it('forgets a share on the app’s word: the key it made cannot be made again', async () => {
-    const label = `patient-${b64(24)}`;
-    const share = (await ask(label)).json().share;
-    const forget = (l: string) => app.inject({ method: 'POST', url: `${path}/forget`, headers: { authorization: `Bearer ${assertionOf(keys.main.privateKey, appId, issuer, `${path}/forget`)}` }, payload: { label: l } });
-    expect((await forget(label)).json()).toEqual({ forgotten: true });
-    expect((await forget(label)).json()).toEqual({ forgotten: false });
-    const after = (await ask(label)).json();
-    expect(after.made).toBe(true);
-    expect(after.share).not.toBe(share);
-  });
-
-  it('gives one app no more than its pace: a server that is not its own any more cannot take every patient’s at once', async () => {
-    let last = 0;
-    for (let n = 0; n < 121 && last !== 429; n++) last = (await ask(`pace-${b64(24)}`, keys.other, otherAppId)).statusCode;
-    expect(last).toBe(429);
-    // The other app is not held up by it.
-    expect((await ask(`patient-${b64(24)}`)).statusCode).toBe(200);
-  });
-
-  it('goes, with the app, when the account that registered it is deleted', async () => {
-    expect(await getAccountsStore().backbone.keySharesOf(appId)).toBeGreaterThan(0);
-    await deleteAccount((await getAccountsStore().users.findByEmail('dev-cp@example.com'))!.id);
-    expect(await getAccountsStore().backbone.keySharesOf(appId)).toBe(0);
-    expect(await getAccountsStore().backbone.keySharesOf(otherAppId)).toBe(0);
   });
 });

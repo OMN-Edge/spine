@@ -266,14 +266,6 @@ export interface BackboneRepository {
   wasDeleted(clinicId: string, fileId: string): Promise<boolean>;
   endCopy(clinicId: string, copyId: string): Promise<string[]>;
 
-  // Spine's halves of patients' keys (docs/clinic-backbone.md, "Patients who sign in without a key of their own").
-  /** The share kept under an app's label, made with `fresh` when there is none: `made` says which. */
-  keyShare(appId: string, label: string, fresh: string, now: string): Promise<{ share: string; made: boolean }>;
-  /** Removes the share under a label: whatever was sealed to the key it made cannot be opened again. False when there was none. */
-  dropKeyShare(appId: string, label: string): Promise<boolean>;
-  /** How many shares an app keeps. */
-  keySharesOf(appId: string): Promise<number>;
-
   // The log.
   log(e: BackboneLogEntry): Promise<void>;
   logOf(clinicId: string, before: string | null, limit: number): Promise<BackboneLogEntry[]>;

@@ -261,15 +261,4 @@ CREATE TABLE IF NOT EXISTS backbone_copies (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_backbone_copies_file ON backbone_copies(clinic_id, file_id);
-
--- Spine's half of a patient's key, for an app whose patients sign in without a key of their own (docs/clinic-backbone.md, "Patients who sign in
--- without a key of their own"): 32 random bytes kept under a label the app made up, given only to the app's server when it proves itself. The app's
--- half never reaches Spine, and neither half alone makes the key.
-CREATE TABLE IF NOT EXISTS backbone_key_shares (
-  app_id TEXT NOT NULL,
-  label TEXT NOT NULL,
-  share TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  PRIMARY KEY (app_id, label)
-);
 `;

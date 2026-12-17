@@ -37,7 +37,7 @@ export default function AppUsage({ load }: { load: () => Promise<Usage> }) {
               <table className="w-full border-collapse text-xs">
                 <thead>
                   <tr className="text-left text-gray-500">
-                    {[t('Month'), t('Sign-ins'), t('People'), t('Sent to inboxes'), t('Records written'), t('Records read'), t('Patients’ keys given')].map(h => <th key={h} scope="col" className="border-b border-gray-200 py-1.5 pr-3 font-medium">{h}</th>)}
+                    {[t('Month'), t('Sign-ins'), t('People'), t('Sent to inboxes'), t('Records written'), t('Records read')].map(h => <th key={h} scope="col" className="border-b border-gray-200 py-1.5 pr-3 font-medium">{h}</th>)}
                   </tr>
                 </thead>
                 <tbody>
@@ -49,7 +49,6 @@ export default function AppUsage({ load }: { load: () => Promise<Usage> }) {
                       <td className="border-b border-gray-100 py-1.5 pr-3 tabular-nums">{withBytes(m.amounts.deliveries, m.amounts.delivery_bytes)}</td>
                       <td className="border-b border-gray-100 py-1.5 pr-3 tabular-nums">{withBytes(m.amounts.records_written, m.amounts.bytes_written)}</td>
                       <td className="border-b border-gray-100 py-1.5 pr-3 tabular-nums">{withBytes(m.amounts.records_read, m.amounts.bytes_read)}</td>
-                      <td className="border-b border-gray-100 py-1.5 pr-3 tabular-nums">{n(m.amounts.key_shares)}</td>
                     </tr>
                   ))}
                 </tbody>

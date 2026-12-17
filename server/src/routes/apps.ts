@@ -10,7 +10,7 @@ import { publicUrl } from 'spine-core/config.js';
 import { needs, type Doors } from '../staff/jobs.js';
 import { adminEmails, historyEnds, inboxLimits } from '../config.js';
 import { hashOf, pkceMatches, sameHash, signerFrom, subjectFor, type Signer } from '../apps/tokens.js';
-import { appOfAssertion, issuer, oneAddress } from '../apps/assertion.js';
+import { appOfAssertion, issuer } from '../apps/assertion.js';
 import { noteApp } from '../apps/events.js';
 import { inboxFields, OPEN_INBOXES_LIMIT } from './inboxes.js';
 import { countUse, monthOf, usageSince } from '../apps/usage.js';
@@ -33,6 +33,16 @@ const KEY = /^[A-Za-z0-9_-]{43}$/;
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 const SLUG = /^[a-z0-9]{10}$/;
 const SEALED_BYTES = 64_000;
+/**
+ * The key for an app's copies of a person's chart, as their device seals it to the key the app's page made for the sign-in (`crypto_box_seal` of 32 bytes,
+ * in base64url): exactly this long, so nothing else rides in its place (docs/clinic-backbone.md, step 10).
+ */
+const PAGE_SEALED = /^[A-Za-z0-9_-]{107}$/;
+/**
+ * Which key for the app's copies an approval made now carries: the one in use while the approval stands, the next after the person ended it (so a key that
+ * leaked opens nothing sealed after), the first for a first approval. The store's `allow` counts it the same way.
+ */
+const copyKeyVersionNow = (g: AppGrantRecord | null): number => (!g ? 1 : g.state === 'ended' ? Number(g.copy_key_version) + 1 : Number(g.copy_key_version));
 const CODE_MS = 2 * 60_000;
 const TOKEN_S = 10 * 60;
 const NAME = 80;
@@ -87,7 +97,7 @@ const SEALED_KEYS = /^[A-Za-z0-9_-]{40,4000}$/;
 
 const appOut = (a: ClinicAppRecord) => ({
   id: a.id, name: a.name, contact: a.contact, redirect_uris: a.redirect_uris, sign_key: a.sign_key, box_key: a.box_key, confidential: a.secret_hash !== null,
-  keys_changed_at: a.keys_changed_at, has_sealed_keys: a.has_sealed_keys, share_from: a.share_from, reviewed_at: a.reviewed_at,
+  keys_changed_at: a.keys_changed_at, has_sealed_keys: a.has_sealed_keys, reviewed_at: a.reviewed_at,
   state: a.state, review_note: a.review_note, created_at: a.created_at, updated_at: a.updated_at,
 });
 /** Where the window for sending the patient's history stands for the inbox of a grant: when it ends if it is open, and whether the patient may open one now. */
@@ -141,7 +151,8 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
       token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
       scopes_supported: [...SCOPES],
       // `prompt=none`: a person who allowed the app before is signed in again with no window (docs/integrations.md, "Signing in again without the window").
-      prompt_values_supported: ['none'],
+      // `prompt=unlock` (Spine's own): no window, the records opened on the device, and only the key for the app's copies of the chart (docs/clinic-backbone.md, step 10).
+      prompt_values_supported: ['none', 'unlock'],
       claims_supported: ['iss', 'sub', 'aud', 'exp', 'iat', 'nonce', 'email', 'email_verified', 'spine_practice'],
       authorization_response_iss_parameter_supported: true,
     });
@@ -161,6 +172,13 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
 
   // ---- The person's side ----
 
+  // Which key for this app's copies of the chart the device makes before it approves or unlocks: the server counts the versions, the device makes the key.
+  app.get<{ Params: { id: string } }>('/api/oauth/apps/:id/copy-key', { preHandler: [requireAuth], config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const a = APP_ID.test(req.params.id) ? await store().apps.byId(req.params.id) : null;
+    if (!a || a.state !== 'open') return reply.status(404).send({ error: 'no such app' });
+    return reply.header('Cache-Control', 'no-store').send({ version: copyKeyVersionNow(await store().apps.grantOf(req.userId, a.id)) });
+  });
+
   // What the person allows: a code for the app, sent back to the address it registered. The device made the inbox and sealed what only it reads.
   app.post<{ Body: Record<string, unknown> }>('/api/oauth/consent', { preHandler: [requireAuth], bodyLimit: 100_000, config: { rateLimit: { max: 30, timeWindow: '1 hour' } } }, async (req, reply) => {
     const b = req.body ?? {};
@@ -179,6 +197,14 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     if (state === null && b.state !== undefined || nonce === null && b.nonce !== undefined) return reply.status(400).send({ error: 'state and nonce are short text' });
     const sealed = b.sealed === undefined || b.sealed === null ? null : typeof b.sealed === 'string' && b.sealed.length <= SEALED_BYTES && /^[A-Za-z0-9_-]+$/.test(b.sealed) ? b.sealed : undefined;
     if (sealed === undefined) return reply.status(400).send({ error: 'what the device sealed, in base64url' });
+    // The key for the app's copies, sealed to the app's page: only beside what is sealed to the app (which tells it the public half), and made at the version
+    // this approval will carry, so the app's copies are sealed to the key the page can open.
+    const pageSealed = b.page_sealed === undefined || b.page_sealed === null ? null : typeof b.page_sealed === 'string' && PAGE_SEALED.test(b.page_sealed) ? b.page_sealed : undefined;
+    if (pageSealed === undefined || (pageSealed !== null && sealed === null)) return reply.status(400).send({ error: 'the key for the app’s copies, sealed to its page, beside what is sealed to the app', code: 'page_sealed' });
+    // Only for an app with a secret: the code is then exchanged by the app's server alone, so a code that leaked (to whoever started the sign-in with a page key of
+    // their own) opens nothing.
+    if (pageSealed !== null && !a.secret_hash) return reply.status(400).send({ error: 'the key for the app’s copies goes only to an app with a secret, which exchanges the code on its server', code: 'confidential' });
+    if (pageSealed !== null && b.copy_key_version !== copyKeyVersionNow(await s.apps.grantOf(req.userId, a.id))) return reply.status(409).send({ error: 'made with another version of the key', code: 'copy_key_version' });
     const now = new Date().toISOString();
     // Everything is checked before anything is written, so a refusal leaves nothing behind.
     if (b.practice !== undefined && b.practice !== null && (typeof b.practice !== 'string' || !SLUG.test(b.practice))) return reply.status(400).send({ error: 'a practice’s address' });
@@ -201,7 +227,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
         if (p && p.state === 'open' && p.user_id !== req.userId) await s.practices.connect(req.userId, p.user_id, 'clinic', randomUUID(), now);
       }
       await noteApp(req.log, req.userId, a.id, 'allowed');
-      await s.apps.putCode(req.userId, { code_hash: hashOf(code), app_id: a.id, redirect_uri: b.redirect_uri, code_challenge: b.code_challenge, nonce, scopes, sealed, expires_at: new Date(Date.now() + CODE_MS).toISOString(), created_at: now });
+      await s.apps.putCode(req.userId, { code_hash: hashOf(code), app_id: a.id, redirect_uri: b.redirect_uri, code_challenge: b.code_challenge, nonce, scopes, sealed, page_sealed: pageSealed, expires_at: new Date(Date.now() + CODE_MS).toISOString(), created_at: now });
     } catch (err) {
       // An inbox made for a consent that did not finish takes nothing in.
       if (inbox) await endInbox(req.userId, inbox.id, now).catch(e => req.log.warn({ err: (e as Error).message }, 'the inbox of a consent that did not finish was not ended'));
@@ -256,7 +282,42 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     if (Number(grant.approved_version ?? 0) !== Number(a.version)) return back({ error: 'consent_required' });
     const code = randomBytes(32).toString('base64url');
     const now = new Date().toISOString();
-    await s.apps.putCode(known.id, { code_hash: hashOf(code), app_id: a.id, redirect_uri: b.redirect_uri, code_challenge: b.code_challenge, nonce, scopes, sealed: null, expires_at: new Date(Date.now() + CODE_MS).toISOString(), created_at: now });
+    await s.apps.putCode(known.id, { code_hash: hashOf(code), app_id: a.id, redirect_uri: b.redirect_uri, code_challenge: b.code_challenge, nonce, scopes, sealed: null, page_sealed: null, expires_at: new Date(Date.now() + CODE_MS).toISOString(), created_at: now });
+    return back({ code });
+  });
+
+  // ---- The key for the app's copies alone (prompt=unlock, or a returning person whose app's page asked for it) ----
+
+  // Spine's own page, behind the gate that opens the records: the device made the key for the app's copies of the chart and sealed it to the app's page, and
+  // told the app its public half. Nothing the person allowed changes (no window, no new approval, the inbox as it was), so it answers only within an approval
+  // that stands, of the app as it is now, for what needs no window (openid, email); anything else is the app's to ask in the window (docs/clinic-backbone.md, step 10).
+  app.post<{ Body: Record<string, unknown> }>('/api/oauth/unlock', { preHandler: [requireAuth], bodyLimit: SEALED_BYTES + 8_000, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const b = req.body ?? {};
+    const s = store();
+    const a = typeof b.client_id === 'string' && APP_ID.test(b.client_id) ? await s.apps.byId(b.client_id) : null;
+    if (!a || a.state !== 'open' || typeof b.redirect_uri !== 'string' || !a.redirect_uris.includes(b.redirect_uri)) return reply.status(404).send({ error: 'no such app, or not that address' });
+    const state = b.state === undefined ? null : exact(b.state, 500);
+    const nonce = b.nonce === undefined ? null : exact(b.nonce, 200);
+    const scopes = Array.isArray(b.scope) && b.scope.every(x => (SCOPES as readonly string[]).includes(x as string)) ? [...new Set(b.scope as Scope[])] : null;
+    if (state === null && b.state !== undefined || nonce === null && b.nonce !== undefined || !scopes || !scopes.includes('openid')
+      || typeof b.code_challenge !== 'string' || !CHALLENGE.test(b.code_challenge) || b.code_challenge_method !== 'S256') return reply.status(400).send({ error: 'the request as the app sent it', code: 'invalid_request' });
+    if (typeof b.sealed !== 'string' || b.sealed.length > SEALED_BYTES || !/^[A-Za-z0-9_-]+$/.test(b.sealed) || typeof b.page_sealed !== 'string' || !PAGE_SEALED.test(b.page_sealed)) {
+      return reply.status(400).send({ error: 'the key for the app’s copies, sealed to its page, beside what is sealed to the app', code: 'page_sealed' });
+    }
+    if (!a.secret_hash) return reply.status(400).send({ error: 'the key for the app’s copies goes only to an app with a secret, which exchanges the code on its server', code: 'confidential' });
+    const back = (answer: Record<string, string>) => {
+      const to = new URL(b.redirect_uri as string);
+      for (const [k, v] of Object.entries(answer)) to.searchParams.set(k, v);
+      if (state !== null) to.searchParams.set('state', state);
+      to.searchParams.set('iss', issuer());
+      return reply.header('Cache-Control', 'no-store').send({ redirect: to.toString() });
+    };
+    const grant = await s.apps.grantOf(req.userId, a.id);
+    if (!grant || grant.state !== 'open' || Number(grant.approved_version ?? 0) !== Number(a.version) || scopes.some(x => !grant.scopes.includes(x) || !SILENT_SCOPES.includes(x))) return back({ error: 'consent_required' });
+    if (b.copy_key_version !== Number(grant.copy_key_version)) return reply.status(409).send({ error: 'made with another version of the key', code: 'copy_key_version' });
+    const code = randomBytes(32).toString('base64url');
+    const now = new Date().toISOString();
+    await s.apps.putCode(req.userId, { code_hash: hashOf(code), app_id: a.id, redirect_uri: b.redirect_uri, code_challenge: b.code_challenge, nonce, scopes, sealed: b.sealed, page_sealed: b.page_sealed, expires_at: new Date(Date.now() + CODE_MS).toISOString(), created_at: now });
     return back({ code });
   });
 
@@ -348,7 +409,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
       const access = signer.sign({ iss: issuer(), sub, aud: `${issuer()}/api/oauth/userinfo`, client_id: a.id, scope: scopes.join(' '), iat, exp: iat + TOKEN_S, gid: grant.id }, 'at+jwt');
       await countUse(req.log, a.id, { sign_ins: 1 }, grant.id);
       await noteApp(req.log, user.id, a.id, 'signed_in');
-      return reply.send({ access_token: access, token_type: 'Bearer', expires_in: TOKEN_S, scope: scopes.join(' '), id_token: signer.sign(claims), spine_sealed: code.sealed });
+      return reply.send({ access_token: access, token_type: 'Bearer', expires_in: TOKEN_S, scope: scopes.join(' '), id_token: signer.sign(claims), spine_sealed: code.sealed, spine_page_sealed: code.page_sealed });
     });
   });
 
@@ -448,16 +509,6 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     if (!user || !(await secondFactorMethod(user))) return reply.status(403).send({ error: 'turn on a second step at sign-in first', code: 'second_step' });
     const sealed = APP_ID.test(req.params.id) ? await store().apps.sealedKeys(req.userId, req.params.id) : null;
     return sealed ? reply.header('Cache-Control', 'no-store').send({ sealed }) : reply.status(404).send({ error: 'no copy is kept for this app' });
-  });
-
-  // The addresses its server asks for patients' key shares from (docs/clinic-backbone.md, step 11): ten at most, each one address; none, any address.
-  // It only narrows what the app's key can do, so no person at Spine looks at it again.
-  app.put<{ Params: { id: string }; Body: { addresses?: unknown } }>('/api/clinic-apps/:id/share-from', { preHandler: [requireAuth, requireRecentAuth], config: { rateLimit: { max: 20, timeWindow: '1 hour' } } }, async (req, reply) => {
-    const given = req.body?.addresses;
-    const addresses = Array.isArray(given) && given.length <= 10 ? given.map(oneAddress) : null;
-    if (!addresses || addresses.some(x => x === null)) return reply.status(400).send({ error: 'addresses: up to ten IP addresses, each one address (no range or name)', code: 'invalid' });
-    const done = APP_ID.test(req.params.id) && await store().apps.shareFrom(req.userId, req.params.id, [...new Set(addresses as string[])], new Date().toISOString());
-    return done ? reply.send({ app: appOut((await store().apps.byId(req.params.id))!) }) : reply.status(404).send({ error: 'no such app' });
   });
 
   app.post<{ Params: { id: string } }>('/api/clinic-apps/:id/secret', { preHandler: [requireAuth, requireRecentAuth], config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (req, reply) => {

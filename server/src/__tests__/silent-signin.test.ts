@@ -85,8 +85,8 @@ describe('Signing in again without the window', () => {
     expect((await w.exchange(code)).json().error).toBe('invalid_grant');
   });
 
-  it('says in the discovery document that prompt=none is supported', async () => {
-    expect((await w.call('GET', '/.well-known/openid-configuration', null)).json().prompt_values_supported).toEqual(['none']);
+  it('says in the discovery document that prompt=none is supported, and Spine\'s own prompt=unlock', async () => {
+    expect((await w.call('GET', '/.well-known/openid-configuration', null)).json().prompt_values_supported).toEqual(['none', 'unlock']);
   });
 
   it('leaves the email out when it was not asked for', async () => {

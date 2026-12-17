@@ -341,11 +341,6 @@ export interface ClinicAppRecord {
   version: number;
   /** Whether its owner keeps a sealed copy of its key file here (the copy itself is read by `sealedKeys`). */
   has_sealed_keys: boolean;
-  /**
-   * The addresses its server asks for patients' key shares from (docs/clinic-backbone.md, step 11); empty, any address. A key file stolen from the
-   * server is then of no use for that elsewhere. Not something a person approves: it narrows what the app can do.
-   */
-  share_from: string[];
   state: 'review' | 'open' | 'declined';
   review_note: string | null;
   reviewed_by: string | null;
@@ -368,6 +363,8 @@ export interface AppGrantRecord {
   ended_at: string | null;
   /** The app's `version` the person last approved in the window; null for an approval made before this was kept, which counts as version 0 (every app had 0 then). */
   approved_version: number | null;
+  /** Which of this person's keys for the app's copies of their chart is current: their device makes it from their account key and this number. One until they end the approval and approve again, which counts it up. */
+  copy_key_version: number;
 }
 
 /**
@@ -396,6 +393,8 @@ export interface OAuthCodeRecord {
   nonce: string | null;
   scopes: string[];
   sealed: string | null;
+  /** The key for the app's copies of the person's chart, sealed by their device to the key the app's page made for this sign-in (`page_key`); null when the page sent none. */
+  page_sealed: string | null;
   expires_at: string;
   created_at: string;
 }
@@ -409,7 +408,7 @@ export type ClinicAppDetails = Pick<ClinicAppRecord, 'name' | 'contact' | 'redir
  * (different people who signed in), `deliveries` and `delivery_bytes` (visits and link requests sent to inboxes), `records_written`,
  * `bytes_written`, `records_read` and `bytes_read` (on the clinic backbone).
  */
-export const APP_METRICS = ['sign_ins', 'people', 'deliveries', 'delivery_bytes', 'records_written', 'bytes_written', 'records_read', 'bytes_read', 'key_shares'] as const;
+export const APP_METRICS = ['sign_ins', 'people', 'deliveries', 'delivery_bytes', 'records_written', 'bytes_written', 'records_read', 'bytes_read'] as const;
 export type AppMetric = typeof APP_METRICS[number];
 export interface AppUsageMonth { month: string; amounts: Partial<Record<AppMetric, number>> }
 /** What an app holds now: the people who allowed it and have not ended it, and its clinics on the backbone with the bytes they keep. */
@@ -431,8 +430,6 @@ export interface AppRepository {
   replaceKeys(userId: string, appId: string, keys: Pick<ClinicAppRecord, 'sign_key' | 'box_key'>, now: string): Promise<boolean>;
   /** Keeps (or with null, removes) the key file sealed under the owner's account key. */
   keepSealedKeys(userId: string, appId: string, sealed: string | null, now: string): Promise<boolean>;
-  /** The addresses its server asks for patients' key shares from, set by its owner; an empty list lets any address ask. */
-  shareFrom(userId: string, appId: string, addresses: string[], now: string): Promise<boolean>;
   /** The sealed key file, to its owner only. */
   sealedKeys(userId: string, appId: string): Promise<string | null>;
   /** A new secret for the app (its hash), or none. */

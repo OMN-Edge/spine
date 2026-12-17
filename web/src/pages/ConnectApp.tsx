@@ -5,7 +5,8 @@ import { device } from '../core/client';
 import { vaultState } from '../crypto/vault-state';
 import { newInbox, pinAppKey } from '../crypto/inbox';
 import { sealForApp, type AppPayload } from '../crypto/apps';
-import { refusalTo, requestOf } from '../app-requests';
+import { errorTo, refusalTo, requestOf } from '../app-requests';
+import { copyKeyParts, unlockable, unlockRedirect } from '../copy-key';
 import { rememberable, rememberedRedirect } from '../remembered';
 import { summaryOf } from 'spine-core/share-overview';
 import { normaliseCard } from 'spine-core/emergency';
@@ -41,12 +42,27 @@ export default function ConnectApp() {
   const drainRun = useRef<Promise<Drained> | null>(null);
   const told = useRef('');
   const askedRemembered = useRef(false);
-  // A returning patient, and an app that asks only who they are: answered with no window when the server says they allowed it before (`remembered.ts`).
-  const [going, setGoing] = useState<'trying' | 'no'>(() => (request && rememberable(request) ? 'trying' : 'no'));
+  // A returning patient, and an app that asks only who they are: answered with no window when the server says they allowed it before (`remembered.ts`). One whose
+  // app's page sent its key gets the key for the app's copies of the chart with it (`copy-key.ts`), and `prompt=unlock` is only ever answered that way.
+  const [going, setGoing] = useState<'trying' | 'no'>(() => (request && (rememberable(request) || unlockable(request) || request.prompt === 'unlock') ? 'trying' : 'no'));
   const cancelled = useRef(false);
 
   useEffect(() => {
-    if (!request || going !== 'trying' || askedRemembered.current) return;
+    if (!request || !app || going !== 'trying' || askedRemembered.current || !(unlockable(request) || request.prompt === 'unlock')) return;
+    askedRemembered.current = true;
+    const only = request.prompt === 'unlock';
+    const go = (to: string) => { if (!cancelled.current) window.location.replace(to); };
+    if (!unlockable(request)) { go(errorTo(request, window.location.origin, 'invalid_request')); return; }
+    const unlocked = vaultState.session()?.unlocked;
+    if (!unlocked) { if (only) go(errorTo(request, window.location.origin, 'login_required')); else setGoing('no'); return; }
+    void unlockRedirect(request, app, unlocked, { version: id => api.apps.copyKeyVersion(id), unlock: body => api.apps.unlock(body) }).then(to => {
+      // No approval that covers it: `prompt=unlock` goes back with the server's error; otherwise the window, which approves it.
+      if (only || new URL(to).searchParams.has('code')) go(to); else if (!cancelled.current) setGoing('no');
+    }, () => { if (only) go(errorTo(request, window.location.origin, 'server_error')); else if (!cancelled.current) setGoing('no'); });
+  }, [request, app, going]);
+
+  useEffect(() => {
+    if (!request || going !== 'trying' || askedRemembered.current || unlockable(request) || request.prompt === 'unlock') return;
     askedRemembered.current = true;
     void rememberedRedirect(request, body => api.apps.silent(body)).then(to => {
       if (cancelled.current) return;
@@ -124,10 +140,19 @@ export default function ConnectApp() {
         inbox = { id: made.id, profile_id: profile, public_key: made.publicKey, sealed_private_key: made.sealedPrivateKey, token_hash: made.tokenHash, clinic_pin: await pinAppKey(unlocked, made.id, app.sign_key) };
         payload.inbox = made.code;
       }
-      const sealed = payload.profile || payload.health || payload.inbox ? await sealForApp(unlocked, app, payload) : null;
+      // The key for the app's copies of the chart, when its page sent a key to seal it to, at the version this approval carries.
+      let page: { page_sealed: string; copy_key_version: number } | null = null;
+      if (request.page_key) {
+        if (app.id !== request.client_id) throw new Error('not the app the request names');
+        const { version } = await api.apps.copyKeyVersion(app.id);
+        const parts = await copyKeyParts(unlocked, app.id, request.page_key, version);
+        payload.copy_key = parts.copy_key;
+        page = { page_sealed: parts.page_sealed, copy_key_version: version };
+      }
+      const sealed = payload.profile || payload.health || payload.inbox || payload.copy_key ? await sealForApp(unlocked, app, payload) : null;
       const { redirect } = await api.apps.consent({
         client_id: request.client_id, version: app.version, redirect_uri: request.redirect_uri, scope, state: request.state, nonce: request.nonce, code_challenge: request.code_challenge, code_challenge_method: 'S256',
-        sealed, ...(inbox ? { inbox } : {}), ...(doctor && withDoctor ? { practice: request.doctor! } : {}),
+        sealed, ...(inbox ? { inbox } : {}), ...(doctor && withDoctor ? { practice: request.doctor! } : {}), ...(page ?? {}),
       });
       window.location.assign(redirect);
     } catch (err) {

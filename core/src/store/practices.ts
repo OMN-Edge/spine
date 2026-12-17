@@ -358,10 +358,10 @@ export function inboxRepository(q: Query): InboxRepository {
 
 const STUDY_COLUMNS = 'id, inbox_id, user_id, size, session, token_hash, state, created_at, expires_at';
 const asStudy = (r: Record<string, unknown> | null | undefined): InboxStudyRecord | null => (r ? { ...(r as unknown as InboxStudyRecord), size: Number(r.size) } : null);
-const APP_COLUMNS = 'id, user_id, name, contact, redirect_uris, sign_key, box_key, secret_hash, keys_changed_at, version, share_from, (sealed_keys IS NOT NULL) AS has_sealed_keys, state, review_note, reviewed_by, reviewed_at, created_at, updated_at';
-const GRANT_ROW_COLUMNS = 'id, user_id, app_id, scopes, profile_id, inbox_id, state, created_at, updated_at, ended_at, approved_version';
-const CODE_COLUMNS = 'code_hash, app_id, user_id, redirect_uri, code_challenge, nonce, scopes, sealed, expires_at, created_at';
-const asApp = (r: Record<string, unknown>): ClinicAppRecord => ({ ...(r as unknown as ClinicAppRecord), redirect_uris: list(r.redirect_uris), share_from: list(r.share_from), has_sealed_keys: r.has_sealed_keys === true || Number(r.has_sealed_keys) === 1 });
+const APP_COLUMNS = 'id, user_id, name, contact, redirect_uris, sign_key, box_key, secret_hash, keys_changed_at, version, (sealed_keys IS NOT NULL) AS has_sealed_keys, state, review_note, reviewed_by, reviewed_at, created_at, updated_at';
+const GRANT_ROW_COLUMNS = 'id, user_id, app_id, scopes, profile_id, inbox_id, state, created_at, updated_at, ended_at, approved_version, copy_key_version';
+const CODE_COLUMNS = 'code_hash, app_id, user_id, redirect_uri, code_challenge, nonce, scopes, sealed, page_sealed, expires_at, created_at';
+const asApp = (r: Record<string, unknown>): ClinicAppRecord => ({ ...(r as unknown as ClinicAppRecord), redirect_uris: list(r.redirect_uris), has_sealed_keys: r.has_sealed_keys === true || Number(r.has_sealed_keys) === 1 });
 const asGrant = (r: Record<string, unknown>): AppGrantRecord => ({ ...(r as unknown as AppGrantRecord), scopes: list(r.scopes) });
 const EVENT_COLUMNS = 'id, app_id, grant_id, sub, inbox_id, kind, ref, at, detail';
 /** An event as read: its detail is kept as JSON text and given back as what it was. */
@@ -404,9 +404,6 @@ export function appRepository(q: Query): AppRepository {
     async replaceKeys(userId, appId, k, now) {
       return (await changed(q, `UPDATE clinic_apps SET sign_key = $3, box_key = $4, keys_changed_at = $5, version = version + 1, sealed_keys = NULL, state = 'review', updated_at = $5
         WHERE id = $1 AND user_id = $2`, [appId, owner(userId), k.sign_key, k.box_key, now])) === 1;
-    },
-    async shareFrom(userId, appId, addresses, now) {
-      return (await changed(q, 'UPDATE clinic_apps SET share_from = $3, updated_at = $4 WHERE id = $1 AND user_id = $2', [appId, owner(userId), JSON.stringify(addresses), now])) === 1;
     },
     async keepSealedKeys(userId, appId, sealed, now) {
       return (await changed(q, 'UPDATE clinic_apps SET sealed_keys = $3, updated_at = $4 WHERE id = $1 AND user_id = $2', [appId, owner(userId), sealed, now])) === 1;
@@ -455,7 +452,8 @@ export function appRepository(q: Query): AppRepository {
       await q(`INSERT INTO app_grants (id, user_id, app_id, scopes, profile_id, inbox_id, created_at, updated_at, approved_version)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $7, COALESCE($8, (SELECT version FROM clinic_apps WHERE id = $3)))
         ON CONFLICT (user_id, app_id) DO UPDATE SET scopes = excluded.scopes, profile_id = excluded.profile_id, inbox_id = excluded.inbox_id,
-          state = 'open', ended_at = NULL, updated_at = excluded.updated_at, approved_version = excluded.approved_version`, [g.id, owner(userId), g.app_id, JSON.stringify(g.scopes), g.profile_id, g.inbox_id, now, g.approved_version ?? null]);
+          state = 'open', ended_at = NULL, updated_at = excluded.updated_at, approved_version = excluded.approved_version,
+          copy_key_version = CASE WHEN app_grants.state = 'ended' THEN app_grants.copy_key_version + 1 ELSE app_grants.copy_key_version END`, [g.id, owner(userId), g.app_id, JSON.stringify(g.scopes), g.profile_id, g.inbox_id, now, g.approved_version ?? null]);
       return before?.inbox_id && before.inbox_id !== g.inbox_id ? before.inbox_id : null;
     },
     async grants(userId) {
@@ -473,8 +471,8 @@ export function appRepository(q: Query): AppRepository {
     async putCode(userId, c) {
       // Codes past their time go whenever one is made or taken, so an abandoned one is not kept beyond its two minutes for long.
       await q('DELETE FROM oauth_codes WHERE expires_at <= $1', [c.created_at]);
-      await q(`INSERT INTO oauth_codes (code_hash, app_id, user_id, redirect_uri, code_challenge, nonce, scopes, sealed, expires_at, created_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, [c.code_hash, c.app_id, owner(userId), c.redirect_uri, c.code_challenge, c.nonce, JSON.stringify(c.scopes), c.sealed, c.expires_at, c.created_at]);
+      await q(`INSERT INTO oauth_codes (code_hash, app_id, user_id, redirect_uri, code_challenge, nonce, scopes, sealed, page_sealed, expires_at, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, [c.code_hash, c.app_id, owner(userId), c.redirect_uri, c.code_challenge, c.nonce, JSON.stringify(c.scopes), c.sealed, c.page_sealed, c.expires_at, c.created_at]);
     },
     async takeCode(codeHash, now) {
       // One statement: two exchanges of the same code at once cannot both get it.

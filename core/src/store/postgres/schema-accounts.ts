@@ -646,5 +646,10 @@ CREATE INDEX IF NOT EXISTS idx_backbone_records_copy ON backbone_records(copy_id
 ALTER TABLE app_events ADD COLUMN IF NOT EXISTS detail TEXT;
 ALTER TABLE clinic_inboxes ADD COLUMN IF NOT EXISTS history_until TEXT;
 ALTER TABLE clinic_apps ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE clinic_apps ADD COLUMN IF NOT EXISTS share_from TEXT NOT NULL DEFAULT '[]';
-ALTER TABLE app_grants ADD COLUMN IF NOT EXISTS approved_version INTEGER;`;
+ALTER TABLE app_grants ADD COLUMN IF NOT EXISTS approved_version INTEGER;
+ALTER TABLE app_grants ADD COLUMN IF NOT EXISTS copy_key_version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE oauth_codes ADD COLUMN IF NOT EXISTS page_sealed TEXT;
+-- Patients' keys are no longer made on an app's server from a half Spine kept: the halves, the addresses an app asked for them from and their count go.
+ALTER TABLE clinic_apps DROP COLUMN IF EXISTS share_from;
+DROP TABLE IF EXISTS backbone_key_shares;
+DELETE FROM app_usage WHERE metric = 'key_shares';`;

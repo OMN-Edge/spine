@@ -422,43 +422,39 @@ try {
   const patLog = grantNow ? (await pat.p.evaluate(async id => (await (await fetch(`/api/app-grants/${id}/log`)).json()), grantNow)) : {};
   check(!!grantNow && !JSON.stringify(patLog).includes('deposit'), 'nothing of it is in the patient’s own log in Spine, though they have an account there');
 
-  // A patient's chart (docs/clinic-backbone.md, steps 10 and 11): the app makes the patient's key from its own root and Spine's half, asked for with its
-  // key; the care team seals the chart to the patient's public key; the patient's browser reads it by its id, with no session, and opens it.
-  const root = s.randombytes_buf(32);
-  const label = to64(s.crypto_generichash(32, s.from_string('spine-patient-label:v1:patient-0042'), root));
-  const askShare = () => fetch(`${base}/api/backbone/key-shares`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${assertFor('/api/backbone/key-shares')}` }, body: JSON.stringify({ label }) });
-  const shareRes = await askShare();
-  const share = await shareRes.json().catch(() => ({}));
-  const shareAgain = await (await askShare()).json().catch(() => ({}));
-  check(share.made === true && shareAgain.made === false && shareAgain.share === share.share, `the app’s server is given Spine’s half of the patient’s key under its label, the same at the next sign-in (${shareRes.status})`);
-  // The developer names the app's server addresses on the developer page (the tab left Spine for the app's address when they allowed it, so Spine is
-  // opened again): a request for a share from anywhere else is refused, and none named lets
-  // any address ask again.
-  const setAddresses = async (text) => {
-    await dev.p.goto(`${base}/clinic-apps`); await dev.unlock(); await dev.go('/clinic-apps');
-    await dev.press('Set the server’s addresses'); await wait(300);
-    const typed = await dev.p.evaluate((v) => {
-      const box = [...document.querySelectorAll('label')].find(x => x.innerText.trim().startsWith('Server addresses'))?.querySelector('textarea');
-      if (!box) return false;
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, v);
-      box.dispatchEvent(new Event('input', { bubbles: true }));
-      return true;
-    }, text);
-    await dev.press('Save the change'); await wait(1200);
-    return typed;
+  // A patient's chart (docs/clinic-backbone.md, step 10): the app's page makes a key for the sign-in and sends it as `page_key`; the patient's device makes
+  // their key for the app's copies from their account, seals its seed to the page and tells the app the public half; the app's server passes the sealed seed
+  // on unopened. The care team seals the chart to the public half; the page reads it by its id, with no session, and opens it with the seed.
+  const pageSignIn = async (extra) => {
+    const pageKey = s.crypto_box_keypair();
+    const ver = randomBytes(48).toString('base64url');
+    const qq = new URLSearchParams({ response_type: 'code', client_id: app.id, redirect_uri: BACK, scope: 'openid email', state: 'st-chart', nonce: 'n-chart', code_challenge: createHash('sha256').update(ver).digest('base64url'), code_challenge_method: 'S256', page_key: to64(pageKey.publicKey), ...extra });
+    const asked = [];
+    const onRequest = r => { asked.push(r.url()); if (r.url().startsWith(BACK)) back = new URL(r.url()); };
+    pat.p.on('request', onRequest);
+    back = null;
+    await pat.p.goto(`${base}/connect-app?${qq}`, { waitUntil: 'networkidle0' }).catch(() => undefined);
+    if (!back) await pat.unlock();
+    for (let t = 0; t < 15000 && !back; t += 250) await wait(250);
+    pat.p.off('request', onRequest);
+    const landed = back;
+    const tk = await (await fetch(`${base}/api/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: landed?.searchParams.get('code') ?? '', client_id: app.id, redirect_uri: BACK, code_verifier: ver, ...(secret ? { client_secret: secret } : {}) }) })).json().catch(() => ({}));
+    // The app's server: what the device sealed to it names the key for the copies and the page's key it was sealed to.
+    let told = null;
+    try {
+      const outer = JSON.parse(s.to_string(b64(tk.spine_sealed)));
+      const all = b64(outer.box);
+      told = JSON.parse(s.to_string(s.crypto_box_open_easy(all.slice(s.crypto_box_NONCEBYTES), all.slice(0, s.crypto_box_NONCEBYTES), b64(outer.from), b64(keyFile.box.private)))).copy_key ?? null;
+    } catch { told = null; }
+    // The app's page: the seed, opened with the key it made.
+    let seed = null;
+    try { seed = s.crypto_box_seal_open(b64(tk.spine_page_sealed), pageKey.publicKey, pageKey.privateKey); } catch { seed = null; }
+    return { landed, asked, told, seed, pageKey: to64(pageKey.publicKey) };
   };
-  const named = await setAddresses('203.0.113.7');
-  const shown = await dev.p.evaluate(() => document.body.innerText.includes('203.0.113.7'));
-  const elsewhere = await askShare();
-  const elsewhereCode = (await elsewhere.json().catch(() => ({}))).code;
-  check(named && shown && elsewhere.status === 403 && elsewhereCode === 'address', `with the server’s address named on the developer page, Spine refuses the app’s key from another address (${elsewhere.status} ${elsewhereCode})`);
-  await setAddresses('');
-  const anywhere = await askShare();
-  check(anywhere.status === 200 && (await dev.p.evaluate(() => document.body.innerText.includes('Any (none named)'))), `with none named, any address asks again (${anywhere.status})`);
-  const both = new Uint8Array(64);
-  both.set(s.crypto_generichash(32, s.from_string('spine-patient-half:v1:patient-0042'), root), 0);
-  if (share.share) both.set(b64(share.share), 32);
-  const patientKey = s.crypto_box_seed_keypair(s.crypto_generichash(32, s.from_string('spine-patient-key'), both));
+  const first = await pageSignIn({});
+  const patientKey = first.seed ? s.crypto_box_seed_keypair(first.seed) : s.crypto_box_keypair();
+  check(!!first.landed?.searchParams.get('code') && first.asked.some(u => u.includes('/api/oauth/unlock')) && !first.asked.some(u => u.includes('/api/oauth/consent')), 'a returning patient whose app’s page sent its key comes back with a code and no window, and nothing they allowed is approved again');
+  check(!!first.seed && first.told?.page_key === first.pageKey && first.told?.public_key === to64(patientKey.publicKey), 'the page opens the seed sealed to its key, the app’s server is told only the public half and the page key it was sealed to, and the two make one key');
   const chartV1 = s.crypto_box_seal(s.from_string(JSON.stringify({ clinic: made.clinic.id, file: fileId, teeth: { 36: 'crown' } })), patientKey.publicKey);
   const copyMade = await fetch(`${base}${clinicPath}/files/${fileId}/copies`, { method: 'POST', headers: { authorization: `Bearer ${staffSession}`, origin: base, 'content-type': 'application/octet-stream' }, body: chartV1 });
   const copy = (await copyMade.json().catch(() => ({}))).copy;
@@ -473,6 +469,16 @@ try {
   const openedV2 = newest.ok ? JSON.parse(s.to_string(s.crypto_box_seal_open(new Uint8Array(await newest.arrayBuffer()), patientKey.publicKey, patientKey.privateKey))) : null;
   const versions = await (await fetch(`${base}/api/backbone/copies/${copy?.id}/versions`)).json().catch(() => ({}));
   check(saved.ok && openedV2?.teeth?.['37'] === 'filling' && versions.versions?.length === 2, `the next save is a new version the patient reads, and the earlier one is kept (${saved.status})`);
+  // A later visit: the page asks for the key alone (`prompt=unlock`) and gets the same one, sealed to its new key; nothing the patient allowed changes.
+  // The patient's tab is at the app's address, which nothing serves here: back on Spine before asking it anything.
+  await pat.p.goto(`${base}/robots.txt`);
+  const grantsAtChart = await pat.p.evaluate(async () => (await (await fetch('/api/app-grants')).json()).grants.map(g => `${g.id}:${g.state}:${g.inbox_id}`).join());
+  const later = await pageSignIn({ prompt: 'unlock' });
+  const laterKey = later.seed ? s.crypto_box_seed_keypair(later.seed) : null;
+  const reopened = laterKey ? JSON.parse(s.to_string(s.crypto_box_seal_open(new Uint8Array(await (await readCopy()).arrayBuffer()), laterKey.publicKey, laterKey.privateKey))) : null;
+  await pat.p.goto(`${base}/robots.txt`);
+  const grantsAfter = await pat.p.evaluate(async () => (await (await fetch('/api/app-grants')).json()).grants.map(g => `${g.id}:${g.state}:${g.inbox_id}`).join());
+  check(!!later.landed?.searchParams.get('code') && reopened?.teeth?.['37'] === 'filling' && later.told?.page_key === later.pageKey && grantsAfter === grantsAtChart, 'prompt=unlock gives the same key, sealed to the page’s new key, with no window, and the approval and its inbox stay as they were');
   // The patient is counted for the app: on file (their care file) and treated this month (written to), on the developer's page.
   await dev.p.goto(`${base}/clinic-apps`); await dev.unlock(); await dev.go('/clinic-apps');
   await dev.press('What it used'); await wait(1500);
@@ -505,7 +511,7 @@ try {
   const silentBack = await comeBack(pat.p, `${base}/connect-app?${ask()}`);
   check(!!silentBack?.searchParams.get('code') && !silentBack.searchParams.get('error') && silentBack.searchParams.get('state') === 'st-s' && !!silentBack.searchParams.get('iss'), 'prompt=none: a patient signed in to Spine who allowed the app comes back with a code and the state, and was shown nothing');
   const silentTokens = await exchange2(silentBack?.searchParams.get('code') ?? '');
-  check(silentTokens.spine_sealed === null && silentTokens.scope === 'openid email' && subOf(silentTokens.id_token) === subOf(tokens.id_token), 'the silent code gives an ID token with the same sub, the scopes asked, and no sealed part');
+  check(silentTokens.spine_sealed === null && silentTokens.spine_page_sealed === null && silentTokens.scope === 'openid email' && subOf(silentTokens.id_token) === subOf(tokens.id_token), 'the silent code gives an ID token with the same sub, the scopes asked, and no sealed part');
   await pat.p.goto(base, { waitUntil: 'networkidle0' });
   check(JSON.stringify(await grantsOf(pat.p)) === JSON.stringify(grantsBefore), 'the grant and its inbox are as they were');
   const needsWindow = await comeBack(pat.p, `${base}/connect-app?${ask({ scope: 'openid email visits' })}`);
