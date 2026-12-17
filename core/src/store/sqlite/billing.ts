@@ -1,5 +1,5 @@
 import type { Database } from './driver.js';
-import type { BillingRepository, CatalogLink, CatalogPrice, CatalogProduct, CatalogRepository, EfacturaDocumentPatch, InvoicePatch, InvoiceState, MetricsRepository, OperatorSettingsRepository, WaitlistRepository } from '../types.js';
+import type { BillingRepository, CatalogLink, CatalogPrice, CatalogProduct, CatalogRepository, EfacturaDocumentPatch, InvoicePatch, InvoiceState, MetricsRepository, OperatorSettingsRepository, WaitlistRepository, SignupAllowanceRepository } from '../types.js';
 import { countOf } from './sql.js';
 import { EFACTURA_COLUMNS, EFACTURA_FIELDS, INVOICE_COLUMNS, INVOICE_FIELDS, SUBSCRIPTION_COLUMNS as COLUMNS, WITHDRAWAL_COLUMNS, asEfacturaDocument, asInvoice, asInvoiceIndex, asSubscription, asWithdrawal } from '../account-rows.js';
 
@@ -164,6 +164,23 @@ export function waitlistRepository(db: Database): WaitlistRepository {
     async add(email, at, source) { return add.run(email, at, source).changes === 1; },
     async list() { return list.all() as Array<{ email: string; created_at: string; source: string | null }>; },
     async remove(email) { return remove.run(email).changes === 1; },
+  };
+}
+
+export function allowanceRepository(db: Database): SignupAllowanceRepository {
+  const allow = db.prepare('INSERT INTO signup_allowances (email, created_at, until) VALUES (?, ?, ?) ON CONFLICT (email) DO UPDATE SET until = excluded.until');
+  const list = db.prepare('SELECT email, created_at, until FROM signup_allowances WHERE until > ? ORDER BY created_at, email');
+  const count = db.prepare('SELECT COUNT(*) AS n FROM signup_allowances');
+  const remove = db.prepare('DELETE FROM signup_allowances WHERE email = ?');
+  const take = db.prepare('DELETE FROM signup_allowances WHERE email = ? RETURNING until');
+  const prune = db.prepare('DELETE FROM signup_allowances WHERE until <= ?');
+  return {
+    async allow(email, at, until) { allow.run(email, at, until); },
+    async list(now) { return list.all(now) as Array<{ email: string; created_at: string; until: string }>; },
+    async count() { return countOf(count); },
+    async remove(email) { return remove.run(email).changes === 1; },
+    async take(email, now) { const row = take.get(email) as { until: string } | undefined; return row !== undefined && row.until > now; },
+    async prune(now) { return prune.run(now).changes; },
   };
 }
 

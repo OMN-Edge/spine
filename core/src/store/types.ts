@@ -1,5 +1,5 @@
 import type { UserRepository, InvitationRepository, EnrolmentRepository, CookieSessionRepository, SessionRepository, UsageRepository } from './types/identity.js';
-import type { BillingRepository, MetricsRepository, OperatorSettingsRepository, CatalogRepository, WaitlistRepository } from './types/billing.js';
+import type { BillingRepository, MetricsRepository, OperatorSettingsRepository, CatalogRepository, WaitlistRepository, SignupAllowanceRepository } from './types/billing.js';
 import type { FamilyRepository, ReminderDateRepository, DelegationRepository } from './types/people.js';
 import type { StaffRepository, SupportRepository } from './types/operator.js';
 import type { PlanStateRepository } from './types/plans.js';
@@ -65,7 +65,7 @@ export * from './types/records.js';
  *     a webhook names the provider's own ids, which the server recorded when it first heard of them, and the count of founding prices is of
  *     all accounts. Nothing here answers more than a plan. Spine's own copy of the plans likewise: `plans.list`/`count`/`foundingTaken` (the hourly
  *     mails, the founding places left) are across all accounts, and answer a plan, never a record.
- *  9. `metrics.*`, `waitlist.*`, `settings.*` and `catalog.*` — counts a day under a name, addresses of people who are not accounts, the few settings
+ *  9. `metrics.*`, `waitlist.*`, `allowances.*`, `settings.*` and `catalog.*` — counts a day under a name, addresses of people who are not accounts (or not yet), the few settings
  *     the operator changes from the admin page (targets, budgets), and the products and prices the operator sells: none of them belongs to a user.
  * 10. `staff.*` and the desk's side of `support.*` (`request`, `deskList`, `deskOf`, `addFromSupport`, `close`, `reopen`, `counts`, `withAccess`, `prune`) — the operator's side
  *     (SECURITY.md **M-57**, **M-58**): who holds which job, the operator's log, the support key, and the requests the people who answer see. The routes
@@ -101,6 +101,8 @@ export interface AccountsStore {
   plans: PlanStateRepository;
   metrics: MetricsRepository;
   waitlist: WaitlistRepository;
+  /** Addresses let in before they ask, under `approval` (**M-44**). */
+  allowances: SignupAllowanceRepository;
   settings: OperatorSettingsRepository;
   catalog: CatalogRepository;
   delegations: DelegationRepository;

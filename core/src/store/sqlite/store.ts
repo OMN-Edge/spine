@@ -23,7 +23,7 @@ import { cookieSessionRepository } from './cookie-sessions.js';
 import { enrolmentRepository } from './enrolments.js';
 import { invitationRepository } from './invitations.js';
 import { usageRepository } from './usage.js';
-import { billingRepository, catalogRepository, metricsRepository, settingsRepository, waitlistRepository } from './billing.js';
+import { billingRepository, catalogRepository, metricsRepository, settingsRepository, waitlistRepository, allowanceRepository } from './billing.js';
 import { planStateRepository } from './plans.js';
 import { changeLog } from './changes.js';
 import { fileRegistryRepository } from './file-registry.js';
@@ -112,6 +112,7 @@ function accountsOf(db: Database): AccountRepositories {
     plans: planStateRepository(db),
     metrics: metricsRepository(db),
     waitlist: waitlistRepository(db),
+    allowances: allowanceRepository(db),
     settings: settingsRepository(db),
     catalog: catalogRepository(db),
     delegations: delegationRepository(db),

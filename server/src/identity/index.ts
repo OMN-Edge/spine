@@ -12,3 +12,4 @@ export * from './email-code.js';
 export * from './user-tokens.js';
 export * from './session-auth.js';
 export * from './notify.js';
+export * from './allowances.js';

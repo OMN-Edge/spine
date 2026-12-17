@@ -564,6 +564,15 @@ CREATE TABLE IF NOT EXISTS waitlist (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_waitlist_email ON waitlist (lower(email));
 
+-- Addresses the operator let in before they asked, under SPINE_REGISTRATION=approval (SECURITY.md M-44): not accounts. Spent when an account at the
+-- address is confirmed by its link; removed by the hourly work when until has passed.
+CREATE TABLE IF NOT EXISTS signup_allowances (
+  email TEXT NOT NULL ,
+  created_at TEXT NOT NULL,
+  until TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_signup_allowances_email ON signup_allowances (lower(email));
+
 -- Another account's access to one profile of an owner's vault (SECURITY.md M-49). An invitation holds the profile key sealed under a key that
 -- only the code makes (the server holds an id and a hash of a proof it cannot reverse); a grant holds it sealed to the delegate's public key.
 CREATE TABLE IF NOT EXISTS profile_invites (

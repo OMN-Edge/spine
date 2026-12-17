@@ -138,6 +138,7 @@ cd server && npm run cli -- create-user you@example.com      # prints a password
 cd server && npm run cli -- set-password you@example.com     # an account with no vault only; ends that user's sessions
 cd server && npm run cli -- reset-link you@example.com       # one-time link; works with no mailer
 cd server && npm run cli -- approve-user you@example.com      # an account waiting under SPINE_REGISTRATION=approval; list-users marks it
+cd server && npm run cli -- allow-signup you@example.com [--days=14]  # the same, before they ask: approved when they confirm the address (needs a mailer); allowed-signups, allow-signup-remove
 cd server && npm run cli -- disable-2fa you@example.com      # lost phone and recovery codes
 cd server && npm run cli -- delete-user you@example.com      # shows what it would remove; --yes to do it
 cd server && npm run cli -- list-users

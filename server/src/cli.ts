@@ -10,8 +10,10 @@ import { subscriptionOpen } from 'spine-core/billing/plans.js';
 import { BillingError } from 'billing-client/index.js';
 import { billing } from './billing/client.js';
 import { subscriptionOf } from './billing/subscription.js';
-import { RESET_TTL_MS, accountDeletedMail, approvedMail, deleteAccount, describeAccount, issueUserToken, resetLink, signInLink } from './identity/index.js';
+import { ALLOWANCE_CEILING, ALLOWANCE_DAYS, ALLOWANCE_MAX_DAYS, RESET_TTL_MS, accountDeletedMail, approvedMail, deleteAccount, describeAccount, issueUserToken, resetLink, signInLink } from './identity/index.js';
 import { getMailer } from './mail/index.js';
+import { loadRegistrationMode } from './config.js';
+
 import { claimWelcome } from './lifecycle.js';
 import { useAccountsStore } from './store.js';
 import { useModelProviders } from './providers.js';
@@ -36,6 +38,9 @@ import { makeSandboxPeople, openApp } from './sandbox.js';
  *   npm run cli -- reset-link <email> [--hours N]
  *   npm run cli -- disable-2fa <email>
  *   npm run cli -- approve-user <email>
+ *   npm run cli -- allow-signup <email> [--days=14]   under SPINE_REGISTRATION=approval: the address is let in when it signs up and confirms its link (SECURITY.md M-44)
+ *   npm run cli -- allowed-signups
+ *   npm run cli -- allow-signup-remove <email>
  *   npm run cli -- delete-user <email> [--yes]
  *   npm run cli -- grant-plan <email> [--days=N] [--plan=premium|family]
  *   npm run cli -- revoke-plan <email>
@@ -69,6 +74,9 @@ const USAGE = `usage:
   reset-link <email> [--hours N]
   disable-2fa <email>
   approve-user <email>
+  allow-signup <email> [--days=14]
+  allowed-signups
+  allow-signup-remove <email>
   grant-plan <email> [--days=N] [--plan=premium|family]
   revoke-plan <email>
   waitlist
@@ -267,6 +275,45 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       const mailer = getMailer();
       const told = mailer.enabled && (await mailer.send(approvedMail(user, signInLink(), await claimWelcome(store, user.id))).then(() => true, () => false));
       io.out(`approved ${email}; they can sign in now${told ? ', and a message says so' : mailer.enabled ? '. The message could not be sent: tell them yourself' : '. No mailer is set up: tell them yourself'}`);
+      return 0;
+    }
+
+    // An address let in before it asks (SECURITY.md M-44): its sign-up is approved when the confirmation link is used, so the link still decides whose
+    // the account is (S-98). With no mailer there is no link, and whoever typed the address first would have it: refused.
+    case 'allow-signup': {
+      const email = normaliseEmail(positional[0] ?? '');
+      if (!isPlausibleEmail(email)) { io.err('allow-signup needs a valid email address'); return 2; }
+      if (loadRegistrationMode() !== 'approval') { io.err('allow-signup is for SPINE_REGISTRATION=approval; with other modes it would do nothing'); return 2; }
+      if (!getMailer().enabled) { io.err('no mailer is set up, so nobody would confirm the address: use create-user, and give them the password yourself'); return 2; }
+      const daysFlag = flags.find(flag => flag.startsWith('--days='));
+      const days = daysFlag ? Number(daysFlag.split('=')[1]) : ALLOWANCE_DAYS;
+      if (!Number.isInteger(days) || days < 1 || days > ALLOWANCE_MAX_DAYS) { io.err(`--days must be a whole number from 1 to ${ALLOWANCE_MAX_DAYS}`); return 2; }
+      const account = await store.users.findByEmail(email);
+      if (account?.approved === 1) { io.err(`${email} has an account already`); return 1; }
+      if (account?.email_verified_at) { io.err(`${email} has confirmed the address and waits: approve-user lets them in`); return 1; }
+      const now = new Date();
+      await store.allowances.prune(now.toISOString());
+      if (!(await store.allowances.list(now.toISOString())).some(entry => entry.email.toLowerCase() === email) && (await store.allowances.count()) >= ALLOWANCE_CEILING) {
+        io.err(`the list holds ${ALLOWANCE_CEILING} addresses, as many as it may: remove some first`);
+        return 1;
+      }
+      const until = new Date(now.getTime() + days * 86_400_000).toISOString();
+      await store.allowances.allow(email, now.toISOString(), until);
+      io.out(`${email} may sign up until ${until.slice(0, 10)}: the account is ready once they confirm the address by the link Spine mails them`);
+      return 0;
+    }
+
+    case 'allowed-signups': {
+      const list = await store.allowances.list(new Date().toISOString());
+      for (const entry of list) io.out(`${entry.email}\t${entry.created_at.slice(0, 10)}\tuntil ${entry.until.slice(0, 10)}`);
+      io.err(`${list.length} address${list.length === 1 ? '' : 'es'}`);
+      return 0;
+    }
+
+    case 'allow-signup-remove': {
+      const email = normaliseEmail(positional[0] ?? '');
+      if (!(await store.allowances.remove(email))) { io.err(`${email} is not on the list`); return 1; }
+      io.out(`removed ${email}`);
       return 0;
     }
 
