@@ -47,6 +47,26 @@ describe('a file read from its pieces', () => {
 });
 
 describe('a scan opened from its pieces', () => {
+  it('shows a scan the clinic sent compressed (RLE Lossless), each slice the values it was stored with, and says it was not stored with loss', async () => {
+    const plain = await packScan(Array.from({ length: 6 }, (_, i) => dicomSlice(6 - i, 32)));
+    const packed = await packScan(Array.from({ length: 6 }, (_, i) => dicomSlice(6 - i, 32, { rle: true })));
+    const open = async (blob: Blob) => {
+      const bytes = await bytesOf(blob);
+      const scan = await openKeptScan({ id: 'kf-rle', size: bytes.length }, pieces(bytes, 16 * 1024).read, 16 * 1024);
+      if (!scan || scan === 'too_large') throw new Error('not opened');
+      return scan;
+    };
+    const [a, b] = [await open(plain.blob), await open(packed.blob)];
+    expect(b.count).toBe(6);
+    for (const k of [0, 3, 5]) {
+      const [x, y] = [await a.slice(k), await b.slice(k)];
+      if (!x.ok || !y.ok) throw new Error('a slice did not open');
+      expect(y.slice.lossy).toBe(false);
+      expect(Array.from(y.slice.pixels)).toEqual(Array.from(x.slice.pixels));
+      expect(y.slice.order).toBe(x.slice.order);
+    }
+  });
+
   it('shows a slice after reading the pieces that hold it and the index, not the whole scan', async () => {
     const { blob } = await packScan(Array.from({ length: 200 }, (_, i) => dicomSlice(200 - i, 32)));
     const bytes = await bytesOf(blob);
