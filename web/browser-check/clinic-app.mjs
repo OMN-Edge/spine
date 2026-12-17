@@ -498,7 +498,7 @@ try {
   const unboundVer = randomBytes(48).toString('base64url');
   const unboundChallenge = createHash('sha256').update(unboundVer).digest('base64url');
   const unbound = await pageSignIn({ prompt: 'unlock', page_key: to64(unboundPage.publicKey), code_challenge: unboundChallenge, page_key_sig: to64(s.crypto_sign_detached(s.from_string(`spine-page-key:v1\n${app.id}\n${BACK}\n${to64(unboundPage.publicKey)}\n${unboundChallenge}`), b64(keyFile.sign.private))) });
-  check(unbound.landed?.searchParams.get('error') === 'consent_required' && !unbound.seed, 'a page key the app signed for nobody in particular, as it would for anyone who opens its page, gets no key');
+  check(unbound.landed?.searchParams.get('error') === 'consent_required' && !unbound.landed?.searchParams.get('code'), 'a page key the app signed for nobody in particular, as it would for anyone who opens its page, gets no key');
   // The patient is counted for the app: on file (their care file) and treated this month (written to), on the developer's page.
   await dev.p.goto(`${base}/clinic-apps`); await dev.unlock(); await dev.go('/clinic-apps');
   await dev.press('What it used'); await wait(1500);
@@ -589,6 +589,25 @@ try {
   await pat.p.setRequestInterception(false);
   // She narrows what she allowed, on the window and without her email address: the next prompt=none for it is sent back to the window.
   // `prompt=consent` asks for the window in so many words: a request the approval already covers would otherwise be answered without it.
+  // A link for an appointment (docs/integrations.md, step 5): the patient lets the app ask for links, the app sends them to /app-link, and the link's address comes back sealed
+  // to the app's box key, which the patient's device checks is the one it pinned when they allowed the app.
+  await consentWith(pat, 'openid email visits links', 'st-links', { prompt: 'consent' });
+  const startsAt = new Date(Date.now() + 26 * 3600_000), endsAt = new Date(startsAt.getTime() + 3600_000);
+  const linkAsk = new URLSearchParams({ client_id: app.id, redirect_uri: BACK, starts_at: startsAt.toISOString(), ends_at: endsAt.toISOString(), state: 'st-link', note: 'Control' });
+  let linkBack = null;
+  const answerBack = r => { if (r.url().startsWith(BACK)) { r.respond({ status: 200, contentType: 'text/html', body: '<p>back at the app</p>' }).catch(() => undefined); return; } r.continue().catch(() => undefined); };
+  await pat.p.setRequestInterception(true);
+  pat.p.on('request', answerBack);
+  await pat.p.goto(`${base}/app-link?${linkAsk}`, { waitUntil: 'networkidle0' });
+  await pat.unlock();
+  await pat.go(`/app-link?${linkAsk}`);
+  const linkOffered = await pat.waitFor('Give the link', 15000);
+  if (linkOffered) await pat.press('Give the link');
+  for (let t = 0; t < 15000 && !linkBack; t += 250) { await wait(250); if (pat.p.url().startsWith(BACK)) linkBack = new URL(pat.p.url()); }
+  pat.p.off('request', answerBack);
+  await pat.p.setRequestInterception(false);
+  const linkHash = new URLSearchParams(linkBack?.hash.slice(1) ?? '');
+  check(linkOffered && /^[A-Za-z0-9_-]{60,}$/.test(linkHash.get('spine_link') ?? '') && linkHash.get('state') === 'st-link', 'a link for an appointment goes back to the app sealed to its pinned box key, after the #, with the state');
   await consentWith(pat, 'openid', 'st-narrow', { prompt: 'consent' });
   await pat.p.goto(base, { waitUntil: 'networkidle0' });
   const narrowed = await comeBack(pat.p, `${base}/connect-app?${ask()}`);
