@@ -96,7 +96,7 @@ export default function ConnectApp() {
     void api.apps.copyKey(app.id).then(r => appKeyState(unlocked, app, r.pin)).then(k => {
       if (!live) return;
       setKeyChanged(k.changed);
-      if (k.changed) changeShownFor.current = app.sign_key;
+      if (k.changed) changeShownFor.current = `${app.sign_key}.${app.box_key}`;
     }).catch(() => undefined);
     return () => { live = false; };
   }, [app, going]);
@@ -155,8 +155,9 @@ export default function ConnectApp() {
       // key that changed is said on the window before Allow goes on (`crypto/app-pin.ts`).
       const { version, pin } = await api.apps.copyKey(app.id);
       const known = await appKeyState(unlocked, app, pin);
-      if (known.changed && seenAtPress !== app.sign_key) {
-        changeShownFor.current = app.sign_key;
+      // Both keys: a swap of the box key alone asks again too.
+      if (known.changed && seenAtPress !== `${app.sign_key}.${app.box_key}`) {
+        changeShownFor.current = `${app.sign_key}.${app.box_key}`;
         setKeyChanged(true);
         setBusy(false);
         return;
@@ -195,13 +196,14 @@ export default function ConnectApp() {
       const sealed = await sealForApp(unlocked, app, payload);
       const { redirect } = await api.apps.consent({
         client_id: request.client_id, version: app.version, redirect_uri: request.redirect_uri, scope, state: request.state, nonce: request.nonce, code_challenge: request.code_challenge, code_challenge_method: 'S256',
-        sealed, ...(inbox ? { inbox } : {}), ...(doctor && withDoctor ? { practice: request.doctor! } : {}), ...(page ?? {}), copy_key_version: version, app_pin: await sealAppPin(unlocked, app.id, app.sign_key),
+        sealed, ...(inbox ? { inbox } : {}), ...(doctor && withDoctor ? { practice: request.doctor! } : {}), ...(page ?? {}), copy_key_version: version, app_pin: await sealAppPin(unlocked, app),
       });
-      rememberAppKey(unlocked, app.id, app.sign_key);
+      rememberAppKey(unlocked, app);
       window.location.assign(redirect);
     } catch (err) {
       // The app changed after this page showed it (its name, its addresses or its keys): it is shown again as it is now, and nothing was allowed.
-      if ((err as { code?: string }).code === 'changed') {
+      // Or the key for the copies moved on while the page was open (the person ended and approved the app again elsewhere): the same, look again and nothing was allowed.
+      if ((err as { code?: string }).code === 'changed' || (err as { code?: string }).code === 'copy_key_version') {
         try { setApp((await api.apps.forConsent(request.client_id, request.redirect_uri)).app); } catch { setApp(null); }
         setError(t('This app changed since the page opened. Look at it again: nothing was allowed yet.'));
         setBusy(false);

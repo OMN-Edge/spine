@@ -4,6 +4,7 @@ import { api, type AppForConsent, type AppGrant, type ClinicInbox } from '../api
 import { device } from '../core/client';
 import { vaultState } from '../crypto/vault-state';
 import { openInboxKey, sealReply } from '../crypto/inbox';
+import { pinnedKeysHold } from '../crypto/app-pin';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { action } from '../components/buttons';
@@ -59,6 +60,12 @@ export default function AppLink() {
     try {
       const key = await openInboxKey(unlocked, inbox.id, inbox.sealed_private_key);
       if (!key) throw new Error('the inbox does not open');
+      // The link's address goes sealed to the app's box key: only the one pinned when the person allowed the app (`crypto/app-pin.ts`), before any link is made.
+      if (!(await pinnedKeysHold(unlocked, app, (await api.apps.copyKey(app.id)).pin))) {
+        setError(t('{app} has changed its keys since you allowed it. Allow it again from the app before you give it a link.', { app: app.name }));
+        setBusy(false);
+        return;
+      }
       // The window as it is now, with the exact end the person was shown: a link given later does not last longer.
       const now = windowOf(request);
       const made = await api.share.create({ label: app.name, scope: 'all', expires_at: now.until.toISOString(), include_scans: true, require_approval: false, ...(now.opens ? { opens_at: now.opens.toISOString() } : {}) });

@@ -5,7 +5,7 @@ import { copyKeyFor, sealForApp } from './crypto/apps';
 import { requestOf } from './app-requests';
 import { rememberable } from './remembered';
 import { copyKeyParts, NotPinned, unlockable, unlockRedirect, type UnlockDeps } from './copy-key';
-import { appKeyState, pageKeyMessage, pageKeySigned, rememberAppKey, sealAppPin } from './crypto/app-pin';
+import { appKeyState, pageKeyMessage, pageKeySigned, pinnedKeysHold, rememberAppKey, sealAppPin } from './crypto/app-pin';
 
 /**
  * The key for a clinic app's copies of a patient's chart (docs/clinic-backbone.md, step 10; SECURITY.md M-62), played from the app's side: its page makes a key
@@ -113,7 +113,7 @@ describe('the key for an app’s copies of the chart', () => {
     const w = await appAndPage();
     const r = requestOf(`?response_type=code&client_id=${APP1}&redirect_uri=${encodeURIComponent(BACK)}&scope=openid&state=s-1&nonce=n-1&code_challenge=${CHALLENGE}&code_challenge_method=S256&prompt=unlock&page_key=${w.pageKey}&page_key_sig=${w.sign({ client_id: APP1, redirect_uri: BACK, code_challenge: CHALLENGE }, undefined, { public_key: (await copyKeyFor(sofia, APP1, 2)).publicKey, version: 2 })}`)!;
     const sent: Parameters<UnlockDeps['unlock']>[0][] = [];
-    const pin = await sealAppPin(sofia, APP1, w.app.sign_key);
+    const pin = await sealAppPin(sofia, { ...w.app, id: APP1, sign_key: w.app.sign_key });
     const to = await unlockRedirect(r, w.app, sofia, { copyKey: async () => ({ version: 2, pin }), unlock: async body => { sent.push(body); return { redirect: `${BACK}?code=c-1&state=s-1` }; } });
     expect(to).toBe(`${BACK}?code=c-1&state=s-1`);
     expect(sent[0]).toMatchObject({ client_id: APP1, redirect_uri: BACK, scope: ['openid'], state: 's-1', nonce: 'n-1', code_challenge: CHALLENGE, copy_key_version: 2 });
@@ -132,7 +132,7 @@ describe('the key for an app’s copies of the chart', () => {
     const ask = (sig: string, challenge = CHALLENGE) => requestOf(`?response_type=code&client_id=${APP1}&redirect_uri=${encodeURIComponent(BACK)}&scope=openid&code_challenge=${challenge}&code_challenge_method=S256&prompt=unlock&page_key=${w.pageKey}&page_key_sig=${sig}`)!;
     const mine = { public_key: (await copyKeyFor(sofia, APP1, 1)).publicKey, version: 1 };
     const signed = w.sign({ client_id: APP1, redirect_uri: BACK, code_challenge: CHALLENGE }, undefined, mine);
-    const pinOf = (key: string, who = sofia) => sealAppPin(who, APP1, key);
+    const pinOf = (key: string, who = sofia) => sealAppPin(who, { ...w.app, id: APP1, sign_key: key });
     const go = (r: ReturnType<typeof ask>, pin: string | null, app = w.app) => unlockRedirect(r, app, sofia, { copyKey: async () => ({ version: 1, pin }), unlock: async () => ({ redirect: `${BACK}?code=c` }) });
     expect(await go(ask(signed), await pinOf(w.app.sign_key))).toBe(`${BACK}?code=c`);
     // No pin (an approval from before, or one the server dropped), a pin of another key, a pin another account made: the window decides.
@@ -140,6 +140,8 @@ describe('the key for an app’s copies of the chart', () => {
     const other = toB64(w.s, w.otherSign.publicKey);
     await expect(go(ask(signed), await pinOf(other))).rejects.toBeInstanceOf(NotPinned);
     await expect(go(ask(signed), await pinOf(w.app.sign_key, await account()))).rejects.toBeInstanceOf(NotPinned);
+    // The server shows another box key for the app than the one pinned (to read what the device seals to it): refused, with the right signing key and signature.
+    await expect(go(ask(signed), await pinOf(w.app.sign_key), { ...w.app, box_key: toB64(w.s, w.other.publicKey) })).rejects.toBeInstanceOf(NotPinned);
     // The server shows another key for the app than the one pinned, and that key signed: refused.
     await expect(go(ask(w.sign({ client_id: APP1, redirect_uri: BACK, code_challenge: CHALLENGE }, w.otherSign.privateKey)), await pinOf(w.app.sign_key), { ...w.app, sign_key: other })).rejects.toBeInstanceOf(NotPinned);
     // A page key signed by another key, or for another sign-in.
@@ -158,11 +160,14 @@ describe('the key for an app’s copies of the chart', () => {
     const w = await appAndPage();
     const other = toB64(w.s, w.otherSign.publicKey);
     expect(await appKeyState(sofia, w.app, null)).toEqual({ pinned: null, known: false, changed: false });
-    expect(await appKeyState(sofia, w.app, await sealAppPin(sofia, APP1, w.app.sign_key))).toEqual({ pinned: w.app.sign_key, known: true, changed: false });
-    expect((await appKeyState(sofia, w.app, await sealAppPin(sofia, APP1, other))).changed).toBe(true);
-    expect((await appKeyState(sofia, w.app, await sealAppPin(await account(), APP1, w.app.sign_key))).changed).toBe(true);
+    expect(await appKeyState(sofia, w.app, await sealAppPin(sofia, { ...w.app, id: APP1, sign_key: w.app.sign_key }))).toEqual({ pinned: w.app.sign_key, known: true, changed: false });
+    expect((await appKeyState(sofia, w.app, await sealAppPin(sofia, { ...w.app, id: APP1, sign_key: other }))).changed).toBe(true);
+    expect((await appKeyState(sofia, w.app, await sealAppPin(await account(), { ...w.app, id: APP1, sign_key: w.app.sign_key }))).changed).toBe(true);
+    // The box key, which the device seals the person's name, health summary and key for the copies to, is pinned with it: another one shown is a changed key.
+    const otherBox = toB64(w.s, w.other.publicKey);
+    expect((await appKeyState(sofia, { ...w.app, box_key: otherBox }, await sealAppPin(sofia, w.app))).changed).toBe(true);
     // A pin made for another app does not stand for this one.
-    expect((await appKeyState(sofia, w.app, await sealAppPin(sofia, APP2, w.app.sign_key))).changed).toBe(true);
+    expect((await appKeyState(sofia, w.app, await sealAppPin(sofia, { ...w.app, id: APP2, sign_key: w.app.sign_key }))).changed).toBe(true);
     expect(await pageKeySigned({ client_id: APP1, redirect_uri: BACK, code_challenge: CHALLENGE, page_key: w.pageKey, page_key_sig: w.sign({ client_id: APP1, redirect_uri: BACK, code_challenge: CHALLENGE }) }, w.app.sign_key)).toBe(true);
     expect(await pageKeySigned({ client_id: APP1, redirect_uri: `${BACK}/x`, code_challenge: CHALLENGE, page_key: w.pageKey, page_key_sig: w.sign({ client_id: APP1, redirect_uri: BACK, code_challenge: CHALLENGE }) }, w.app.sign_key)).toBe(false);
   });
@@ -175,14 +180,24 @@ describe('the key for an app’s copies of the chart', () => {
       const sofia = await account();
       const w = await appAndPage();
       const older = toB64(w.s, w.otherSign.publicKey);
-      rememberAppKey(sofia, APP1, w.app.sign_key);
-      expect(await appKeyState(sofia, w.app, await sealAppPin(sofia, APP1, w.app.sign_key))).toEqual({ pinned: w.app.sign_key, known: true, changed: false });
+      rememberAppKey(sofia, w.app);
+      expect(await appKeyState(sofia, w.app, await sealAppPin(sofia, { ...w.app, id: APP1, sign_key: w.app.sign_key }))).toEqual({ pinned: w.app.sign_key, known: true, changed: false });
       // The server puts back the pin of the key the app had before, and shows that key: this browser remembers the newer one.
-      expect((await appKeyState(sofia, { ...w.app, sign_key: older }, await sealAppPin(sofia, APP1, older))).changed).toBe(true);
+      expect((await appKeyState(sofia, { ...w.app, sign_key: older }, await sealAppPin(sofia, { ...w.app, id: APP1, sign_key: older }))).changed).toBe(true);
       // The server drops the pin and shows another key: known here, so changed, and no unbound page key is taken.
       expect(await appKeyState(sofia, { ...w.app, sign_key: older }, null)).toEqual({ pinned: null, known: true, changed: true });
     } finally {
       (globalThis as { localStorage?: unknown }).localStorage = was;
     }
+  });
+
+  it('lets an appointment link go only to the keys the person approved, both pinned and unchanged', async () => {
+    const sofia = await account();
+    const w = await appAndPage();
+    const pin = await sealAppPin(sofia, w.app);
+    expect(await pinnedKeysHold(sofia, w.app, pin)).toBe(true);
+    expect(await pinnedKeysHold(sofia, { ...w.app, box_key: toB64(w.s, w.other.publicKey) }, pin)).toBe(false);
+    expect(await pinnedKeysHold(sofia, { ...w.app, sign_key: toB64(w.s, w.otherSign.publicKey) }, pin)).toBe(false);
+    expect(await pinnedKeysHold(sofia, w.app, null)).toBe(false);
   });
 });
