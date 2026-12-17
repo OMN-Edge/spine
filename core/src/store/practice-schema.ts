@@ -206,8 +206,6 @@ CREATE TABLE IF NOT EXISTS clinic_apps (
   sealed_keys TEXT,
   -- Counted up each time what a person approves changes (its name, contact, return addresses or keys): an approval of an earlier one needs the window again (M-61).
   version INTEGER NOT NULL DEFAULT 0,
-  -- The addresses its server asks for patients' key shares from, as a JSON list (docs/clinic-backbone.md, step 11): none, any address.
-  share_from TEXT NOT NULL DEFAULT '[]',
   state TEXT NOT NULL DEFAULT 'review',
   review_note TEXT,
   reviewed_by TEXT,
@@ -232,6 +230,9 @@ CREATE TABLE IF NOT EXISTS app_grants (
   ended_at TEXT,
   -- The app's version the person last approved in the window: one of an earlier version does not stand for the app as it is now. Null: before this was kept.
   approved_version INTEGER,
+  -- Which of this person's keys for the app's copies of their chart is current (docs/clinic-backbone.md, step 10): their device makes it from their
+  -- account key and this number, and approving the app again after ending it counts it up, so a key that leaked opens nothing sealed after.
+  copy_key_version INTEGER NOT NULL DEFAULT 1,
   UNIQUE (user_id, app_id)
 );
 CREATE INDEX IF NOT EXISTS idx_app_grants_app ON app_grants(app_id);
@@ -247,6 +248,8 @@ CREATE TABLE IF NOT EXISTS oauth_codes (
   nonce TEXT,
   scopes TEXT NOT NULL,
   sealed TEXT,
+  -- The key for the app's copies of the person's chart, sealed by their device to a key the app's page made for this sign-in: only that page opens it.
+  page_sealed TEXT,
   expires_at TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
@@ -320,9 +323,8 @@ export const PRACTICE_ERASE = [
   // The account's own log of what apps did, and every row of the apps it registered (the "ended" rows kept without an account for others' apps stay).
   'DELETE FROM app_events WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
   'DELETE FROM app_grants WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
-  // The drop-box sessions its apps' servers opened, and Spine's halves of their patients' keys: what was sealed to those keys cannot be opened again.
+  // The drop-box sessions its apps' servers opened.
   'DELETE FROM backbone_deposit_sessions WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
-  'DELETE FROM backbone_key_shares WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
   'DELETE FROM clinic_apps WHERE user_id = $1',
   'DELETE FROM inbox_studies WHERE user_id = $1',
   'DELETE FROM clinic_replies WHERE user_id = $1',

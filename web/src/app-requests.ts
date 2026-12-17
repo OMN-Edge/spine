@@ -1,12 +1,12 @@
 import { APP_SCOPES, type AppScope } from './api/apps';
-import { isChallenge } from './crypto/apps';
+import { isChallenge, isPageKey } from './crypto/apps';
 
 /**
  * What a clinic's app asks in the address it sends a person to (docs/integrations.md, SECURITY.md **M-61**): signing in (`/connect-app`, OAuth 2.0 with
  * PKCE) and a link for an appointment (`/app-link`). Read here, checked, and nothing else taken from it; where the person goes back to is always an
  * address the server says the app registered.
  */
-export interface Request { client_id: string; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; doctor: string | null; /** What the app asked for in `prompt` (`login`, `consent`: show the window), if anything. */ prompt?: string }
+export interface Request { client_id: string; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; doctor: string | null; /** What the app asked for in `prompt` (`login`, `consent`: show the window; `unlock`: the key for its copies alone), if anything. */ prompt?: string; /** The key the app's page made for this sign-in, to seal the key for its copies of the chart to (docs/clinic-backbone.md, step 10). */ page_key?: string }
 
 /** The app's request, from the address: null when it is not one this page can answer. */
 export function requestOf(search: string): Request | null {
@@ -16,7 +16,9 @@ export function requestOf(search: string): Request | null {
   if (q.get('response_type') !== 'code' || !client || !back || !isChallenge(challenge) || q.get('code_challenge_method') !== 'S256') return null;
   if (!scope.includes('openid') || scope.some(s => !(APP_SCOPES as readonly string[]).includes(s))) return null;
   const doctor = q.get('spine_doctor');
-  return { client_id: client, redirect_uri: back, scope: [...new Set(scope)] as AppScope[], state: q.get('state') ?? undefined, nonce: q.get('nonce') ?? undefined, code_challenge: challenge, prompt: q.get('prompt') || undefined, doctor: doctor && /^[a-z0-9]{10}$/.test(doctor) ? doctor : null };
+  const pageKey = q.get('page_key');
+  if (pageKey !== null && !isPageKey(pageKey)) return null;
+  return { client_id: client, redirect_uri: back, scope: [...new Set(scope)] as AppScope[], state: q.get('state') ?? undefined, nonce: q.get('nonce') ?? undefined, code_challenge: challenge, prompt: q.get('prompt') || undefined, ...(pageKey ? { page_key: pageKey } : {}), doctor: doctor && /^[a-z0-9]{10}$/.test(doctor) ? doctor : null };
 }
 
 /** Whether the app asked to be answered with no window: `prompt` holds `none` (OpenID Connect Core 3.1.2.1). What else is wrong with the request is the server's to say. */
@@ -34,9 +36,12 @@ export function silentBody(search: string): Record<string, string> {
 }
 
 /** The address to send the person back to when they say no (RFC 6749 §4.1.2.1), with the issuer, as a yes has (RFC 9207). */
-export function refusalTo(r: Request, issuer: string): string {
+export const refusalTo = (r: Request, issuer: string): string => errorTo(r, issuer, 'access_denied');
+
+/** The address to send the person back to with an error (RFC 6749 §4.1.2.1): `access_denied` when they said no, another when the request cannot be answered as asked. */
+export function errorTo(r: Request, issuer: string, error: string): string {
   const back = new URL(r.redirect_uri);
-  back.searchParams.set('error', 'access_denied');
+  back.searchParams.set('error', error);
   if (r.state !== undefined) back.searchParams.set('state', r.state);
   back.searchParams.set('iss', issuer);
   return back.toString();

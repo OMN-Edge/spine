@@ -16,7 +16,6 @@ const INTEGRATIONS = 'integrations';
 const BACKBONE = 'clinic-backbone';
 const DEPOSITS = `${BACKBONE}#9-deposits-from-patients`;
 const COPIES = `${BACKBONE}#10-a-patients-copy`;
-const KEY_SHARES = `${BACKBONE}#11-patients-who-sign-in-without-a-key-of-their-own`;
 const clinic = id('id', 'The clinic’s id.');
 /** A write an app may send again: with the same key it answers the first, and stores nothing twice (`server/src/idempotency.ts`). */
 const retryKey: Param = { name: 'Idempotency-Key', in: 'header', required: false, description: 'Optional, and advised: 1 to 128 of `A-Za-z0-9_-`, new for each write. Sent again with the same key (an answer lost), the write answers what the first made, with `Idempotent-Replayed: true`, and stores nothing twice, for a day (a write whose instance stopped before its answer was written down is freed after ten minutes, and may then be kept again); the same key with another request answers `409 idempotency_mismatch`, and while the first is still being made `409 idempotency_in_progress`. A refusal is not kept.', schema: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,128}$' } };
@@ -35,10 +34,12 @@ export const OPERATIONS: Op[] = [
       { name: 'code_challenge', in: 'query', required: true, description: 'PKCE challenge.' },
       { name: 'code_challenge_method', in: 'query', required: true, description: '`S256`.' },
       { name: 'spine_doctor', in: 'query', description: 'Optional: a practice’s address, to offer the patient a tick to connect with that doctor.' },
+      { name: 'page_key', in: 'query', description: 'Optional, for an app with a secret: the public half of a key pair the app’s page made for this sign-in (32 bytes, base64url). The patient’s device seals the key for the app’s copies of their chart to it (`spine_page_sealed`), and tells the app its public half in `spine_sealed` (`copy_key`).' },
+      { name: 'prompt', in: 'query', description: 'Optional: `none` (no window, `openid` and `email` only), `login` or `consent` (the window), or `unlock` (with `page_key`: the key for the patient’s copies alone, with no window, within an approval that stands).' },
     ] },
   { method: 'post', path: '/api/oauth/token', tag: 'Sign in with Spine', summary: 'Exchanges a code (once, within two minutes) for an ID token, an access token and what the person’s device sealed to the app.', guide: `${INTEGRATIONS}#2-signing-a-person-in`,
     body: { type: 'application/x-www-form-urlencoded', schema: obj({ grant_type: str('`authorization_code`'), code: str(), client_id: str(), redirect_uri: str(), code_verifier: str('The PKCE verifier.'), client_secret: str('For an app registered with one.') }, ['grant_type', 'code', 'client_id', 'redirect_uri', 'code_verifier']) },
-    ok: '`{ access_token, token_type, expires_in, scope, id_token, spine_sealed }`.', errors: { 400: '`invalid_request`, `invalid_grant` (the code is spent either way), `unsupported_grant_type`.', 401: '`invalid_client`: no such open app, or the wrong secret.' } },
+    ok: '`{ access_token, token_type, expires_in, scope, id_token, spine_sealed, spine_page_sealed }`: `spine_page_sealed` is the key for the patient’s copies, sealed to the page’s key, for the app’s server to pass to its page unopened; null when the request carried no `page_key`.', errors: { 400: '`invalid_request`, `invalid_grant` (the code is spent either way), `unsupported_grant_type`.', 401: '`invalid_client`: no such open app, or the wrong secret.' } },
   { method: 'get', path: '/api/oauth/userinfo', tag: 'Sign in with Spine', auth: 'access_token', summary: 'Who signed in: `sub`, and the email when it was allowed.', guide: `${INTEGRATIONS}#2-signing-a-person-in`, ok: '`{ sub, email?, email_verified? }`.', errors: { 401: 'The token is not good, or the person ended what they allowed.' } },
   { method: 'get', path: '/api/oauth/jwks', tag: 'Sign in with Spine', summary: 'The key the ID tokens are signed with (Ed25519, EdDSA).', guide: `${INTEGRATIONS}#2-signing-a-person-in`, ok: '`{ keys: [<JWK>] }`.' },
   { method: 'get', path: '/app-link', tag: 'Visits and links', summary: 'A page the person is sent to when they book, to give a link to their records for the appointment.', guide: `${INTEGRATIONS}#5-a-link-for-an-appointment-when-it-is-booked`, ok: 'A page; the person comes back to `redirect_uri` with `#spine_link=<reply>&state=…`.',
@@ -173,13 +174,6 @@ export const OPERATIONS: Op[] = [
     ok: '`{ current, versions: [ { id, size, created_at } ] }`.', errors: { 404: '`not_found`.', 429: '`rate_limited`.' } },
   { method: 'get', path: '/api/backbone/copies/{copy}/versions/{version}', tag: 'Clinic backbone', summary: 'One version of the copy, by its id.', guide: COPIES, params: [{ name: 'copy', in: 'path', required: true, description: 'The copy’s id.' }, id('version', 'The version’s id.')],
     ok: 'The sealed bytes (`application/octet-stream`), with `X-Copy-Version`.', errors: { 404: '`not_found`: no such version of this copy.', 429: '`rate_limited`.' } },
-
-  // ---- Spine's half of a patient's key, for patients who sign in without a key of their own (docs/clinic-backbone.md, step 11) ----
-  { method: 'post', path: '/api/backbone/key-shares', tag: 'Clinic backbone', auth: 'app_assertion', summary: 'Spine’s half of a patient’s key, kept under a label the app made up (from its own secret, so it names nobody), made the first time it is asked for. Only the app’s server asks, at each of a patient’s sign-ins; at most 120 a minute and 2,000 an hour for an app, and counted by month where its builder reads what it used.', guide: KEY_SHARES,
-    body: { type: 'application/json', schema: obj({ label: { type: 'string', pattern: '^[A-Za-z0-9_-]{16,128}$', description: 'The app’s label for the patient’s key.' } }) },
-    ok: '`{ share, made }`: `share` is 32 bytes (base64url), the same each time for the label; `made` is true the first time.', errors: { 400: '`invalid`: the label.', 401: '`invalid_client`, as for the feed.', 403: '`address`: not from an address the app named for its server.', 429: '`rate_limited`: past the app’s pace (`Retry-After`).' } },
-  { method: 'post', path: '/api/backbone/key-shares/forget', tag: 'Clinic backbone', auth: 'app_assertion', summary: 'Removes the share under a label: whatever was sealed to the key it made cannot be opened again, by anyone (a patient erased, a key changed).', guide: KEY_SHARES,
-    body: { type: 'application/json', schema: obj({ label: str('The label the share was made under.') }) }, ok: '`{ forgotten }`: false when there was none.', errors: { 400: '`invalid`.', 401: '`invalid_client`.', 403: '`address`.' } },
 
   // ---- For developers ----
   { method: 'get', path: '/api/openapi.json', tag: 'For developers', summary: 'This description.', guide: `${INTEGRATIONS}#for-developers`, ok: 'OpenAPI 3.1.' },

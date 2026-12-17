@@ -20,13 +20,11 @@ export interface ClinicApp {
   state: 'review' | 'open' | 'declined'; review_note: string | null; created_at: string; updated_at: string;
   /** When its keys were last replaced, and when a person last looked at it; whether a sealed copy of its key file is kept. */
   keys_changed_at: string | null; reviewed_at: string | null; has_sealed_keys: boolean;
-  /** The addresses its server asks for patients' key shares from; empty, any address. */
-  share_from: string[];
 }
 export type ClinicAppFields = Pick<ClinicApp, 'name' | 'contact' | 'redirect_uris' | 'sign_key' | 'box_key'>;
 export type ClinicAppDetails = Pick<ClinicApp, 'name' | 'contact' | 'redirect_uris'>;
 /** What an app used, month by month, and holds now (the server's `apps/usage.ts`), for billing it later. */
-export const APP_METRICS = ['sign_ins', 'people', 'deliveries', 'delivery_bytes', 'records_written', 'bytes_written', 'records_read', 'bytes_read', 'key_shares'] as const;
+export const APP_METRICS = ['sign_ins', 'people', 'deliveries', 'delivery_bytes', 'records_written', 'bytes_written', 'records_read', 'bytes_read'] as const;
 export type AppMetric = typeof APP_METRICS[number];
 export interface AppUsage { months: Array<{ month: string; amounts: Partial<Record<AppMetric, number>> }>; now: { connected: number; clinics: number; stored_bytes: number; patients: number; treated: number } }
 export type GuideName = 'integrations' | 'clinic-backbone';
@@ -36,8 +34,13 @@ export const appsApi = {
   apps: {
     /** An open app, by its id, for a return address it registered; 404 otherwise. */
     forConsent: (id: string, redirectUri: string) => req<{ app: AppForConsent }>(`${path`/api/oauth/apps/${id}`}?${new URLSearchParams({ redirect_uri: redirectUri })}`),
-    consent: (body: { client_id: string; version: number; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; code_challenge_method: 'S256'; sealed: string | null; inbox?: ConsentInbox; practice?: string }) =>
+    consent: (body: { client_id: string; version: number; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; code_challenge_method: 'S256'; sealed: string | null; inbox?: ConsentInbox; practice?: string; page_sealed?: string; copy_key_version?: number }) =>
       post<{ redirect: string }>('/api/oauth/consent', body),
+    /** Which key for this app's copies of the chart the device makes now (the server counts the versions). */
+    copyKeyVersion: (id: string) => req<{ version: number }>(path`/api/oauth/apps/${id}/copy-key`),
+    /** The key for the app's copies alone, within an approval that stands: where to go back to, with a code or an error (`prompt=unlock`, or a returning person whose app's page asked for it). */
+    unlock: (body: { client_id: string; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; code_challenge_method: 'S256'; sealed: string; page_sealed: string; copy_key_version: number }) =>
+      post<{ redirect: string }>('/api/oauth/unlock', body),
     /** The same request the app sent, asked to be answered with no window (`prompt=none`): where to go back to, with a code or an error. 404 when the app or the address is not one Spine knows. */
     silent: (body: Record<string, string>) => post<{ redirect: string }>('/api/oauth/silent', body),
     grants: () => req<{ grants: AppGrant[] }>('/api/app-grants'),
@@ -49,7 +52,6 @@ export const appsApi = {
     register: (fields: ClinicAppFields & { confidential: boolean }) => post<{ app: ClinicApp; client_secret: string | null }>('/api/clinic-apps', fields),
     change: (id: string, fields: ClinicAppDetails) => put<{ app: ClinicApp }>(path`/api/clinic-apps/${id}`, fields),
     replaceKeys: (id: string, keys: Pick<ClinicApp, 'sign_key' | 'box_key'>) => put<{ app: ClinicApp }>(path`/api/clinic-apps/${id}/keys`, keys),
-    shareFrom: (id: string, addresses: string[]) => put<{ app: ClinicApp }>(path`/api/clinic-apps/${id}/share-from`, { addresses }),
     keepSealedKeys: (id: string, sealed: string | null) => put<{ ok: boolean }>(path`/api/clinic-apps/${id}/sealed-keys`, { sealed }),
     sealedKeys: (id: string) => req<{ sealed: string }>(path`/api/clinic-apps/${id}/sealed-keys`),
     newSecret: (id: string) => post<{ client_secret: string }>(path`/api/clinic-apps/${id}/secret`, {}),

@@ -5,7 +5,6 @@ import { publicUrl } from 'spine-core/config.js';
 import { backboneDepositLimits, backboneStateBytes, type DepositLimits } from '../config.js';
 import { depositRoutes } from './deposits.js';
 import { copyRoutes } from './patient-copies.js';
-import { keyShareRoutes } from './key-shares.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import type { BackboneAccess, BackboneClinic, BackboneFile, BackboneMember, BackboneRecord, BackboneRole, BackboneUpload } from 'spine-core/store/types.js';
 import { hashOf, signerFrom } from '../apps/tokens.js';
@@ -796,9 +795,8 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   // ---- Deposits: files a patient sends to the clinic's drop box, which a person of the clinic accepts or rejects (docs/clinic-backbone.md, "Deposits from patients") ----
   await depositRoutes(app, { store, maxBytes, limits: { ...backboneDepositLimits(), ...opts.deposits }, member, refuse, log, accessTo, mayWrite, sendObject, session });
 
-  // ---- A patient's copy of a care file, read by its id alone; Spine's halves of patients' keys (docs/clinic-backbone.md) ----
+  // ---- A patient's copy of a care file, read by its id alone (docs/clinic-backbone.md, step 10) ----
   await copyRoutes(app, { maxBytes: stateBytes, clinicBytes: maxBytes, session, member, refuse, log, accessTo });
-  await keyShareRoutes(app);
 
   // ---- The log: who opened or wrote what, for the clinic's owner and admins ----
 

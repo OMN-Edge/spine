@@ -64,9 +64,10 @@ const IN_PLACE: InPlace[] = [
   ['source_files', 'received_at', 'TEXT'],
   // How many times an app changed what a person approves, and which of those each person approved (SECURITY.md M-61): none before.
   ['clinic_apps', 'version', 'INTEGER NOT NULL DEFAULT 0'],
-  // The addresses an app's server asks for patients' key shares from (docs/clinic-backbone.md, step 11): none before, any address.
-  ['clinic_apps', 'share_from', "TEXT NOT NULL DEFAULT '[]'"],
   ['app_grants', 'approved_version', 'INTEGER'],
+  // A person's key for an app's copies of their chart, made on their device (docs/clinic-backbone.md, step 10): every approval before is at the first.
+  ['app_grants', 'copy_key_version', 'INTEGER NOT NULL DEFAULT 1'],
+  ['oauth_codes', 'page_sealed', 'TEXT'],
   // What an app's event adds to its kind (a study, a reason, a count; docs/integrations.md, "What happened"): events from before have none.
   ['app_events', 'detail', 'TEXT'],
   // When a window for sending the whole of a patient's history, which the patient opened under Account, ends (docs/integrations.md, "Sending a history"): none opened before.
@@ -198,6 +199,11 @@ function addColumnsInPlace(db: Database): void {
       for (const column of ['user_id', 'grant_id', 'sub']) db.exec(`ALTER TABLE backbone_deposits DROP COLUMN ${column}`);
     })();
   }
+
+  // Patients' keys are no longer made on an app's server from a half Spine kept: the halves, the addresses an app asked for them from and their count go.
+  if (columns('clinic_apps').includes('share_from')) db.exec('ALTER TABLE clinic_apps DROP COLUMN share_from');
+  db.exec('DROP TABLE IF EXISTS backbone_key_shares');
+  if (columns('app_usage').length > 0) db.exec("DELETE FROM app_usage WHERE metric = 'key_shares'");
 
   // No clinic opens every file to every member any more: one that had chosen it keeps the default, and makes its patients' care files from now on.
   if (columns('backbone_clinics').length > 0) db.exec("UPDATE backbone_clinics SET access = 'care_team_and_admins' WHERE access = 'everyone'");

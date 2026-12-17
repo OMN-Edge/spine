@@ -3,7 +3,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  backboneCall, deleteFile, listCopies, makeCopy, newCareFile, newClinic, openCopy, openRecord, patientHalf, patientKeyPair, patientLabel, patientSeed, readCopy, recordReader,
+  backboneCall, deleteFile, listCopies, makeCopy, newCareFile, newClinic, openCopy, openRecord, patientKeyPair, readCopy, recordReader,
   saveCopy, sealCopy, sealRecord, sealedSize, sendPieces, spineApp, studySource, toB64, type AppConfig, type BackboneAt, type SpineApp,
 } from '@omn-edge/spine-client';
 import { resolveDataDir } from 'spine-core/config.js';
@@ -184,15 +184,9 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     await expect(spine.depositSession('no-such-clinic')).rejects.toMatchObject({ status: 404 });
   });
 
-  it('makes a patient\'s key from the app\'s half and Spine\'s, seals their copy of a care file to it, and the patient\'s browser reads and opens it with no session until the file is deleted', async () => {
-    // The app's server, at the patient's sign-in: its half from its root, Spine's half under the label, the same key every time.
-    const root = new Uint8Array(32).fill(11);
-    const label = patientLabel(s, root, 1, 'patient-0042');
-    const first = await spine.keyShare(label);
-    expect(first.made).toBe(true);
-    const again = await spine.keyShare(label);
-    expect(again).toEqual({ share: first.share, made: false });
-    const patient = patientKeyPair(s, patientSeed(s, patientHalf(s, root, 1, 'patient-0042'), again.share));
+  it('seals a patient\'s copy of a care file to the key their device made, and the app\'s page opens it with no session until the file is deleted', async () => {
+    // The seed the patient's device sealed to the app's page at sign-in (docs/clinic-backbone.md, step 10): the page holds it, the app's server never does.
+    const patient = patientKeyPair(s, s.randombytes_buf(32));
     // The care team writes the patient's copy, sealed to the public half the app gave them.
     const care = newCareFile(s, [ownerId], [{ id: ownerId, public_key: clinic.me.publicKey }], clinic.recovery.publicKey);
     const filed = await backboneCall<{ file: { file_id: string } }>(at, 'POST', `/clinics/${clinicId}/files`, care.body);
@@ -217,8 +211,5 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     expect(gone.status, JSON.stringify(gone.body)).toBe(200);
     await expect(readCopy(reader, copy)).rejects.toMatchObject({ status: 404 });
     expect((await makeCopy(at, clinicId, file, sealCopy(s, patient.publicKey, { clinic: clinicId, file }, { chart: 'late' }))).body.code).toBe('deleted');
-    // Forgetting Spine's half: the next ask makes another, so the key it made is gone for good.
-    expect(await spine.forgetKeyShare(label)).toBe(true);
-    expect((await spine.keyShare(label)).share).not.toBe(first.share);
   });
 });
