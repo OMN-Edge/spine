@@ -12,7 +12,7 @@ import { billing } from './billing/client.js';
 import { subscriptionOf } from './billing/subscription.js';
 import { ALLOWANCE_CEILING, ALLOWANCE_DAYS, ALLOWANCE_MAX_DAYS, RESET_TTL_MS, accountDeletedMail, approvedMail, deleteAccount, describeAccount, issueUserToken, resetLink, signInLink } from './identity/index.js';
 import { getMailer } from './mail/index.js';
-import { loadRegistrationMode } from './config.js';
+import { adminEmails, loadRegistrationMode } from './config.js';
 
 import { claimWelcome } from './lifecycle.js';
 import { useAccountsStore } from './store.js';
@@ -285,6 +285,7 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       if (!isPlausibleEmail(email)) { io.err('allow-signup needs a valid email address'); return 2; }
       if (loadRegistrationMode() !== 'approval') { io.err('allow-signup is for SPINE_REGISTRATION=approval; with other modes it would do nothing'); return 2; }
       if (!getMailer().enabled) { io.err('no mailer is set up, so nobody would confirm the address: use create-user, and give them the password yourself'); return 2; }
+      if (adminEmails().has(email)) { io.err(`${email} is an administrator's address (SPINE_ADMIN_EMAILS): approve it with approve-user once it has confirmed the address and you know whose it is`); return 2; }
       const daysFlag = flags.find(flag => flag.startsWith('--days='));
       const days = daysFlag ? Number(daysFlag.split('=')[1]) : ALLOWANCE_DAYS;
       if (!Number.isInteger(days) || days < 1 || days > ALLOWANCE_MAX_DAYS) { io.err(`--days must be a whole number from 1 to ${ALLOWANCE_MAX_DAYS}`); return 2; }

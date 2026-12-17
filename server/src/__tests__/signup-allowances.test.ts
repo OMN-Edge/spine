@@ -105,6 +105,15 @@ describe('an address allowed before it signs up', () => {
     expect(lines.join('\n')).toContain('approve-user');
   });
 
+  it('refuses an administrator’s address, which is approved by hand once it is confirmed (S-138)', async () => {
+    vi.stubEnv('SPINE_ADMIN_EMAILS', 'boss@example.com');
+    expect(await runCli(['allow-signup', 'boss@example.com'], io)).toBe(2);
+    // Put on the list some other way, it still does not approve the account.
+    await getAccountsStore().allowances.allow('boss@example.com', new Date().toISOString(), new Date(Date.now() + 86_400_000).toISOString());
+    await register('boss@example.com');
+    expect((await post('/api/auth/verify', { token: await linkTo('boss@example.com') })).json()).toEqual({ ok: true, waiting: true });
+  });
+
   it('checks the days, holds at most 500 addresses, and the hourly work removes those that ended', async () => {
     expect(await runCli(['allow-signup', 'ana@example.com', '--days=91'], io)).toBe(2);
     expect(await runCli(['allow-signup', 'ana@example.com', '--days=0'], io)).toBe(2);
