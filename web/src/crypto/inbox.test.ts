@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createAccountKeys } from './keys';
 import { sodium, toB64, fromB64 } from './sodium';
-import { fileOf, newInbox, openDelivery, openInboxKey, pinAppKey, recordFile, sealReply, visitItems, CERTIFICATE_SKEW_MS, type Envelope, type InboxCode, type Signed } from './inbox';
+import { fileOf, newInbox, openDelivery, openInboxKey, pinAppKey, recordFile, sealReply, sealToClinic, visitItems, CERTIFICATE_SKEW_MS, type Envelope, type InboxCode, type Signed } from './inbox';
 import { sealForApp } from './apps';
 
 /**
@@ -154,6 +154,36 @@ describe('a clinic’s inbox', () => {
     const key = await openInboxKey(sofia, inbox.id, inbox.sealedPrivateKey);
     const reply = await sealReply(key!, clinic.clinic.box_key, { v: 1, kind: 'link', address: 'https://spine.test/share/abc#key', until: '2026-12-09T12:00:00.000Z' });
     expect(clinic.read(inbox.code, reply)).toEqual({ v: 1, kind: 'link', address: 'https://spine.test/share/abc#key', until: '2026-12-09T12:00:00.000Z' });
+  });
+
+  it('seals an app’s link to the clinic’s drop box: the app opens the box and finds no address, the drop box’s key opens it (M-61)', async () => {
+    const s = await sodium();
+    const sofia = await account();
+    const inbox = await newInbox(sofia, 'https://spine.test');
+    const app = await clinicApp('Aplicația Exemplu');
+    const key = await openInboxKey(sofia, inbox.id, inbox.sealedPrivateKey);
+    const dropbox = s.crypto_box_keypair();
+    const address = 'https://spine.test/share/abc#key';
+    const sealedAddress = await sealToClinic(address, toB64(s, dropbox.publicKey));
+    const reply = await sealReply(key!, app.clinic.box_key, { v: 2, kind: 'link', clinic: 'clinic-0123456789ab', dropbox_version: 3, sealed_address: sealedAddress, until: '2026-12-17T13:00:00.000Z', opens: '2026-12-17T08:00:00.000Z', appointment: '2026-12-17T10:00:00.000Z' });
+    const opened = app.read(inbox.code, reply) as Record<string, unknown>;
+    expect(opened).toMatchObject({ v: 2, kind: 'link', clinic: 'clinic-0123456789ab', dropbox_version: 3 });
+    expect(JSON.stringify(opened)).not.toContain('/share/');
+    expect(s.to_string(s.crypto_box_seal_open(fromB64(s, opened.sealed_address as string), dropbox.publicKey, dropbox.privateKey))).toBe(address);
+    // Another key, the app's own among them, opens nothing.
+    const other = s.crypto_box_keypair();
+    expect(() => s.crypto_box_seal_open(fromB64(s, opened.sealed_address as string), other.publicKey, other.privateKey)).toThrow();
+  });
+
+  it('reads the clinic a request for a link names, and refuses one that is not an id', async () => {
+    const sofia = await account();
+    const inbox = await newInbox(sofia, 'https://spine.test');
+    const key = (await openInboxKey(sofia, inbox.id, inbox.sealedPrivateKey))!;
+    const app = await clinicApp('Aplicația Exemplu');
+    const open = (request: unknown) => openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: null }, key, app.send(inbox.code, { kind: 'link_request', request } as never));
+    const named = await open({ hours: 2, clinic: 'clinic-0123456789ab' });
+    expect(named.ok && named.envelope.kind === 'link_request' && named.envelope.request.clinic).toBe('clinic-0123456789ab');
+    expect((await open({ hours: 2, clinic: '../x' })).ok).toBe(false);
   });
   it('takes a visit that offers large files, in the form the guide gives, and refuses one with a study that is not', async () => {
     const sofia = await account();

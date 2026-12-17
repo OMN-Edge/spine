@@ -12,7 +12,7 @@ import type { useI18n } from './i18n';
  * clinic's own list in the chat panel, which asks every few minutes, and the consent page, which takes in what waits in an app's inbox before a new
  * approval ends it, since the device still holds that inbox's key.
  */
-export interface LinkRequest { inbox: ClinicInbox; delivery: string; clinic: ClinicSaid; hours: number; note: string; at: string }
+export interface LinkRequest { inbox: ClinicInbox; delivery: string; clinic: ClinicSaid; hours: number; note: string; at: string; /** For an app's inbox, the app's clinic the link is for. */ clinicId?: string }
 
 type Words = Pick<ReturnType<typeof useI18n>, 't' | 'tn'>;
 
@@ -78,7 +78,7 @@ async function intake(unlocked: UnlockedKeys, inbox: ClinicInbox, said: (text: s
       ].filter(Boolean).join(' ');
       if (text) say(text);
     } else {
-      done.requests.push({ inbox, delivery: d.id, clinic: e.clinic, hours: Math.min(720, Math.max(1, Math.round(e.request.hours || 2))), note: (e.request.note ?? '').slice(0, 300), at: e.at });
+      done.requests.push({ inbox, delivery: d.id, clinic: e.clinic, hours: Math.min(720, Math.max(1, Math.round(e.request.hours || 2))), note: (e.request.note ?? '').slice(0, 300), at: e.at, ...(e.request.clinic ? { clinicId: e.request.clinic } : {}) });
     }
   } catch {
     // One delivery that fails here (its files did not upload, the connection dropped) is tried again next round; the others go on.

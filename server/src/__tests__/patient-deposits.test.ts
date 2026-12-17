@@ -655,6 +655,32 @@ describe('deposits from patients', () => {
     expect((await pt('pat2', 'POST', `/api/backbone/deposits/${started.deposit.id}/finish`)).json().deposit.state).toBe('pending');
   });
 
+  it('gives a patient who let the app ask for links the drop box key of the app’s clinic an appointment link is for, and nothing of another app’s clinic (M-61)', async () => {
+    const { c, id, o } = await clinic();
+    const url = (client: string, cid: string) => `/api/oauth/apps/${client}/clinics/${cid}`;
+    const ask = (who: string, client: string, cid: string) => app.inject({ method: 'GET', url: url(client, cid), headers: { cookie: cookies[who] } });
+    // Ana has not let the app ask for links: nothing, whatever she names.
+    expect((await ask('ana', appId, id)).json().code).toBe('links');
+    // She allows it, with the inbox links need.
+    const verifier = b64(48);
+    const inbox = { id: `inbox-links-${b64(8)}`, profile_id: 'profile-1', public_key: b64(32), sealed_private_key: b64(80), token_hash: createHash('sha256').update(b64(32)).digest('hex'), clinic_pin: b64(80) };
+    const allowed = await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies.ana, 'x-forwarded-for': '10.8.0.9' }, payload: { version: 0, client_id: appId, redirect_uri: BACK, scope: ['openid', 'links'], code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null, inbox } });
+    expect(allowed.statusCode).toBe(200);
+    const key = await getAccountsStore().backbone.dropboxKey(id);
+    const found = await ask('ana', appId, id);
+    expect(found.json()).toEqual({ clinic: { id, name: 'Clinica Mare' }, dropbox: { version: 1, public_key: key!.public_key } });
+    expect(found.headers['cache-control']).toBe('no-store');
+    // A clinic of another app, or one that does not exist, is one this app does not have; and an app she did not allow gives nothing.
+    const theirs = (await bb('alta', 'GET', '/api/backbone/clinics')).json().clinics[0].id as string;
+    expect((await ask('ana', appId, theirs)).json().code).toBe('clinic');
+    expect((await ask('ana', appId, 'clinic-that-is-not-there')).statusCode).toBe(404);
+    expect((await ask('ana', otherAppId, theirs)).json().code).toBe('links');
+    // A drop box that waits for a new version after a reviewer left takes no link: null, so the device refuses before the window.
+    expect((await bb(o, 'PUT', `${c}/deposits/settings`, { roles: ['admin'] })).statusCode).toBe(200);
+    expect((await ask('ana', appId, id)).json()).toEqual({ clinic: { id, name: 'Clinica Mare' }, dropbox: null });
+    expect((await app.inject({ method: 'GET', url: url(appId, id) })).statusCode).toBe(401);
+  });
+
   it('goes on past a deposit that cannot be removed, and takes its bytes away at the next pass', async () => {
     const { id, d } = await clinic();
     const a = await deposit('pat1', d, 1000), b = await deposit('pat2', d, 1000);

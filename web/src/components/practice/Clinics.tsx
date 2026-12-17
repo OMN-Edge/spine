@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type ClinicInbox } from '../../api';
 import { device } from '../../core/client';
 import { vaultState } from '../../crypto/vault-state';
-import { openInboxKey, sealReply } from '../../crypto/inbox';
+import { openInboxKey, sealReply, sealToClinic } from '../../crypto/inbox';
 import { takeInWaiting, type LinkRequest } from '../../inbox-intake';
 import { useI18n } from '../../i18n';
 import { useFormat } from '../../format';
@@ -97,7 +97,15 @@ export function ClinicView({ inbox, requests, onChanged }: { inbox: ClinicInbox;
       if (yes && (await device.profiles()).current !== inbox.profile_id) { setError(t('Open the records this clinic was connected to first, then give the link.')); return; }
       const key = await openInboxKey(unlocked, inbox.id, inbox.sealed_private_key);
       if (!key) return;
-      if (yes) {
+      if (yes && inbox.app_id) {
+        // An app's inbox (SECURITY.md M-61): the link is for one of the app's clinics, and its address goes sealed to that clinic's drop box, so the app's server
+        // carries it and cannot open it. A request that names no clinic of the app, or one whose drop box takes nothing now, is not given a link.
+        const found = r.clinicId ? await api.apps.clinic(inbox.app_id, r.clinicId).catch(() => null) : null;
+        if (!found?.dropbox) { setError(t('This clinic cannot take a link now. Nothing was shared. Tell the clinic, or answer No.')); return; }
+        const made = await api.share.create({ label: found.clinic.name, scope: 'all', expires_hours: r.hours, include_scans: true, require_approval: false });
+        const sealedAddress = await sealToClinic(made.url, found.dropbox.public_key);
+        await api.inboxes.reply(inbox.id, await sealReply(key, r.clinic.box_key, { v: 2, kind: 'link', clinic: found.clinic.id, dropbox_version: found.dropbox.version, sealed_address: sealedAddress, until: made.expires_at }));
+      } else if (yes) {
         const made = await api.share.create({ label: r.clinic.name, scope: 'all', expires_hours: r.hours, include_scans: true, require_approval: false });
         await api.inboxes.reply(inbox.id, await sealReply(key, r.clinic.box_key, { v: 1, kind: 'link', address: made.url, until: made.expires_at }));
       } else {
@@ -108,6 +116,16 @@ export function ClinicView({ inbox, requests, onChanged }: { inbox: ClinicInbox;
     } finally { setBusy(false); }
   };
   const mine = requests.filter(r => r.inbox.id === inbox.id);
+  // For an app's inbox, the name of the clinic each request is for, as Spine has it: the person sees who will open the link.
+  const [clinicNames, setClinicNames] = useState<Record<string, string>>({});
+  const wanted = inbox.app_id ? [...new Set(mine.map(r => r.clinicId).filter((id): id is string => !!id))].join(',') : '';
+  useEffect(() => {
+    if (!wanted || !inbox.app_id) return;
+    let live = true;
+    void Promise.all(wanted.split(',').map(async id => [id, (await api.apps.clinic(inbox.app_id!, id).catch(() => null))?.clinic.name] as const))
+      .then(pairs => { if (live) setClinicNames(Object.fromEntries(pairs.filter((p): p is readonly [string, string] => !!p[1]))); });
+    return () => { live = false; };
+  }, [wanted, inbox.app_id]);
   return (
     <div className="flex-1 overflow-y-auto px-4 py-4">
       <h3 className="font-display text-xl text-gray-900">{inbox.label || t('A clinic’s software')}</h3>
@@ -116,7 +134,7 @@ export function ClinicView({ inbox, requests, onChanged }: { inbox: ClinicInbox;
       {inbox.waiting > 0 && mine.length === 0 && <p className="mt-3 text-sm text-gray-700">{t('Something waits from this clinic. It is taken in when the records it was connected to are open.')}</p>}
       {mine.map(r => (
         <div key={r.delivery} className="mt-4 rounded-lg border border-dashed border-brand-200 bg-white p-3">
-          <p className="text-sm font-medium text-gray-900">{t('{clinic} asks for a link for the visit, for {hours} hours', { clinic: r.clinic.name, hours: r.hours })}</p>
+          <p className="text-sm font-medium text-gray-900">{t('{clinic} asks for a link for the visit, for {hours} hours', { clinic: (r.clinicId && clinicNames[r.clinicId]) || r.clinic.name, hours: r.hours })}</p>
           {r.note && <p className="mt-1 text-sm text-gray-700">{r.note}</p>}
           <p className="mt-1 text-xs text-gray-500">{t('The link holds everything in these records and ends on its own. You can end it sooner from Share.')}</p>
           <div className="mt-3 flex gap-2">

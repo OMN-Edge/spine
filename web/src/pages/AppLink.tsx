@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { api, type AppForConsent, type AppGrant, type ClinicInbox } from '../api';
 import { device } from '../core/client';
 import { vaultState } from '../crypto/vault-state';
-import { openInboxKey, sealReply } from '../crypto/inbox';
+import { openInboxKey, sealReply, sealToClinic } from '../crypto/inbox';
 import { pinnedKeysHold } from '../crypto/app-pin';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
@@ -15,8 +15,9 @@ import { backTo, linkRequestOf, windowOf } from '../app-requests';
  * A link for an appointment, made when the person books it in a clinic's app (docs/integrations.md, SECURITY.md **M-61**). The app sends the person
  * here with the appointment's time; they give the link or not. The link is of everything in the records the app sends visits to, opens 2 hours before
  * the appointment and ends 2 hours after it (the server gives nothing of it outside that), and refreshes like any link while the person's Spine is
- * open. Its address goes back to the app sealed from the inbox made for it to the app's box key, after the `#` of the address the app registered,
- * so it is in no server's log; a no goes back the same way.
+ * open. It is for one of the app's clinics, which the person is shown: its address is sealed to that clinic's drop box, so the app's server carries it
+ * and only the clinic's reviewers open it, and that goes back to the app boxed from the inbox made for it to the app's box key, after the `#` of the
+ * address the app registered, so it is in no server's log; a no goes back the same way.
  */
 export default function AppLink() {
   const { t } = useI18n();
@@ -27,6 +28,8 @@ export default function AppLink() {
   const [grant, setGrant] = useState<AppGrant | null>(null);
   const [inbox, setInbox] = useState<ClinicInbox | null>(null);
   const [open, setOpen] = useState<{ id: string; name: string } | null>(null);
+  /** The clinic the link is for, with its drop box's key; 'unknown' when it is not one of this app's, 'unavailable' when its drop box takes nothing now. */
+  const [clinic, setClinic] = useState<{ id: string; name: string; dropbox: { version: number; public_key: string } } | 'unknown' | 'unavailable' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -40,6 +43,15 @@ export default function AppLink() {
         setInbox(inboxes.find(i => i.id === g?.inbox_id && i.state === 'open') ?? null);
         const current = people.profiles.find(p => p.id === people.current);
         setOpen(current ? { id: current.id, name: current.name } : null);
+        if (g) {
+          try {
+            const found = await api.apps.clinic(a.id, request.clinic);
+            setClinic(found.dropbox ? { ...found.clinic, dropbox: found.dropbox } : 'unavailable');
+          } catch (err) {
+            if ((err as { status?: number }).status !== 404) throw err;
+            setClinic('unknown');
+          }
+        }
         setApp(a);
       } catch { setApp(null); }
     })();
@@ -49,6 +61,9 @@ export default function AppLink() {
   if (app === undefined) return <Page><Loading /></Page>;
   if (app === null) return <Page><h1 className="font-display text-3xl text-gray-900">{t('This app is not open on Spine')}</h1><p className="mt-3 text-gray-700">{t('It is not registered with Spine, or it sent you from an address it did not register. Nothing was shared.')}</p></Page>;
   if (!grant || !inbox) return <Page><h1 className="font-display text-3xl text-gray-900">{t('{app} cannot ask for links', { app: app.name })}</h1><p className="mt-3 text-gray-700">{t('You did not allow it to ask for links, or you ended what you allowed. Sign in to it with Spine again to allow it.')}</p><button type="button" onClick={() => window.location.assign(backTo(request, { refused: true }))} className={`mt-5 ${action({ kind: 'outlined' })}`}>{t('Back to {app}', { app: app.name })}</button></Page>;
+
+  if (clinic === 'unknown') return <Page><h1 className="font-display text-3xl text-gray-900">{t('This request is not complete')}</h1><p className="mt-3 text-gray-700">{t('{app} asked for a link for a clinic it does not have on Spine. Nothing was shared.', { app: app.name })}</p><button type="button" onClick={() => window.location.assign(backTo(request, { error: 'invalid_request' }))} className={`mt-5 ${action({ kind: 'outlined' })}`}>{t('Back to {app}', { app: app.name })}</button></Page>;
+  if (clinic === 'unavailable' || clinic === null) return <Page><h1 className="font-display text-3xl text-gray-900">{t('The clinic cannot take a link now')}</h1><p className="mt-3 text-gray-700">{t('{app} has not set up who at the clinic may open it. Nothing was shared. Tell the clinic, or try again later.', { app: app.name })}</p><button type="button" onClick={() => window.location.assign(backTo(request, { error: 'clinic_unavailable' }))} className={`mt-5 ${action({ kind: 'outlined' })}`}>{t('Back to {app}', { app: app.name })}</button></Page>;
 
   const w = windowOf(request);
   const wrongRecords = open?.id !== inbox.profile_id;
@@ -68,8 +83,10 @@ export default function AppLink() {
       }
       // The window as it is now, with the exact end the person was shown: a link given later does not last longer.
       const now = windowOf(request);
-      const made = await api.share.create({ label: app.name, scope: 'all', expires_at: now.until.toISOString(), include_scans: true, require_approval: false, ...(now.opens ? { opens_at: now.opens.toISOString() } : {}) });
-      const sealed = await sealReply(key, app.box_key, { v: 1, kind: 'link', address: made.url, until: made.expires_at, ...(now.opens ? { opens: now.opens.toISOString() } : {}), appointment: request.starts.toISOString() });
+      const made = await api.share.create({ label: clinic.name, scope: 'all', expires_at: now.until.toISOString(), include_scans: true, require_approval: false, ...(now.opens ? { opens_at: now.opens.toISOString() } : {}) });
+      // The address only the clinic's reviewers open; the app's server is given it sealed, with the times it checks against the appointment.
+      const sealedAddress = await sealToClinic(made.url, clinic.dropbox.public_key);
+      const sealed = await sealReply(key, app.box_key, { v: 2, kind: 'link', clinic: clinic.id, dropbox_version: clinic.dropbox.version, sealed_address: sealedAddress, until: made.expires_at, ...(now.opens ? { opens: now.opens.toISOString() } : {}), appointment: request.starts.toISOString() });
       window.location.assign(backTo(request, { sealed }));
     } catch (err) {
       setError((err as { code?: string }).code === 'nothing_to_share' ? t('There is nothing in these records to share yet. Add your documents first, then give the link from the app again.') : t('The link was not made. Check your connection and try again.'));
@@ -83,8 +100,8 @@ export default function AppLink() {
       <p className="mt-3 text-gray-700">{t('Your appointment is on {when}.', { when: format.dateTime(request.starts.toISOString()) })}</p>
       {request.note && <p className="mt-2 rounded-lg border border-gray-200 bg-white px-4 py-3 text-gray-900">{request.note}</p>}
       <p className="mt-3 text-gray-700">{w.opens
-        ? t('The link holds everything in these records. It opens on {opens} and ends on {until}. Until it opens, nobody can read it.', { opens: format.dateTime(w.opens.toISOString()), until: format.dateTime(w.until.toISOString()) })
-        : t('The link holds everything in these records. It opens now and ends on {until}.', { until: format.dateTime(w.until.toISOString()) })}</p>
+        ? t('{clinic} will be able to open everything in these records from {opens} until {until}. Until then, nobody can read it.', { clinic: clinic.name, opens: format.dateTime(w.opens.toISOString()), until: format.dateTime(w.until.toISOString()) })
+        : t('{clinic} will be able to open everything in these records from now until {until}.', { clinic: clinic.name, until: format.dateTime(w.until.toISOString()) })}</p>
       <p className="mt-2 text-sm text-gray-600">{t('You see each time it is opened, and you can end it sooner from Share.')}</p>
       {wrongRecords && <p role="alert" className="mt-3 text-sm text-red-700">{t('This app sends visits to other records than the ones open now. Open those records first, then come back from the app.')}</p>}
       {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}

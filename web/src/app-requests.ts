@@ -55,17 +55,20 @@ const HOUR = 3_600_000;
 const BEFORE = 2 * HOUR;
 const AFTER = 2 * HOUR;
 
-export interface LinkRequest { client_id: string; redirect_uri: string; state?: string; starts: Date; ends: Date; note: string }
+export interface LinkRequest { client_id: string; redirect_uri: string; state?: string; starts: Date; ends: Date; note: string; /** The app's clinic the link is for: its address goes sealed to that clinic's drop box. */ clinic: string }
 
 /** The app's request, from the address: an appointment from now to thirty days on, at most twelve hours long. Null for anything else. */
+/** A backbone clinic's id. */
+const CLINIC = /^[A-Za-z0-9_-]{16,64}$/;
+
 export function linkRequestOf(search: string, now = Date.now()): LinkRequest | null {
   const q = new URLSearchParams(search);
-  const client = q.get('client_id'), back = q.get('redirect_uri');
+  const client = q.get('client_id'), back = q.get('redirect_uri'), clinic = q.get('clinic') ?? '';
   const startsAt = q.get('starts_at') ?? '', endsAt = q.get('ends_at') ?? '';
-  if (!client || !back || !ZONED.test(startsAt) || !ZONED.test(endsAt)) return null;
+  if (!client || !back || !CLINIC.test(clinic) || !ZONED.test(startsAt) || !ZONED.test(endsAt)) return null;
   const starts = new Date(startsAt), ends = new Date(endsAt);
   if (ends < starts || ends.getTime() - starts.getTime() > 12 * HOUR || ends.getTime() + AFTER <= now || starts.getTime() - now > 30 * 24 * HOUR) return null;
-  return { client_id: client, redirect_uri: back, state: q.get('state') ?? undefined, starts, ends, note: (q.get('note') ?? '').slice(0, 200) };
+  return { client_id: client, redirect_uri: back, state: q.get('state') ?? undefined, starts, ends, note: (q.get('note') ?? '').slice(0, 200), clinic };
 }
 
 /** When the link opens and ends: the link is made with exactly this end, whenever the person gives it. */
@@ -76,9 +79,9 @@ export function windowOf(r: LinkRequest, now = Date.now()): { opens: Date | null
 }
 
 /** Where the person goes back: the app's address, with the sealed answer and the state after the `#`. */
-export function backTo(r: LinkRequest, answer: { sealed: string } | { refused: true }): string {
+export function backTo(r: LinkRequest, answer: { sealed: string } | { refused: true } | { error: 'invalid_request' | 'clinic_unavailable' }): string {
   const back = new URL(r.redirect_uri);
-  const hash = new URLSearchParams('sealed' in answer ? { spine_link: answer.sealed } : { error: 'access_denied' });
+  const hash = new URLSearchParams('sealed' in answer ? { spine_link: answer.sealed } : { error: 'error' in answer ? answer.error : 'access_denied' });
   if (r.state !== undefined) hash.set('state', r.state);
   back.hash = hash.toString();
   return back.toString();
