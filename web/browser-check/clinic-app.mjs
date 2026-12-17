@@ -237,10 +237,10 @@ try {
 
   // A large file in a visit (the guide's "A large file in a visit"): the app seals a 40 MB study in chunks, sends it in pieces to Spine, and names it in a
   // visit; the patient's device records the offer, the person takes it in, and it is saved to the vault a piece at a time, then downloaded and compared, and
-  // looked at. The study is a CT scan in scan-kit's packed form (160 invented slices of 360 × 360), as a clinic's app that uses scan-kit sends one.
+  // looked at. The study is a CT scan in scan-kit's packed form (160 invented slices of 360 × 360, compressed as RLE Lossless, which the viewer decodes), as a clinic's app that uses scan-kit sends one.
   const STUDY_CHUNK = 4 * 1024 * 1024;
   const SLICES = 160;
-  const content = Buffer.from(await (await packScan(Array.from({ length: SLICES }, (_, i) => dicomSlice(SLICES - i, 360)))).blob.arrayBuffer());
+  const content = Buffer.from(await (await packScan(Array.from({ length: SLICES }, (_, i) => dicomSlice(SLICES - i, 360, { rle: true })))).blob.arrayBuffer());
   const STUDY_NAME = 'cbct-exemplu', STUDY_TYPE = SERIES_TYPE;
   const nChunks = Math.ceil(content.length / STUDY_CHUNK);
   const sealedSize = 4 + 16 + 1040 + content.length + 16 * nChunks;
