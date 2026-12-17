@@ -222,7 +222,7 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.apps.allow('sofia', { id: 'g2', app_id: 'app-1', scopes: ['openid'], profile_id: 'p1', inbox_id: 'in-2' }, T(6))).toBe('in-1');
       expect(await store.apps.grantOf('sofia', 'app-1')).toMatchObject({ id: 'g1', scopes: ['openid'], inbox_id: 'in-2', state: 'open' });
       // A code is taken once, and not after its time.
-      const code = { code_hash: 'h1', app_id: 'app-1', redirect_uri: 'https://app.example.com/back', code_challenge: 'c', nonce: null, scopes: ['openid'], sealed: null, expires_at: T(8), created_at: T(6) };
+      const code = { code_hash: 'h1', app_id: 'app-1', redirect_uri: 'https://app.example.com/back', code_challenge: 'c', nonce: null, scopes: ['openid'], sealed: null, page_sealed: null, expires_at: T(8), created_at: T(6) };
       await store.apps.putCode('sofia', code);
       expect(await store.apps.takeCode('h1', T(7))).toMatchObject({ user_id: 'sofia', scopes: ['openid'] });
       expect(await store.apps.takeCode('h1', T(7))).toBeNull();
