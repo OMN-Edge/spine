@@ -1,7 +1,7 @@
 {
   "versions": {
     "HEALTH": "2026-12-14",
-    "TERMS": "2026-12-03"
+    "TERMS": "2026-12-16"
   },
   "texts": {
     "privacy": {
@@ -14,7 +14,7 @@
     },
     "terms": {
       "consent": "TERMS",
-      "sha256": "ba5ecbcc7de91bce181c69d869cc7406dd5941301f73aa00f5ee5e76c283dbd5"
+      "sha256": "cb65c439636ce32778e6549f231487e8ca53e2c7dee5e87ea51fc915666606e1"
     },
     "refunds": {
       "consent": "TERMS",
