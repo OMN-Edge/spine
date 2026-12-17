@@ -144,6 +144,8 @@ npm run cli -- list-users
 npm run cli -- set-password you@example.com  # an account with no vault only; signs that user out everywhere
 npm run cli -- reset-link you@example.com    # a one-time link to choose a new password
 npm run cli -- approve-user you@example.com  # an account waiting under SPINE_REGISTRATION=approval
+npm run cli -- allow-signup you@example.com  # let an address in before it asks (14 days, --days= up to 90): approved when it confirms by the link; needs a mailer
+npm run cli -- allowed-signups              # the addresses allowed and until when; allow-signup-remove <email> takes one off
 npm run cli -- disable-2fa you@example.com   # lost phone and recovery codes
 npm run cli -- delete-user you@example.com   # says what it would remove; add --yes to do it
 ```

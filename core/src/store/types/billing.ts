@@ -248,3 +248,21 @@ export interface WaitlistRepository {
   count(): Promise<number>;
   remove(email: string): Promise<boolean>;
 }
+
+/**
+ * Addresses the operator let in before they asked, under `SPINE_REGISTRATION=approval` (SECURITY.md **M-44**): an address and until when.
+ * One is spent when the confirmation link of an account at that address is used, which approves the account; the link decides whose it is.
+ */
+export interface SignupAllowanceRepository {
+  /** Adds the address, or moves the end of one already there. */
+  allow(email: string, at: string, until: string): Promise<void>;
+  /** Those that have not ended, oldest first. */
+  list(now: string): Promise<Array<{ email: string; created_at: string; until: string }>>;
+  /** How many it holds, ended ones too, for the ceiling on it. */
+  count(): Promise<number>;
+  remove(email: string): Promise<boolean>;
+  /** Removes the address's allowance and says whether one that had not ended was there: only one caller is told true. */
+  take(email: string, now: string): Promise<boolean>;
+  /** Removes those that have ended; how many. */
+  prune(now: string): Promise<number>;
+}

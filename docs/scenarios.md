@@ -119,6 +119,7 @@ Only where the operator has opened registration (it needs a mail provider). A pe
 - Under `SPINE_REGISTRATION=approval` (a self-hosted instance open to the public, or a sandbox) the same screens say Ask for an account, the third names the step in between (the request is approved and the person is written to), and the link's page says the request waits for approval and offers no sign-in. No screen says how long approval takes. With no mailer nothing is sent, and the third screen says only that the request is in and can be used once the administrator has approved it.
 
 - Until the link is used the account cannot sign in, and it gets no session.
+- An address the operator allowed before it asked (`allow-signup`, with a mailer) is answered as any other on the sign-up page; when its link is used the account is ready and the page offers the sign-in, with no approval step in between.
 - The link works once, expires, and is carried in the part of the address the server never sees. Asking for another link replaces the old one.
 - A taken address, an unknown one and a verified one all get the same answer, so the form cannot be used to find out who has an account, and nothing is mailed for an address that already has an account.
 - A weak password (under 12 characters, or a common word or pattern) is refused on the device, before anything is sent; a bad address creates nothing.
@@ -128,7 +129,7 @@ Only where the operator has opened registration (it needs a mail provider). A pe
 - With registration closed there is no sign-up route at all.
 - Requests are rate limited per address and per source, so the form cannot flood an inbox.
 
-Status: auto (`accounts`, `approval`, `vault`, `web/src/crypto`, `web/src/e2e/vault.e2e.test.ts`, `web/src/pages/getting-in.test.tsx`, `auth-errors`).
+Status: auto (`accounts`, `approval`, `signup-allowances`, `vault`, `web/src/crypto`, `web/src/e2e/vault.e2e.test.ts`, `web/src/pages/getting-in.test.tsx`, `auth-errors`).
 
 ### 1.5 Change my password
 On the Account page, with the current password and the new one twice.

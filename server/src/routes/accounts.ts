@@ -22,7 +22,7 @@ import {
   verificationLink,
   verificationMail,
 } from '../identity/index.js';
-import { hashUserToken } from '../identity/index.js';
+import { approveIfAllowed, hashUserToken } from '../identity/index.js';
 import { windowLimiter, type WindowLimit } from '../rate-limit.js';
 import { loadInstanceKind, loadRegistrationMode, signupLimits, waitlistSettings, type InstanceKind, type RegistrationMode } from '../config.js';
 import { AUTH_VALUE, parseKdfParams, parseVaultKeys } from '../vault-keys.js';
@@ -256,6 +256,8 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
       await store.users.markVerified(userId, now);
       await store.users.invalidateTokens(userId, 'verify');
       req.log.info({ userId }, 'email verified');
+      // An address the operator let in before it asked (M-44): approved now that the link, which decides whose it is, was used.
+      if (await approveIfAllowed(store, userId, now)) req.log.info({ userId }, 'approved by an allowance');
       // The welcome, with the first step; a mail that cannot be sent never fails the confirmation.
       await sendWelcome(store, userId).catch(err => req.log.warn({ err: reasonOf(err) }, 'the welcome could not be sent'));
       // Under `approval` the address is confirmed and the account still waits: the page must not say "sign in" to someone who cannot yet.

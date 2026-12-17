@@ -1,4 +1,4 @@
-import type { BillingRepository, CatalogLink, CatalogPrice, CatalogProduct, CatalogRepository, EfacturaDocumentPatch, EfacturaTokens, InvoicePatch, InvoiceState, MetricsRepository, OperatorSettingsRepository, WaitlistRepository,} from '../types.js';
+import type { BillingRepository, CatalogLink, CatalogPrice, CatalogProduct, CatalogRepository, EfacturaDocumentPatch, EfacturaTokens, InvoicePatch, InvoiceState, MetricsRepository, OperatorSettingsRepository, WaitlistRepository, SignupAllowanceRepository } from '../types.js';
 import { changed, countOf, many, one, type Begin, type Query } from './query.js';
 import { EFACTURA_COLUMNS, EFACTURA_FIELDS, INVOICE_COLUMNS, INVOICE_FIELDS, SUBSCRIPTION_COLUMNS as COLUMNS, WITHDRAWAL_COLUMNS, asEfacturaDocument as asDocument, asInvoice, asInvoiceIndex, asSubscription, asWithdrawal } from '../account-rows.js';
 
@@ -153,6 +153,22 @@ export function waitlistRepository(q: Query): WaitlistRepository {
     async add(email, at, source) { return (await changed(q, 'INSERT INTO waitlist (email, created_at, source) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [email, at, source])) === 1; },
     async list() { return many<{ email: string; created_at: string; source: string | null }>(q, 'SELECT email, created_at, source FROM waitlist ORDER BY created_at, email'); },
     async remove(email) { return (await changed(q, 'DELETE FROM waitlist WHERE lower(email) = lower($1)', [email])) === 1; },
+  };
+}
+
+export function allowanceRepository(q: Query): SignupAllowanceRepository {
+  return {
+    async allow(email, at, until) {
+      await q('INSERT INTO signup_allowances (email, created_at, until) VALUES ($1, $2, $3) ON CONFLICT (lower(email)) DO UPDATE SET until = excluded.until', [email, at, until]);
+    },
+    async list(now) { return many<{ email: string; created_at: string; until: string }>(q, 'SELECT email, created_at, until FROM signup_allowances WHERE until > $1 ORDER BY created_at, email', [now]); },
+    async count() { return countOf(q, 'SELECT COUNT(*) AS n FROM signup_allowances', []); },
+    async remove(email) { return (await changed(q, 'DELETE FROM signup_allowances WHERE lower(email) = lower($1)', [email])) === 1; },
+    async take(email, now) {
+      const rows = await many<{ until: string }>(q, 'DELETE FROM signup_allowances WHERE lower(email) = lower($1) RETURNING until', [email]);
+      return rows.length === 1 && rows[0]!.until > now;
+    },
+    async prune(now) { return changed(q, 'DELETE FROM signup_allowances WHERE until <= $1', [now]); },
   };
 }
 

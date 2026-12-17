@@ -3,7 +3,7 @@ import { accountsSchema } from './schema-accounts.js';
 import { RELAY_ROLE, grantRelay } from './relay-role.js';
 import type { PgPool, PgQueryable } from './pool.js';
 import type { Begin, Query } from './query.js';
-import { billingRepository, catalogRepository, metricsRepository, settingsRepository, waitlistRepository } from './billing.js';
+import { billingRepository, catalogRepository, metricsRepository, settingsRepository, waitlistRepository, allowanceRepository } from './billing.js';
 import { planStateRepository } from './plans.js';
 import { maintenanceRepository } from './maintenance.js';
 import { sharedRepository } from './shared.js';
@@ -100,6 +100,7 @@ function accountsOver(q: Query, begin: Begin): Omit<AccountsStore, 'close'> {
     plans: planStateRepository(q),
     metrics: metricsRepository(q),
     waitlist: waitlistRepository(q),
+    allowances: allowanceRepository(q),
     settings: settingsRepository(q),
     catalog: catalogRepository(q),
     delegations: delegationRepository(q, begin),

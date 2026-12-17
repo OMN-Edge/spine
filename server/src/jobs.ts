@@ -46,6 +46,7 @@ export const JOBS: Job[] = [
   { name: 'forgetting the answers kept for retries', run: () => getAccountsStore().maintenance.pruneRequests(new Date(Date.now() - IDEMPOTENCY_MS).toISOString()) },
   // The ids that let a question, a translation or a page be counted once are kept two days (the privacy notice); an account that asks again forgets its own, this forgets the rest.
   // An invitation to a person's records is good for a week and used once: what it carried is in the grant made from it, so neither a used nor a lapsed one is kept.
+  { name: 'removing ended sign-up allowances', run: () => getAccountsStore().allowances.prune(new Date().toISOString()) },
   { name: 'removing used and lapsed invitations', run: () => getAccountsStore().maintenance.pruneInvites(new Date().toISOString()) },
   { name: 'forgetting the ids counted once', run: () => getAccountsStore().maintenance.pruneSeen(new Date(Date.now() - 2 * 24 * 3600e3).toISOString()) },
   // The reminder to add an appointment's documents (SPINE_NUDGE_DAYS) and the mail two weeks before a trial ends; no medical content in either.
