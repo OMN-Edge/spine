@@ -29,6 +29,8 @@ export const SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links'
 const SILENT_SCOPES: readonly Scope[] = ['openid', 'email'];
 type Scope = typeof SCOPES[number];
 const APP_ID = /^[A-Za-z0-9_-]{22}$/;
+/** A backbone clinic's id, as `routes/backbone.ts` takes it. */
+const CLINIC_ID = /^[A-Za-z0-9_-]{16,64}$/;
 const KEY = /^[A-Za-z0-9_-]{43}$/;
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 const SLUG = /^[a-z0-9]{10}$/;
@@ -179,6 +181,21 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     const grant = await store().apps.grantOf(req.userId, a.id);
     // The app's key as the device pinned it with the approval, ended or not: the device compares the key shown now with it (SECURITY.md M-62).
     return reply.header('Cache-Control', 'no-store').send({ version: copyKeyVersionNow(grant), pin: grant?.app_pin ?? null });
+  });
+
+  // The clinic an appointment link is for (docs/integrations.md, steps 5 and 6; SECURITY.md M-61): the person's device seals the link's address to this clinic's
+  // drop box, so the app's server carries it and cannot open it. Only a clinic of this app, and only to a person who let this app ask for links.
+  app.get<{ Params: { id: string; cid: string } }>('/api/oauth/apps/:id/clinics/:cid', { preHandler: [requireAuth], config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const s = store();
+    const a = APP_ID.test(req.params.id) ? await s.apps.byId(req.params.id) : null;
+    if (!a || a.state !== 'open') return reply.status(404).send({ error: 'no such app' });
+    const grant = await s.apps.grantOf(req.userId, a.id);
+    if (!grant || grant.state !== 'open' || !grant.scopes.includes('links')) return reply.status(403).send({ error: 'you did not let this app ask for links', code: 'links' });
+    const clinic = CLINIC_ID.test(req.params.cid) ? await s.backbone.clinicById(req.params.cid) : null;
+    // A clinic of another app is answered as one that does not exist: the app names its own clinics only.
+    if (!clinic || clinic.app_id !== a.id) return reply.status(404).send({ error: 'no such clinic of this app', code: 'clinic' });
+    const key = clinic.dropbox_version > 0 && !clinic.dropbox_stale ? await s.backbone.dropboxKey(clinic.id) : null;
+    return reply.header('Cache-Control', 'no-store').send({ clinic: { id: clinic.id, name: clinic.name }, dropbox: key ? { version: key.version, public_key: key.public_key } : null });
   });
 
   // What the person allows: a code for the app, sent back to the address it registered. The device made the inbox and sealed what only it reads.

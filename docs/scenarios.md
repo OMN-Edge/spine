@@ -1448,13 +1448,15 @@ A cabinet keeps a CBCT or another file too large for a delivery and sends it as 
 Status: auto (`server/src/__tests__/inbox-studies.test.ts`: the pieces, resume, the limits, a retried start, expiry and the sweep, the ending of an inbox and the deletion of an account; `kept-files.test.ts`: the device's pieces, the offer and its acceptance; `web/src/study-take.test.ts`: a chunk at a time, the memory held, resume, every refusal; `kept-download.test.ts`; `kept-scan.test.ts`: which files open, the pieces read for an image; `kept-files-card.test.tsx`: the button and the dialog; `check:clinic-app`: a 40 MB scan through a real Chrome, byte for byte, then looked at and moved through with the keys).
 
 ### 20.6 A link for an appointment, made when it is booked
-The patient books in the clinic's app; the app sends them to Spine with the appointment's time; they give the link and go back.
+The patient books in the clinic's app; the app sends them to Spine with the appointment's time and the clinic it is at; they give the link and go back.
 
+- The page names the clinic as Spine has it and says when it will be able to open the records.
 - The link opens two hours before the appointment and ends two hours after; before then every reader route gives nothing and the reader's page says when it opens.
-- Its address goes back to the app sealed from the app's inbox, after the `#`; a no goes back the same way.
+- Its address is sealed to the clinic's drop box, so the app's server stores it sealed and the people who may review the clinic's deposits open it; that goes back to the app sealed from the app's inbox, after the `#`; a no goes back the same way.
+- A clinic that is not the app's, or whose drop box takes nothing now, is refused before the page asks anything, and the app is told which.
 - Only for an app the person allowed to ask for links, and only with the records its visits go to open.
 
-Status: auto for the server's part (`server/src/__tests__/shared.test.ts`, `share.test.ts`) and the window and the answer's address (`web/src/app-requests.test.ts`).
+Status: auto for the server's part (`server/src/__tests__/shared.test.ts`, `share.test.ts`, the clinic's key in `patient-deposits.test.ts`), the window and the answer's address (`web/src/app-requests.test.ts`), the sealing (`web/src/crypto/inbox.test.ts`), and the whole of it in a browser (`check:clinic-app`: the reviewer's key opens the address, the app's does not).
 
 ### 20.6b The app learns what happened, and the patient sees what it did
 The patient's device takes in a visit the app sent; later the patient stops its visits, then ends what they allowed; another patient deletes their account. The app asks Spine every few minutes what happened; the patient opens "What it did" under the app on Account.

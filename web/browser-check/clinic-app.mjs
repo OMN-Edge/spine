@@ -363,7 +363,14 @@ try {
     if (!landed) console.log('note: no return to the app; the page says:', (await page.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ').slice(0, 300));
     const code = landed?.searchParams.get('code') ?? '';
     const tk = await (await fetch(`${base}/api/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: app.id, redirect_uri: BACK, code_verifier: ver, ...(secret ? { client_secret: secret } : {}) }) })).json().catch(() => ({}));
-    return { token: tk.access_token };
+    // What the device sealed to the app, opened as the app's server opens it: the inbox it made, when the request asked for one.
+    let opened = null;
+    try {
+      const outer = JSON.parse(s.to_string(b64(tk.spine_sealed)));
+      const box = b64(outer.box);
+      opened = JSON.parse(s.to_string(s.crypto_box_open_easy(box.slice(s.crypto_box_NONCEBYTES), box.slice(0, s.crypto_box_NONCEBYTES), b64(outer.from), b64(keyFile.box.private))));
+    } catch { /* none, or checked where it is needed */ }
+    return { token: tk.access_token, sealed: opened };
   };
   const bbCall = (session, method, url, body, headers = {}) => fetch(`${base}${url}`, { method, headers: { authorization: `Bearer ${session}`, origin: base, ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
   const staff = await consentWith(dev, 'openid clinic', 'st-clinic');
@@ -591,9 +598,9 @@ try {
   // `prompt=consent` asks for the window in so many words: a request the approval already covers would otherwise be answered without it.
   // A link for an appointment (docs/integrations.md, step 5): the patient lets the app ask for links, the app sends them to /app-link, and the link's address comes back sealed
   // to the app's box key, which the patient's device checks is the one it pinned when they allowed the app.
-  await consentWith(pat, 'openid email visits links', 'st-links', { prompt: 'consent' });
+  const linksAllowed = await consentWith(pat, 'openid email visits links', 'st-links', { prompt: 'consent' });
   const startsAt = new Date(Date.now() + 26 * 3600_000), endsAt = new Date(startsAt.getTime() + 3600_000);
-  const linkAsk = new URLSearchParams({ client_id: app.id, redirect_uri: BACK, starts_at: startsAt.toISOString(), ends_at: endsAt.toISOString(), state: 'st-link', note: 'Control' });
+  const linkAsk = new URLSearchParams({ client_id: app.id, redirect_uri: BACK, clinic: made.clinic.id, starts_at: startsAt.toISOString(), ends_at: endsAt.toISOString(), state: 'st-link', note: 'Control' });
   let linkBack = null;
   const answerBack = r => { if (r.url().startsWith(BACK)) { r.respond({ status: 200, contentType: 'text/html', body: '<p>back at the app</p>' }).catch(() => undefined); return; } r.continue().catch(() => undefined); };
   await pat.p.setRequestInterception(true);
@@ -608,6 +615,26 @@ try {
   await pat.p.setRequestInterception(false);
   const linkHash = new URLSearchParams(linkBack?.hash.slice(1) ?? '');
   check(linkOffered && /^[A-Za-z0-9_-]{60,}$/.test(linkHash.get('spine_link') ?? '') && linkHash.get('state') === 'st-link', 'a link for an appointment goes back to the app sealed to its pinned box key, after the #, with the state');
+  // The app's server opens the reply with the inbox's key and its own, as the guide says (step 5), and finds the clinic and a sealed address, not the address.
+  let linkReply = null;
+  try {
+    const bytes = b64(linkHash.get('spine_link'));
+    linkReply = JSON.parse(s.to_string(s.crypto_box_open_easy(bytes.slice(s.crypto_box_NONCEBYTES), bytes.slice(0, s.crypto_box_NONCEBYTES), b64(linksAllowed.sealed?.inbox?.key ?? ''), b64(keyFile.box.private))));
+  } catch { /* checked below */ }
+  check(linkReply?.v === 2 && linkReply.kind === 'link' && linkReply.clinic === made.clinic.id && linkReply.dropbox_version === 1 && !JSON.stringify(linkReply).includes('/share/') && linkReply.appointment === startsAt.toISOString(),
+    'the app’s server opens the reply and finds the clinic, the drop box version and the times, and no address');
+  let linkAddress = null;
+  try { linkAddress = s.to_string(s.crypto_box_seal_open(b64(linkReply.sealed_address), dropKeys.publicKey, dropKeys.privateKey)); } catch { /* checked below */ }
+  let appOpens = false;
+  try { s.crypto_box_seal_open(b64(linkReply.sealed_address), b64(keyFile.box.public), b64(keyFile.box.private)); appOpens = true; } catch { /* as it should */ }
+  check(!!linkAddress && new URL(linkAddress).pathname.startsWith('/share/') && new URL(linkAddress).hash.length > 1 && !appOpens, 'the clinic’s reviewer opens the address with the drop box’s key, and the app’s own key opens nothing');
+  // A clinic the app does not have is refused before the page asks anything, and the app is told so.
+  const strayAsk = new URLSearchParams({ client_id: app.id, redirect_uri: BACK, clinic: 'clinic-not-of-this-app', starts_at: startsAt.toISOString(), ends_at: endsAt.toISOString(), state: 'st-stray' });
+  await pat.p.goto(`${base}/app-link?${strayAsk}`, { waitUntil: 'networkidle0' });
+  await pat.unlock();
+  await pat.go(`/app-link?${strayAsk}`);
+  const strayRefused = await pat.waitFor('a clinic it does not have on Spine', 15000);
+  check(strayRefused, 'a link asked for a clinic that is not the app’s is refused before the page asks anything');
   await consentWith(pat, 'openid', 'st-narrow', { prompt: 'consent' });
   await pat.p.goto(base, { waitUntil: 'networkidle0' });
   const narrowed = await comeBack(pat.p, `${base}/connect-app?${ask()}`);

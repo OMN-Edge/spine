@@ -52,7 +52,7 @@ export interface ViaCabinet { name: string; cabinet: string }
 export type Envelope = { v: 1; clinic: ClinicSaid; at: string; /** Present when the visit is signed with a cabinet's key, which `clinic`'s app vouches for. */ via?: Vouched } & (
   /** `records`: visits the clinic sent as a record alone, with no file. */
   | { kind: 'visit'; visit: { date: string; title: string; note?: string; files: DeliveredFile[]; records?: ClinicRecord[]; /** Large files the visit offers, kept as they are and not read (`study.ts`). */ studies?: StudyOffered[]; /** The delivery of an earlier visit of this inbox this one corrects: its documents are replaced by this visit's. */ replaces?: string } }
-  | { kind: 'link_request'; request: { hours: number; note?: string } }
+  | { kind: 'link_request'; request: { hours: number; note?: string; /** For an app's inbox: the app's clinic the link is for, whose drop box its address is sealed to. */ clinic?: string } }
 );
 export interface Signed { envelope: string; sig: string }
 
@@ -110,7 +110,8 @@ export async function openDelivery(unlocked: UnlockedKeys, inbox: { id: string; 
       && (envelope.visit.records === undefined || Array.isArray(envelope.visit.records))
       && (envelope.visit.replaces === undefined || (typeof envelope.visit.replaces === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(envelope.visit.replaces)))
       && (envelope.visit.studies === undefined || (Array.isArray(envelope.visit.studies) && envelope.visit.studies.length <= MAX_STUDIES && envelope.visit.studies.every(isStudy)))
-    : envelope.kind === 'link_request' && typeof envelope.request?.hours === 'number' && Number.isFinite(envelope.request.hours);
+    : envelope.kind === 'link_request' && typeof envelope.request?.hours === 'number' && Number.isFinite(envelope.request.hours)
+      && (envelope.request.clinic === undefined || (typeof envelope.request.clinic === 'string' && b64id.test(envelope.request.clinic)));
   if (!shaped) return { ok: false, why: 'malformed' };
   if (envelope.via !== undefined && (typeof envelope.via !== 'object' || envelope.via === null || typeof envelope.via.cert !== 'string' || typeof envelope.via.sig !== 'string')) return { ok: false, why: 'malformed' };
   if (envelope.kind === 'visit') {
@@ -181,10 +182,20 @@ function vouchedKey(s: Awaited<ReturnType<typeof sodium>>, via: Vouched, appKey:
 }
 
 /**
- * What the patient's device answers a clinic: the link's whole address and when it ends (and, for a link made when an appointment was booked, when it
- * opens and the appointment's time), or no.
+ * What the patient's device answers a clinic, or no. To a clinic's own software (an inbox made from its code), the link's whole address and when it ends.
+ * To an app (SECURITY.md M-61), the address sealed to the drop box of the app's clinic the link is for (`sealToClinic`), so the app's server carries it
+ * and only that clinic's reviewers open it, with when it ends (and, for a link made when an appointment was booked, when it opens and the appointment's time).
  */
-export type InboxReply = { v: 1; kind: 'link'; address: string; until: string; opens?: string; appointment?: string } | { v: 1; kind: 'declined' };
+export type InboxReply =
+  | { v: 1; kind: 'link'; address: string; until: string }
+  | { v: 2; kind: 'link'; clinic: string; dropbox_version: number; sealed_address: string; until: string; opens?: string; appointment?: string }
+  | { v: 1; kind: 'declined' };
+
+/** A link's address sealed to a clinic's drop box key (`crypto_box_seal`): only those who hold the drop box's private key of that version open it. */
+export async function sealToClinic(address: string, dropboxKey: string): Promise<string> {
+  const s = await sodium();
+  return toB64(s, s.crypto_box_seal(s.from_string(address), fromB64(s, dropboxKey)));
+}
 
 /** The app's signing key pinned for an inbox at once, when the app is registered with Spine and the person allows it: the first delivery has nothing to choose. */
 export async function pinAppKey(unlocked: UnlockedKeys, inboxId: string, signKey: string): Promise<string> {

@@ -24,8 +24,12 @@ describe('what a clinic’s app asks', () => {
 
   it('reads an appointment from now to thirty days on, opens the link two hours before and ends it two hours after', () => {
     const now = Date.parse('2026-12-10T08:00:00Z');
-    const q = (over: Record<string, string>) => `?${new URLSearchParams({ client_id: 'app-1', redirect_uri: BACK, state: 's', starts_at: '2026-12-17T10:00:00Z', ends_at: '2026-12-17T11:00:00Z', ...over })}`;
+    const q = (over: Record<string, string>) => `?${new URLSearchParams({ client_id: 'app-1', redirect_uri: BACK, state: 's', clinic: 'clinic-0123456789ab', starts_at: '2026-12-17T10:00:00Z', ends_at: '2026-12-17T11:00:00Z', ...over })}`;
     const r = linkRequestOf(q({}), now)!;
+    expect(r.clinic).toBe('clinic-0123456789ab');
+    // The link is for one of the app's clinics, named in the request: without one, or with one that is not an id, it is not read.
+    expect(linkRequestOf(`?${new URLSearchParams({ client_id: 'app-1', redirect_uri: BACK, starts_at: '2026-12-17T10:00:00Z', ends_at: '2026-12-17T11:00:00Z' })}`, now)).toBeNull();
+    expect(linkRequestOf(q({ clinic: '../clinics' }), now)).toBeNull();
     expect(windowOf(r, now)).toEqual({ opens: new Date('2026-12-17T08:00:00Z'), until: new Date('2026-12-17T13:00:00Z') });
     // Within the next two hours it opens at once.
     const soon = linkRequestOf(q({ starts_at: '2026-12-10T09:00:00Z', ends_at: '2026-12-10T09:30:00Z' }), now)!;
@@ -43,6 +47,8 @@ describe('what a clinic’s app asks', () => {
     // The answer goes after the `#`, so no server's log holds it.
     expect(backTo(r, { sealed: 'abc' })).toBe(`${BACK}#spine_link=abc&state=s`);
     expect(backTo(r, { refused: true })).toBe(`${BACK}#error=access_denied&state=s`);
+    expect(backTo(r, { error: 'clinic_unavailable' })).toBe(`${BACK}#error=clinic_unavailable&state=s`);
+    expect(backTo(r, { error: 'invalid_request' })).toBe(`${BACK}#error=invalid_request&state=s`);
   });
 });
 
