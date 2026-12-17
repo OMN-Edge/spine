@@ -68,6 +68,8 @@ const IN_PLACE: InPlace[] = [
   // A person's key for an app's copies of their chart, made on their device (docs/clinic-backbone.md, step 10): every approval before is at the first.
   ['app_grants', 'copy_key_version', 'INTEGER NOT NULL DEFAULT 1'],
   ['oauth_codes', 'page_sealed', 'TEXT'],
+  // The app's signing key, pinned by the person's device with the approval (SECURITY.md M-62): none before.
+  ['app_grants', 'app_pin', 'TEXT'],
   // What an app's event adds to its kind (a study, a reason, a count; docs/integrations.md, "What happened"): events from before have none.
   ['app_events', 'detail', 'TEXT'],
   // When a window for sending the whole of a patient's history, which the patient opened under Account, ends (docs/integrations.md, "Sending a history"): none opened before.

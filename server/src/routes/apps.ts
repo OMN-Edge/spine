@@ -176,7 +176,9 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
   app.get<{ Params: { id: string } }>('/api/oauth/apps/:id/copy-key', { preHandler: [requireAuth], config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
     const a = APP_ID.test(req.params.id) ? await store().apps.byId(req.params.id) : null;
     if (!a || a.state !== 'open') return reply.status(404).send({ error: 'no such app' });
-    return reply.header('Cache-Control', 'no-store').send({ version: copyKeyVersionNow(await store().apps.grantOf(req.userId, a.id)) });
+    const grant = await store().apps.grantOf(req.userId, a.id);
+    // The app's key as the device pinned it with the approval, ended or not: the device compares the key shown now with it (SECURITY.md M-62).
+    return reply.header('Cache-Control', 'no-store').send({ version: copyKeyVersionNow(grant), pin: grant?.app_pin ?? null });
   });
 
   // What the person allows: a code for the app, sent back to the address it registered. The device made the inbox and sealed what only it reads.
@@ -197,6 +199,9 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     if (state === null && b.state !== undefined || nonce === null && b.nonce !== undefined) return reply.status(400).send({ error: 'state and nonce are short text' });
     const sealed = b.sealed === undefined || b.sealed === null ? null : typeof b.sealed === 'string' && b.sealed.length <= SEALED_BYTES && /^[A-Za-z0-9_-]+$/.test(b.sealed) ? b.sealed : undefined;
     if (sealed === undefined) return reply.status(400).send({ error: 'what the device sealed, in base64url' });
+    // The app's signing key, pinned by the device under the account key: kept with the approval, never read here.
+    const appPin = b.app_pin === undefined || b.app_pin === null ? null : typeof b.app_pin === 'string' && /^[A-Za-z0-9_-]{40,200}$/.test(b.app_pin) ? b.app_pin : undefined;
+    if (appPin === undefined) return reply.status(400).send({ error: 'the app’s key as the device pinned it, in base64url', code: 'app_pin' });
     // The key for the app's copies, sealed to the app's page: only beside what is sealed to the app (which tells it the public half), and made at the version
     // this approval will carry, so the app's copies are sealed to the key the page can open.
     const pageSealed = b.page_sealed === undefined || b.page_sealed === null ? null : typeof b.page_sealed === 'string' && PAGE_SEALED.test(b.page_sealed) ? b.page_sealed : undefined;
@@ -204,7 +209,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     // Only for an app with a secret: the code is then exchanged by the app's server alone, so a code that leaked (to whoever started the sign-in with a page key of
     // their own) opens nothing.
     if (pageSealed !== null && !a.secret_hash) return reply.status(400).send({ error: 'the key for the app’s copies goes only to an app with a secret, which exchanges the code on its server', code: 'confidential' });
-    if (pageSealed !== null && b.copy_key_version !== copyKeyVersionNow(await s.apps.grantOf(req.userId, a.id))) return reply.status(409).send({ error: 'made with another version of the key', code: 'copy_key_version' });
+    if ((pageSealed !== null || b.copy_key_version !== undefined) && b.copy_key_version !== copyKeyVersionNow(await s.apps.grantOf(req.userId, a.id))) return reply.status(409).send({ error: 'made with another version of the key', code: 'copy_key_version' });
     const now = new Date().toISOString();
     // Everything is checked before anything is written, so a refusal leaves nothing behind.
     if (b.practice !== undefined && b.practice !== null && (typeof b.practice !== 'string' || !SLUG.test(b.practice))) return reply.status(400).send({ error: 'a practice’s address' });
@@ -219,7 +224,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     try {
       // Visits and appointment links go to an inbox, made on the device for this app.
       if (inbox) await s.inboxes.create(req.userId, { ...inbox, label: a.name, app_id: a.id, created_at: now });
-      const replaced = await s.apps.allow(req.userId, { id: randomUUID(), app_id: a.id, scopes, profile_id: inbox?.profile_id ?? null, inbox_id: inbox?.id ?? null, approved_version: shown }, now);
+      const replaced = await s.apps.allow(req.userId, { id: randomUUID(), app_id: a.id, scopes, profile_id: inbox?.profile_id ?? null, inbox_id: inbox?.id ?? null, approved_version: shown, app_pin: appPin }, now);
       if (replaced) await endInbox(req.userId, replaced, now);
       // A doctor the app names, connected only because the person ticked it: the patient's move, as every connection (M-60).
       if (typeof b.practice === 'string') {

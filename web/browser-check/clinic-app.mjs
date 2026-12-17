@@ -148,6 +148,12 @@ try {
     sealed = JSON.parse(s.to_string(s.crypto_box_open_easy(box.slice(s.crypto_box_NONCEBYTES), box.slice(0, s.crypto_box_NONCEBYTES), b64(outer.from), b64(keyFile.box.private))));
   } catch { /* checked below */ }
   check(sealed?.client_id === app.id && sealed?.nonce === 'n-1' && !!sealed?.inbox?.token, 'the app opens what the patient’s device sealed to it, with the key file’s box key, and finds the inbox');
+  let copyProved = false;
+  try {
+    const proof = b64(sealed.copy_key.proof);
+    copyProved = s.to_string(s.crypto_box_open_easy(proof.slice(s.crypto_box_NONCEBYTES), proof.slice(0, s.crypto_box_NONCEBYTES), b64(sealed.copy_key.public_key), b64(keyFile.box.private))) === `spine-copy-key:v1\n${app.id}\n1\nn-1`;
+  } catch { copyProved = false; }
+  check(/^[A-Za-z0-9_-]{43}$/.test(sealed?.copy_key?.public_key ?? '') && sealed?.copy_key?.version === 1 && copyProved && !('page_key' in (sealed?.copy_key ?? {})), 'and the public half of the patient’s key for its copies, with its version and the proof that their device holds it, to sign page keys for this patient');
 
   // A visit, signed and sealed as the guide's step 4 says.
   const pdf = await PDFDocument.create();
@@ -428,7 +434,11 @@ try {
   const pageSignIn = async (extra) => {
     const pageKey = s.crypto_box_keypair();
     const ver = randomBytes(48).toString('base64url');
-    const qq = new URLSearchParams({ response_type: 'code', client_id: app.id, redirect_uri: BACK, scope: 'openid email', state: 'st-chart', nonce: 'n-chart', code_challenge: createHash('sha256').update(ver).digest('base64url'), code_challenge_method: 'S256', page_key: to64(pageKey.publicKey), ...extra });
+    const challengeNow = createHash('sha256').update(ver).digest('base64url');
+    // The app's server signs its page's key for this sign-in with the app's signing key (the key file's), as the guide says.
+    // For its signed-in patient: bound to the key for the copies the app was told at the patient's approval (`copy_key` in what the device sealed to it).
+    const pageKeySig = to64(s.crypto_sign_detached(s.from_string(`spine-page-key:v2\n${app.id}\n${BACK}\n${to64(pageKey.publicKey)}\n${challengeNow}\n${sealed?.copy_key?.public_key}\n${sealed?.copy_key?.version}`), b64(keyFile.sign.private)));
+    const qq = new URLSearchParams({ response_type: 'code', client_id: app.id, redirect_uri: BACK, scope: 'openid email', state: 'st-chart', nonce: 'n-chart', code_challenge: challengeNow, code_challenge_method: 'S256', page_key: to64(pageKey.publicKey), page_key_sig: pageKeySig, ...extra });
     const asked = [];
     const onRequest = r => { asked.push(r.url()); if (r.url().startsWith(BACK)) back = new URL(r.url()); };
     pat.p.on('request', onRequest);
@@ -479,6 +489,16 @@ try {
   await pat.p.goto(`${base}/robots.txt`);
   const grantsAfter = await pat.p.evaluate(async () => (await (await fetch('/api/app-grants')).json()).grants.map(g => `${g.id}:${g.state}:${g.inbox_id}`).join());
   check(!!later.landed?.searchParams.get('code') && reopened?.teeth?.['37'] === 'filling' && later.told?.page_key === later.pageKey && grantsAfter === grantsAtChart, 'prompt=unlock gives the same key, sealed to the page’s new key, with no window, and the approval and its inbox stay as they were');
+  // A page key the app's key did not sign (a server that names one of its own): the key is not given, and the app is told consent_required.
+  const stranger64 = s.crypto_sign_keypair();
+  const forged = await pageSignIn({ prompt: 'unlock', page_key_sig: to64(s.crypto_sign_detached(s.from_string('spine-page-key:v1'), stranger64.privateKey)) });
+  check(forged.landed?.searchParams.get('error') === 'consent_required' && !forged.landed?.searchParams.get('code') && !forged.seed, 'a page key the app’s pinned key did not sign gets no key, and the app is told consent_required');
+  // What the app's server would sign for someone who opened its page as anyone else: its own signature, but not for this patient's key. No key either.
+  const unboundPage = s.crypto_box_keypair();
+  const unboundVer = randomBytes(48).toString('base64url');
+  const unboundChallenge = createHash('sha256').update(unboundVer).digest('base64url');
+  const unbound = await pageSignIn({ prompt: 'unlock', page_key: to64(unboundPage.publicKey), code_challenge: unboundChallenge, page_key_sig: to64(s.crypto_sign_detached(s.from_string(`spine-page-key:v1\n${app.id}\n${BACK}\n${to64(unboundPage.publicKey)}\n${unboundChallenge}`), b64(keyFile.sign.private))) });
+  check(unbound.landed?.searchParams.get('error') === 'consent_required' && !unbound.seed, 'a page key the app signed for nobody in particular, as it would for anyone who opens its page, gets no key');
   // The patient is counted for the app: on file (their care file) and treated this month (written to), on the developer's page.
   await dev.p.goto(`${base}/clinic-apps`); await dev.unlock(); await dev.go('/clinic-apps');
   await dev.press('What it used'); await wait(1500);

@@ -233,6 +233,8 @@ CREATE TABLE IF NOT EXISTS app_grants (
   -- Which of this person's keys for the app's copies of their chart is current (docs/clinic-backbone.md, step 10): their device makes it from their
   -- account key and this number, and approving the app again after ending it counts it up, so a key that leaked opens nothing sealed after.
   copy_key_version INTEGER NOT NULL DEFAULT 1,
+  -- The app's signing key as the person's device pinned it at the approval, sealed under their account key: Spine keeps it and cannot change it (SECURITY.md M-62).
+  app_pin TEXT,
   UNIQUE (user_id, app_id)
 );
 CREATE INDEX IF NOT EXISTS idx_app_grants_app ON app_grants(app_id);

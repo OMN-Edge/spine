@@ -34,10 +34,10 @@ export const appsApi = {
   apps: {
     /** An open app, by its id, for a return address it registered; 404 otherwise. */
     forConsent: (id: string, redirectUri: string) => req<{ app: AppForConsent }>(`${path`/api/oauth/apps/${id}`}?${new URLSearchParams({ redirect_uri: redirectUri })}`),
-    consent: (body: { client_id: string; version: number; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; code_challenge_method: 'S256'; sealed: string | null; inbox?: ConsentInbox; practice?: string; page_sealed?: string; copy_key_version?: number }) =>
+    consent: (body: { client_id: string; version: number; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; code_challenge_method: 'S256'; sealed: string | null; inbox?: ConsentInbox; practice?: string; page_sealed?: string; copy_key_version?: number; app_pin?: string }) =>
       post<{ redirect: string }>('/api/oauth/consent', body),
-    /** Which key for this app's copies of the chart the device makes now (the server counts the versions). */
-    copyKeyVersion: (id: string) => req<{ version: number }>(path`/api/oauth/apps/${id}/copy-key`),
+    /** Which key for this app's copies of the chart the device makes now (the server counts the versions), and the app's signing key as the device pinned it with the approval (`crypto/app-pin.ts`). */
+    copyKey: (id: string) => req<{ version: number; pin: string | null }>(path`/api/oauth/apps/${id}/copy-key`),
     /** The key for the app's copies alone, within an approval that stands: where to go back to, with a code or an error (`prompt=unlock`, or a returning person whose app's page asked for it). */
     unlock: (body: { client_id: string; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; code_challenge_method: 'S256'; sealed: string; page_sealed: string; copy_key_version: number }) =>
       post<{ redirect: string }>('/api/oauth/unlock', body),

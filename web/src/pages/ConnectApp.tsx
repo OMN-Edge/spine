@@ -6,7 +6,8 @@ import { vaultState } from '../crypto/vault-state';
 import { newInbox, pinAppKey } from '../crypto/inbox';
 import { sealForApp, type AppPayload } from '../crypto/apps';
 import { errorTo, refusalTo, requestOf } from '../app-requests';
-import { copyKeyParts, unlockable, unlockRedirect } from '../copy-key';
+import { copyKeyParts, copyKeyPublic, NotPinned, unlockable, unlockRedirect } from '../copy-key';
+import { appKeyState, pageKeySigned, rememberAppKey, sealAppPin } from '../crypto/app-pin';
 import { rememberable, rememberedRedirect } from '../remembered';
 import { summaryOf } from 'spine-core/share-overview';
 import { normaliseCard } from 'spine-core/emergency';
@@ -46,6 +47,10 @@ export default function ConnectApp() {
   // app's page sent its key gets the key for the app's copies of the chart with it (`copy-key.ts`), and `prompt=unlock` is only ever answered that way.
   const [going, setGoing] = useState<'trying' | 'no'>(() => (request && (rememberable(request) || unlockable(request) || request.prompt === 'unlock') ? 'trying' : 'no'));
   const cancelled = useRef(false);
+  // The app's signing key is not the one the person approved before (`crypto/app-pin.ts`): said on the window, before Allow.
+  const [keyChanged, setKeyChanged] = useState(false);
+  // The key the notice was shown for: Allow goes on for it, and asks again for any other.
+  const changeShownFor = useRef<string | null>(null);
 
   useEffect(() => {
     if (!request || !app || going !== 'trying' || askedRemembered.current || !(unlockable(request) || request.prompt === 'unlock')) return;
@@ -55,10 +60,14 @@ export default function ConnectApp() {
     if (!unlockable(request)) { go(errorTo(request, window.location.origin, 'invalid_request')); return; }
     const unlocked = vaultState.session()?.unlocked;
     if (!unlocked) { if (only) go(errorTo(request, window.location.origin, 'login_required')); else setGoing('no'); return; }
-    void unlockRedirect(request, app, unlocked, { version: id => api.apps.copyKeyVersion(id), unlock: body => api.apps.unlock(body) }).then(to => {
+    void unlockRedirect(request, app, unlocked, { copyKey: id => api.apps.copyKey(id), unlock: body => api.apps.unlock(body) }).then(to => {
       // No approval that covers it: `prompt=unlock` goes back with the server's error; otherwise the window, which approves it.
       if (only || new URL(to).searchParams.has('code')) go(to); else if (!cancelled.current) setGoing('no');
-    }, () => { if (only) go(errorTo(request, window.location.origin, 'server_error')); else if (!cancelled.current) setGoing('no'); });
+    }, err => {
+      // The app's key not pinned, changed since, or a page key it did not sign: the window for a request that may show it, `consent_required` for one that may not.
+      if (only) go(errorTo(request, window.location.origin, err instanceof NotPinned ? 'consent_required' : 'server_error'));
+      else if (!cancelled.current) setGoing('no');
+    });
   }, [request, app, going]);
 
   useEffect(() => {
@@ -77,6 +86,20 @@ export default function ConnectApp() {
     setDrained('running');
     drainRun.current = drainBeforeConsent(unlocked, app.id, () => undefined, { t, tn }).then(d => { if (needsTelling(d)) told.current = trouble(d); setDrained(d); return d; });
   }, [app, going, t, tn]);
+
+  useEffect(() => {
+    const unlocked = vaultState.session()?.unlocked;
+    if (!app || !unlocked || going !== 'no') return;
+    let live = true;
+    setKeyChanged(false);
+    // A failure here shows nothing: Allow asks again, and stops if it fails then.
+    void api.apps.copyKey(app.id).then(r => appKeyState(unlocked, app, r.pin)).then(k => {
+      if (!live) return;
+      setKeyChanged(k.changed);
+      if (k.changed) changeShownFor.current = app.sign_key;
+    }).catch(() => undefined);
+    return () => { live = false; };
+  }, [app, going]);
 
   useEffect(() => {
     if (!request) return;
@@ -117,6 +140,8 @@ export default function ConnectApp() {
   const allow = async () => {
     const unlocked = vaultState.session()?.unlocked;
     if (!unlocked) return;
+    // Whether the person had seen the notice for this key when they pressed: read now, since the page's own check can show it while this press waits.
+    const seenAtPress = changeShownFor.current;
     setBusy(true);
     setError('');
     try {
@@ -126,6 +151,16 @@ export default function ConnectApp() {
       const now = await drainBeforeConsent(unlocked, app.id, () => undefined, { t, tn });
       const next = afterDrain(told.current, now);
       if (!next.proceed) { told.current = next.told; setDrained(now); setBusy(false); return; }
+      // The app's key against the one pinned with the person's approval, checked here and not only when the page opened: a request that fails stops the approval, and a
+      // key that changed is said on the window before Allow goes on (`crypto/app-pin.ts`).
+      const { version, pin } = await api.apps.copyKey(app.id);
+      const known = await appKeyState(unlocked, app, pin);
+      if (known.changed && seenAtPress !== app.sign_key) {
+        changeShownFor.current = app.sign_key;
+        setKeyChanged(true);
+        setBusy(false);
+        return;
+      }
       const scope = request.scope.filter(s => s === 'openid' || ticked.has(s));
       const payload: AppPayload = { v: 1, at: new Date().toISOString(), client_id: app.id, nonce: request.nonce ?? null };
       if (scope.includes('profile') || scope.includes('health')) {
@@ -140,20 +175,29 @@ export default function ConnectApp() {
         inbox = { id: made.id, profile_id: profile, public_key: made.publicKey, sealed_private_key: made.sealedPrivateKey, token_hash: made.tokenHash, clinic_pin: await pinAppKey(unlocked, made.id, app.sign_key) };
         payload.inbox = made.code;
       }
-      // The key for the app's copies of the chart, when its page sent a key to seal it to, at the version this approval carries.
-      let page: { page_sealed: string; copy_key_version: number } | null = null;
+      // The key for the app's copies of the chart, at the version this approval carries: its public half always, so the app can sign page keys for this patient; its seed
+      // sealed to the page too, when the page sent a key the app signed for this sign-in, for this patient (or, at an approval of an app this account never pinned, unbound).
+      if (app.id !== request.client_id) throw new Error('not the app the request names');
+      const mine = await copyKeyPublic(unlocked, app, version, request.nonce ?? null);
+      payload.copy_key = mine;
+      let page: { page_sealed: string } | null = null;
       if (request.page_key) {
-        if (app.id !== request.client_id) throw new Error('not the app the request names');
-        const { version } = await api.apps.copyKeyVersion(app.id);
-        const parts = await copyKeyParts(unlocked, app.id, request.page_key, version);
+        const r = { ...request, page_key: request.page_key, page_key_sig: request.page_key_sig ?? '' };
+        if (!(await pageKeySigned(r, app.sign_key, { public_key: mine.public_key, version })) && (known.known || !(await pageKeySigned(r, app.sign_key)))) {
+          setError(t('This app’s request could not be checked. Go back to the app and try again.'));
+          setBusy(false);
+          return;
+        }
+        const parts = await copyKeyParts(unlocked, app, request.page_key, version, request.nonce ?? null);
         payload.copy_key = parts.copy_key;
-        page = { page_sealed: parts.page_sealed, copy_key_version: version };
+        page = { page_sealed: parts.page_sealed };
       }
-      const sealed = payload.profile || payload.health || payload.inbox || payload.copy_key ? await sealForApp(unlocked, app, payload) : null;
+      const sealed = await sealForApp(unlocked, app, payload);
       const { redirect } = await api.apps.consent({
         client_id: request.client_id, version: app.version, redirect_uri: request.redirect_uri, scope, state: request.state, nonce: request.nonce, code_challenge: request.code_challenge, code_challenge_method: 'S256',
-        sealed, ...(inbox ? { inbox } : {}), ...(doctor && withDoctor ? { practice: request.doctor! } : {}), ...(page ?? {}),
+        sealed, ...(inbox ? { inbox } : {}), ...(doctor && withDoctor ? { practice: request.doctor! } : {}), ...(page ?? {}), copy_key_version: version, app_pin: await sealAppPin(unlocked, app.id, app.sign_key),
       });
+      rememberAppKey(unlocked, app.id, app.sign_key);
       window.location.assign(redirect);
     } catch (err) {
       // The app changed after this page showed it (its name, its addresses or its keys): it is shown again as it is now, and nothing was allowed.
@@ -185,6 +229,7 @@ export default function ConnectApp() {
       </ul>
       {(ticked.has('visits') || ticked.has('links')) && who && <p className="mt-3 text-sm text-gray-700">{t('Visits go into the records open now: {name}. To choose another person, open their records first.', { name: who })}</p>}
       <p className="mt-3 text-sm text-gray-600">{t('You can end this at any time from Account. What {app} has already received, it keeps.', { app: app.name })}</p>
+      {keyChanged && <div className="mt-3"><Notice kind="notice">{t('{app} has changed its keys since you allowed it. If you did not expect that, ask the clinic before you allow it again.', { app: app.name })}</Notice></div>}
       <DrainNote drained={drained} app={app.name} />
       {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
       <div className="mt-5 flex flex-wrap gap-3">

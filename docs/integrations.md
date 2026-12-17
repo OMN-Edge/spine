@@ -62,6 +62,7 @@ Send the person to `https://<server>/connect-app` with:
 | `code_challenge`, `code_challenge_method` | PKCE: `S256` only |
 | `spine_doctor` | optional: the address of the doctor's practice (`slug` in their ID token), to offer the patient a tick to connect with them |
 | `page_key` | optional, for an app with a secret: the public half of a key pair the app's page made for this sign-in (32 bytes, base64url), when the page will show the patient their copies of the chart: their device seals the key for those copies to it ([clinic-backbone.md, step 10](clinic-backbone.md#10-a-patients-copy)) |
+| `page_key_sig` | with `page_key`: the app's signature of it for this sign-in and for its signed-in patient's key for the copies, made on its server with its signing key ([clinic-backbone.md, step 10](clinic-backbone.md#10-a-patients-copy)) |
 | `prompt` | optional: `none` (no window, below), `login` or `consent` (the window, always), or `unlock` (the key for the patient's copies alone, [clinic-backbone.md, step 10](clinic-backbone.md#10-a-patients-copy)) |
 
 The person signs in to Spine if they are not already, sees what the app asks for, and allows it or not. They come back to `redirect_uri` with `?code=…&state=…&iss=…`, or `?error=access_denied&state=…&iss=…`. Check `state` (it comes back exactly as sent) and `iss` (the server's address). The code is good once, for two minutes.
@@ -85,11 +86,11 @@ Then `POST /api/oauth/token` with a form: `grant_type=authorization_code`, `code
   "profile": { "name": "Sofia Exemplu", "born": "1990-01-01" },
   "health": { "medications": ["…"], "allergies": ["…"], "conditions": ["…"], "blood_type": "", "notes": "", "written_on": "2026-11-30" },
   "inbox": { "v": 1, "server": "https://spinevault.eu", "inbox": "<id>", "key": "<the inbox's X25519 public key>", "token": "<token>" },
-  "copy_key": { "public_key": "<the patient's X25519 public key for the app's copies>", "version": 1, "page_key": "<the page_key sent>" }
+  "copy_key": { "public_key": "<the patient's X25519 public key for the app's copies>", "version": 1, "proof": "<that the device holds it>", "page_key": "<the page_key sent, when one was>" }
 }
 ```
 
-Each part is there only if the person ticked it, and `copy_key` only when the request carried a `page_key`. Keep `inbox` with the patient's file: it is where visits go. `copy_key` is the key the clinic seals the patient's copies to; with it, `spine_page_sealed` carries the key's seed sealed to the page's key, which the app's server passes to its page unopened ([clinic-backbone.md, step 10](clinic-backbone.md#10-a-patients-copy)). It is null otherwise.
+Each part is there only if the person ticked it; `copy_key` is there at every approval, with `page_key` when the request carried one. Keep `inbox` with the patient's file: it is where visits go. `copy_key` is the key the clinic seals the patient's copies to; with it, `spine_page_sealed` carries the key's seed sealed to the page's key, which the app's server passes to its page unopened ([clinic-backbone.md, step 10](clinic-backbone.md#10-a-patients-copy)). It is null otherwise.
 
 ### Signing in again without the window
 

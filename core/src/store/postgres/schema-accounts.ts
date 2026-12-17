@@ -649,6 +649,7 @@ ALTER TABLE clinic_apps ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAUL
 ALTER TABLE app_grants ADD COLUMN IF NOT EXISTS approved_version INTEGER;
 ALTER TABLE app_grants ADD COLUMN IF NOT EXISTS copy_key_version INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE oauth_codes ADD COLUMN IF NOT EXISTS page_sealed TEXT;
+ALTER TABLE app_grants ADD COLUMN IF NOT EXISTS app_pin TEXT;
 -- Patients' keys are no longer made on an app's server from a half Spine kept: the halves, the addresses an app asked for them from and their count go.
 ALTER TABLE clinic_apps DROP COLUMN IF EXISTS share_from;
 DROP TABLE IF EXISTS backbone_key_shares;
