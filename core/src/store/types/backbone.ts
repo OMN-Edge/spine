@@ -117,6 +117,12 @@ export interface BackboneRepository {
   /** Removes a member (never the owner); what is sealed to them goes. */
   remove(clinicId: string, memberId: string, now: string): Promise<boolean>;
   /**
+   * An active member's role changed in place (never to or from owner), only from `expected`, the role the caller checked: the role they had, or null when nothing changed. What the new role may not open
+   * goes as when someone leaves it (care files whose key they held go stale, the desk leaves every care team, a reviewer who no longer reviews loses
+   * the drop box's keys and it waits for a new version).
+   */
+  setRole(clinicId: string, memberId: string, expected: BackboneRole, role: BackboneRole, now: string): Promise<BackboneRole | null>;
+  /**
    * A new version of the clinic's key, sealed to every active member and to the recovery key's public half: refused unless it is the next version and
    * names every active member and no one else.
    */

@@ -1497,6 +1497,15 @@ A dentist signs in to the clinic's app with Spine at the start of the day, and t
 
 Status: auto (`server/src/__tests__/backbone-proof.test.ts` on every engine, `server/src/__tests__/mail-i18n.test.ts` for the mails in each language, `server/src/__tests__/spine-client.test.ts` with the package's page side, `check:clinic-app`: the code in the fragment, the app's secret refused, the page's key not exportable, the mails in the outbox and the Account's list).
 
+### 20.6d1b The app knows who works at its clinics, and a role changes without starting over
+A dental clinic's app shows its calendar and its patients' phone numbers to the clinic's people. A receptionist is promoted to doctor; later a doctor leaves.
+
+- When someone signs in to the app as a person of the clinic, Spine's signed ID token names their clinics in that app and their role in each; someone in none gets an empty list, and a patient's sign-in has no such list. The app gives access to its own data by that, not by what the page says.
+- The app's feed tells it when someone joins, changes role or leaves (removed, or their Spine account deleted), with the person's identifier for that app; when the owner's account is deleted, it tells that the next member owns the clinic. With its own key, the app can read a clinic's whole list again, and nothing of another app's clinics.
+- The owner (or an admin, for doctors and the front desk) changes a role in place: the person stays the same member, with their history and care teams. Moving to the front desk takes them off every care team; an admin who moves down stops opening the files the clinic opens to admins; what they held keys of waits for a new version. Nobody makes or unmakes an owner, or changes their own role. The person gets a mail from Spine naming who changed it.
+
+Status: auto (`server/src/__tests__/backbone-members.test.ts` on every engine, `server/src/__tests__/mail-i18n.test.ts` for the mail in each language).
+
 ### 20.6d2 A patient reads their chart in the clinic's app
 A patient signed in to a dental clinic's app with an email code opens their chart: what the clinic chose to show them of their care file, the latest version and the earlier ones.
 

@@ -165,6 +165,36 @@ export function backboneRepository(q: Query): BackboneRepository {
       if ((await changed(q, 'DELETE FROM backbone_dropbox_keys WHERE clinic_id = $1 AND member_id = $2', [clinicId, memberId])) > 0) await q('UPDATE backbone_clinics SET dropbox_stale = 1 WHERE id = $1', [clinicId]);
       return true;
     },
+    async setRole(clinicId, memberId, expected, role, now) {
+      // Only from the role the caller checked: one changed meanwhile (an admin's move of a doctor the owner just made an admin) changes nothing.
+      const m = await one<{ role: string }>(q, "SELECT role FROM backbone_members WHERE id = $1 AND clinic_id = $2 AND state = 'active'", [memberId, clinicId]);
+      if (!m || m.role !== expected || m.role === 'owner' || role === 'owner' || m.role === role) return null;
+      const before = m.role as BackboneRole;
+      // One statement takes the change from the role it was read with: two changes at once cannot both land.
+      if ((await changed(q, "UPDATE backbone_members SET role = $3 WHERE id = $1 AND clinic_id = $2 AND state = 'active' AND role = $4", [memberId, clinicId, role, before])) !== 1) return null;
+      const c = await one<{ access: string; deposit_roles: string }>(q, 'SELECT access, deposit_roles FROM backbone_clinics WHERE id = $1', [clinicId]);
+      // What the new role may not open goes as it does when someone leaves it: each file whose key they held is stale until a new version is made
+      // without them. The front desk is on no care team, so it leaves every one; an admin who moves down stops opening the files the clinic opens to
+      // admins, unless they are on the care team.
+      const held = role === 'desk' ? 'TRUE'
+        : before === 'admin' && c?.access === 'care_team_and_admins' ? 'NOT EXISTS (SELECT 1 FROM backbone_care x WHERE x.clinic_id = k.clinic_id AND x.file_id = k.file_id AND x.member_id = k.holder)' : null;
+      if (held) {
+        await q(`UPDATE backbone_files SET stale = 1 WHERE clinic_id = $1 AND file_id IN (SELECT k.file_id FROM backbone_file_keys k WHERE k.clinic_id = $1 AND k.holder = $2 AND ${held})`, [clinicId, memberId]);
+        await q(`DELETE FROM backbone_file_keys WHERE clinic_id = $1 AND holder = $2 AND file_id IN (SELECT k.file_id FROM backbone_file_keys k WHERE k.clinic_id = $1 AND k.holder = $2 AND ${held})`, [clinicId, memberId]);
+      }
+      if (role === 'desk') await q('DELETE FROM backbone_care WHERE clinic_id = $1 AND member_id = $2', [clinicId, memberId]);
+      // An admin who moves down loses the invitations they made, as one removed does: kept, they would work again if the admin were made one again (S-156).
+      if (before === 'admin') await q('DELETE FROM backbone_invites WHERE clinic_id = $1 AND created_by = $2', [clinicId, memberId]);
+      // A reviewer whose new role does not review loses their keys of the drop box, and it waits for a version without them; one who now reviews and
+      // holds no key leaves it waiting for one.
+      const reviewers = rolesOf(c?.deposit_roles);
+      if (reviewers.includes(before) && !reviewers.includes(role) && (await changed(q, 'DELETE FROM backbone_dropbox_keys WHERE clinic_id = $1 AND member_id = $2', [clinicId, memberId])) > 0) {
+        await q('UPDATE backbone_clinics SET dropbox_stale = 1 WHERE id = $1', [clinicId]);
+      }
+      await markKeyless(q, clinicId);
+      await q('UPDATE backbone_clinics SET updated_at = $2 WHERE id = $1', [clinicId, now]);
+      return before;
+    },
     async rotate(clinicId, version, wrapped, recoveryWrapped, now) {
       const c = await one<{ key_version: number }>(q, 'SELECT key_version FROM backbone_clinics WHERE id = $1', [clinicId]);
       if (!c || Number(c.key_version) + 1 !== version) return 'stale';

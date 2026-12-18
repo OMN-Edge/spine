@@ -8,7 +8,7 @@ import { paymentFailedMail, planEndsMail, planPausedMail, planResumedMail, trial
 import { ACCESS, CHANGES, accessMail, accountDeletedMail, recordsErasedMail, newSignInMail, securityChangeMail, type AccessEvent, type Change } from '../identity/index.js';
 import { missing, recipientLanguage, tm, tmn } from '../mail/i18n.js';
 import { DICTIONARIES } from '../mail/translations.js';
-import { keyChangeMail } from '../backbone/notify.js';
+import { keyChangeMail, roleChangeMail } from '../backbone/notify.js';
 
 const LANGS = INTERFACE_LANGUAGES.filter(l => l !== 'en');
 const placeholders = (s: string) => [...new Set([...s.matchAll(/\{(\w+)\}/g)].map(m => m[1]))].sort().join(',');
@@ -29,6 +29,7 @@ function everyMail(language: string) {
     recordsErasedMail(to, 'wiped', at), recordsErasedMail(to, 'resetByLink', at), accountDeletedMail(to, at),
     ...(Object.keys(ACCESS) as AccessEvent[]).map(e => accessMail(to, e, { email: 'b@example.org' })),
     ...(['dropbox_keyed', 'clinic_created'] as const).map(k => keyChangeMail(to, k, { clinic: 'Clinica Exemplu', app: 'Programări Exemplu', by: 'b@example.org', at })),
+    roleChangeMail(to, { clinic: 'Clinica Exemplu', app: 'Programări Exemplu', by: 'b@example.org', before: 'doctor', after: 'desk', at }),
   ];
 }
 

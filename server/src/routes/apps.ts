@@ -4,7 +4,7 @@ import { parse as parseQuery } from 'node:querystring';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { discardStudiesOfApp, endInbox } from '../inbox-studies.js';
 import { requireAuth, requireRecentAuth, sessionUser } from 'spine-core/routes/middleware.js';
-import { APP_ALERT_KINDS, APP_FEED_KINDS, APP_LOG_KINDS, type AppGrantRecord, type ClinicAppDetails, type ClinicAppFields, type ClinicAppRecord } from 'spine-core/store/types.js';
+import { APP_ALERT_KINDS, APP_FEED_KINDS, APP_LOG_KINDS, APP_MEMBER_KINDS, type AppGrantRecord, type ClinicAppDetails, type ClinicAppFields, type ClinicAppRecord } from 'spine-core/store/types.js';
 import { mailAfter, secondFactorMethod, securityChangeMail } from '../identity/index.js';
 import { publicUrl } from 'spine-core/config.js';
 import { needs, type Doors } from '../staff/jobs.js';
@@ -13,6 +13,7 @@ import { hashOf, pkceMatches, sameHash, signerFrom, subjectFor, type Signer } fr
 import { appOfAssertion, issuer } from '../apps/assertion.js';
 import { noteApp } from '../apps/events.js';
 import { pathOf, proofKey } from '../apps/dpop.js';
+import { clinicsClaim } from '../backbone/members.js';
 import { inboxFields, OPEN_INBOXES_LIMIT } from './inboxes.js';
 import { countUse, monthOf, usageSince } from '../apps/usage.js';
 import { windowCounter } from '../rate-limit.js';
@@ -164,7 +165,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
       // `prompt=none`: a person who allowed the app before is signed in again with no window (docs/integrations.md, "Signing in again without the window").
       // `prompt=unlock` (Spine's own): no window, the records opened on the device, and only the key for the app's copies of the chart (docs/clinic-backbone.md, step 10).
       prompt_values_supported: ['none', 'unlock'],
-      claims_supported: ['iss', 'sub', 'aud', 'exp', 'iat', 'nonce', 'email', 'email_verified', 'spine_practice'],
+      claims_supported: ['iss', 'sub', 'aud', 'exp', 'iat', 'nonce', 'email', 'email_verified', 'spine_practice', 'spine_clinics'],
       authorization_response_iss_parameter_supported: true,
     });
   });
@@ -448,6 +449,8 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
       const claims: Record<string, unknown> = { iss: issuer(), sub, aud: a.id, iat, exp: iat + TOKEN_S };
       if (code.nonce) claims.nonce = code.nonce;
       if (scopes.includes('email')) { claims.email = user.email; claims.email_verified = !!user.email_verified_at; }
+      // A person of the clinic: their clinics of this app and their role in each, signed, so the app's server trusts nothing the page says of them (M-62).
+      if (scopes.includes('clinic')) claims.spine_clinics = await clinicsClaim(user.id, a.id);
       if (scopes.includes('practice')) {
         const p = await s.practices.mine(user.id);
         if (p?.state === 'open') claims.spine_practice = { slug: p.slug, name: `${p.title} ${p.name}`.trim(), profile: publicUrl(`/dr/${p.slug}`) };
@@ -496,7 +499,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     const page = rows.slice(0, FEED_PAGE);
     const last = page.at(-1);
     return reply.send({
-      events: page.map(e => ({ id: e.id, kind: e.kind, sub: e.sub, inbox: e.inbox_id, ...(e.ref ? { delivery: e.ref } : {}), ...(e.detail?.study ? { study: e.detail.study } : {}), ...(e.detail?.reason ? { reason: e.detail.reason } : {}),
+      events: page.map(e => APP_MEMBER_KINDS.includes(e.kind) ? { id: e.id, kind: e.kind, sub: e.sub, clinic: e.ref, member: e.detail?.member ?? null, role: e.detail?.role ?? null, ...(e.detail?.reason ? { reason: e.detail.reason } : {}), at: e.at } : ({ id: e.id, kind: e.kind, sub: e.sub, inbox: e.inbox_id, ...(e.ref ? { delivery: e.ref } : {}), ...(e.detail?.study ? { study: e.detail.study } : {}), ...(e.detail?.reason ? { reason: e.detail.reason } : {}),
         ...(e.detail?.skipped ? { skipped: e.detail.skipped } : {}), ...(e.detail?.until ? { until: e.detail.until } : {}), at: e.at })),
       next: last ? cursorOut(last.at, last.id) : (typeof req.query.after === 'string' && req.query.after) || null,
       more: rows.length > FEED_PAGE,

@@ -1,5 +1,13 @@
 /** The mail's words in Romanian, French and German: an English string to its translation (see i18n.ts). Formal address throughout, as the screens use. */
 const ro: Record<string, string> = {
+  "Your role in a clinic changed": "Rolul tău într-o clinică s-a schimbat",
+  "{by} changed your role in {clinic}, in {app}, from {before} to {after}.": "{by} ți-a schimbat rolul în {clinic}, în {app}, din {before} în {after}.",
+  "If this is not what you expected, ask the clinic’s owner.": "Dacă nu te așteptai la asta, întreabă proprietarul clinicii.",
+  "Changed by": "Schimbat de",
+  "owner": "proprietar",
+  "admin": "administrator",
+  "doctor": "medic",
+  "front desk": "recepție",
   "A new key for a clinic’s drop box": "O cheie nouă pentru cutia de documente a unei clinici",
   "{by} made a new key for the drop box of {clinic}, in {app}. The files and appointment links patients send from now on are sealed to it, and only the people it was given to can open them.": "{by} a făcut o cheie nouă pentru cutia de documente a clinicii {clinic}, în {app}. Fișierele și linkurile pentru programări pe care pacienții le trimit de acum sunt sigilate cu ea și doar persoanele cărora le-a fost dată le pot deschide.",
   "If it was expected, there is nothing to do. If nobody in the clinic made it, someone may hold a key they should not: tell the clinic’s owner, and end the app’s access under your account.": "Dacă era de așteptat, nu ai nimic de făcut. Dacă nimeni din clinică nu a făcut-o, cineva ar putea avea o cheie pe care nu ar trebui să o aibă: spune-i proprietarului clinicii și încheie accesul aplicației din contul tău.",
@@ -226,6 +234,14 @@ const ro: Record<string, string> = {
 };
 
 const fr: Record<string, string> = {
+  "Your role in a clinic changed": "Votre rôle dans une clinique a changé",
+  "{by} changed your role in {clinic}, in {app}, from {before} to {after}.": "{by} a changé votre rôle dans {clinic}, dans {app}, de {before} à {after}.",
+  "If this is not what you expected, ask the clinic’s owner.": "Si vous ne vous y attendiez pas, demandez au propriétaire de la clinique.",
+  "Changed by": "Modifié par",
+  "owner": "propriétaire",
+  "admin": "administrateur",
+  "doctor": "médecin",
+  "front desk": "accueil",
   "A new key for a clinic’s drop box": "Une nouvelle clé pour la boîte de dépôt d’une clinique",
   "{by} made a new key for the drop box of {clinic}, in {app}. The files and appointment links patients send from now on are sealed to it, and only the people it was given to can open them.": "{by} a créé une nouvelle clé pour la boîte de dépôt de {clinic}, dans {app}. Les fichiers et les liens de rendez-vous que les patients envoient désormais sont scellés pour elle, et seules les personnes à qui elle a été remise peuvent les ouvrir.",
   "If it was expected, there is nothing to do. If nobody in the clinic made it, someone may hold a key they should not: tell the clinic’s owner, and end the app’s access under your account.": "Si c’était prévu, vous n’avez rien à faire. Si personne à la clinique ne l’a créée, quelqu’un détient peut-être une clé qu’il ne devrait pas avoir : prévenez le propriétaire de la clinique et mettez fin à l’accès de l’application depuis votre compte.",
@@ -452,6 +468,14 @@ const fr: Record<string, string> = {
 };
 
 const de: Record<string, string> = {
+  "Your role in a clinic changed": "Ihre Rolle in einer Klinik hat sich geändert",
+  "{by} changed your role in {clinic}, in {app}, from {before} to {after}.": "{by} hat Ihre Rolle in {clinic}, in {app}, von {before} zu {after} geändert.",
+  "If this is not what you expected, ask the clinic’s owner.": "Wenn Sie das nicht erwartet haben, fragen Sie die Inhaberin oder den Inhaber der Klinik.",
+  "Changed by": "Geändert von",
+  "owner": "Inhaber",
+  "admin": "Administrator",
+  "doctor": "Arzt",
+  "front desk": "Empfang",
   "A new key for a clinic’s drop box": "Ein neuer Schlüssel für den Briefkasten einer Klinik",
   "{by} made a new key for the drop box of {clinic}, in {app}. The files and appointment links patients send from now on are sealed to it, and only the people it was given to can open them.": "{by} hat einen neuen Schlüssel für den Briefkasten von {clinic} erstellt, in {app}. Dateien und Terminlinks, die Patienten ab jetzt senden, werden damit versiegelt, und nur die Personen, denen er gegeben wurde, können sie öffnen.",
   "If it was expected, there is nothing to do. If nobody in the clinic made it, someone may hold a key they should not: tell the clinic’s owner, and end the app’s access under your account.": "Wenn das erwartet war, ist nichts zu tun. Wenn niemand in der Klinik ihn erstellt hat, hält vielleicht jemand einen Schlüssel, den er nicht haben sollte: Sagen Sie es der Inhaberin oder dem Inhaber der Klinik und beenden Sie den Zugang der App in Ihrem Konto.",

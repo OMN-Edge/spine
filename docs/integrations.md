@@ -73,7 +73,7 @@ Then `POST /api/oauth/token` with a form: `grant_type=authorization_code`, `code
 { "access_token": "…", "token_type": "Bearer", "expires_in": 600, "scope": "openid email visits", "id_token": "…", "spine_sealed": "…", "spine_page_sealed": null }
 ```
 
-`scope` is what the person allowed, which may be less than was asked. The ID token is a JWT signed with EdDSA (Ed25519); check it with the key at `/api/oauth/jwks`: `iss`, `aud` (the app's id), `exp`, and `nonce`. `sub` is the person's identifier for this app: the same each time, different for every other app. With `email`: `email` and `email_verified`. With `practice`, for a doctor whose practice is open: `spine_practice` with its `slug`, the doctor's `name` and their profile's address. `GET /api/oauth/userinfo` with the access token (a JWT of type `at+jwt`, ten minutes) answers `sub` and the email. Neither token carries anything that names the person across apps.
+`scope` is what the person allowed, which may be less than was asked. The ID token is a JWT signed with EdDSA (Ed25519); check it with the key at `/api/oauth/jwks`: `iss`, `aud` (the app's id), `exp`, and `nonce`. `sub` is the person's identifier for this app: the same each time, different for every other app. With `email`: `email` and `email_verified`. With `practice`, for a doctor whose practice is open: `spine_practice` with its `slug`, the doctor's `name` and their profile's address. With `clinic`: `spine_clinics`, the person's clinics of this app on the backbone, each `{ "id", "member", "role" }` (`owner`, `admin`, `doctor` or `desk`), and `[]` for someone in none: give the person access to the clinic's data in the app by it, and keep it current from the feed (`member_*`, below), since the token is read once, at sign-in. `GET /api/oauth/userinfo` with the access token (a JWT of type `at+jwt`, ten minutes) answers `sub` and the email. Neither token carries anything that names the person across apps.
 
 `spine_sealed` is what the person's device sealed to the app, or null. It is base64url of `{"v":1,"from":"<the person's X25519 public key for this app>","box":"<nonce || box>"}`; open the box with `crypto_box_open_easy(<box>, <nonce>, <from>, <the app's box private key>)` (the nonce is its first `crypto_box_NONCEBYTES`, 24 bytes). `from` is the person's key for this app alone (another app is given another), the same from every device: keep it with `sub` the first time, and refuse a later one that names another key. Check that `client_id` inside is the app's and `nonce` the one sent, as in the ID token. Inside:
 
@@ -302,6 +302,14 @@ What the patient's device did with what the app sent, told by the device:
 - `history_window`: the patient opened a window for sending their history ("A history after the first day", step 4): `until` is when it ends. Send the history now, within it.
 - `inbox_ended`: the person disconnected the inbox; they can still sign in to the app.
 - `ended`: the person ended all they allowed, or deleted their account. Sign-ins with them fail and the inbox is gone.
+
+Who works at the app's clinics on the backbone, told by Spine as it changes ([clinic-backbone.md](clinic-backbone.md), "People"), each `{ "id", "kind", "sub", "clinic", "member", "role", "at" }` with `sub` the person's identifier for this app:
+
+- `member_added`: they joined the clinic, by an invitation or by setting it up (`role` `owner`).
+- `member_role`: their role changed (by the owner or an admin, or to `owner` when the clinic passed to them because its owner's account was deleted): give and take the app's own data's access by the new role now, without waiting for them to sign in again.
+- `member_removed`: they left it, with `reason` `removed` (by the owner or an admin) or `account_deleted`; `role` is the one they had. Take their access to the clinic's data away.
+
+The whole list of one clinic, to check what the app keeps against Spine's (after its server was down longer than the feed keeps, or when it starts): `GET /api/backbone/apps/clinics/<clinic>/members`, with an assertion signed with the app's key for that address, as for the feed. It answers `{ "members": [{ "member", "sub", "role", "since" }] }` for one of the app's clinics, `404` for any other, and names nobody outside the clinic.
 
 An event holds no content: a reason is one of the words above, and what it says is the patient's device's word. A device from before these existed tells only that it removed a delivery, which is told as `taken`.
 
