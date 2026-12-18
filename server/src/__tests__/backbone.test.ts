@@ -1,3 +1,4 @@
+import { auth, codeOf, openSession, redeemClinic } from './helpers/dpop.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
@@ -45,16 +46,16 @@ describe('the clinic backbone', () => {
   const signIn = async (who: string, appName = 'Clinica Exemplu', scope = ['openid', 'clinic']) => {
     const verifier = b64(48);
     const consent = (await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies[who] }, payload: { version: 0, client_id: apps[appName], redirect_uri: BACK, scope, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null } })).json();
-    const code = new URL(consent.redirect).searchParams.get('code')!;
-    const tokens = (await app.inject({ method: 'POST', url: '/api/oauth/token', headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: apps[appName], redirect_uri: BACK, code_verifier: verifier }).toString() })).json();
-    return app.inject({ method: 'POST', url: '/api/backbone/sessions', payload: { access_token: tokens.access_token } });
+    const code = codeOf(consent.redirect);
+    const tokens = (await redeemClinic(app, { code, client_id: apps[appName], redirect_uri: BACK, code_verifier: verifier })).tokens;
+    return openSession(app, tokens.access_token);
   };
   const bb = (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) =>
-    app.inject({ method, url, headers: { authorization: `Bearer ${sessions[who]}`, origin: 'https://clinic-app.example', ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+    app.inject({ method, url, headers: { ...auth(sessions[who], method, url), origin: 'https://clinic-app.example', ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
 
   it('makes a session only from an open app’s access token with the clinic scope', async () => {
     expect((await signIn('ana', 'Clinica Exemplu', ['openid'])).statusCode).toBe(401);
-    expect((await app.inject({ method: 'POST', url: '/api/backbone/sessions', payload: { access_token: 'x.y.z' } })).statusCode).toBe(401);
+    expect((await openSession(app, 'x.y.z')).statusCode).toBe(401);
     sessions.ana = (await signIn('ana')).json().session;
     sessions.bogdan = (await signIn('bogdan')).json().session;
     sessions.anaOther = (await signIn('ana', 'Another app')).json().session;

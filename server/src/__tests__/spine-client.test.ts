@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   backboneCall, deleteFile, listCopies, makeCopy, newCareFile, newClinic, openCopy, openRecord, patientKeyPair, readCopy, recordReader,
   saveCopy, sealCopy, sealRecord, sealedSize, sendPieces, spineApp, studySource, toB64, type AppConfig, type BackboneAt, type SpineApp,
+  codeFromFragment, finishClinicSignIn, openBackbone, pageKey, startClinicSignIn,
 } from '@omn-edge/spine-client';
 import { resolveDataDir } from 'spine-core/config.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
@@ -65,8 +66,10 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     });
     expect(res.statusCode, res.body).toBe(200);
     const back = new URL(res.json().redirect);
-    expect(back.searchParams.get('state')).toBe(q.get('state'));
-    return { code: back.searchParams.get('code')!, inbox };
+    // A clinic sign-in answers in the fragment, for the person's page; every other in the query, for the app's server.
+    const answer = scope.includes('clinic') ? new URLSearchParams(back.hash.slice(1)) : back.searchParams;
+    expect(answer.get('state')).toBe(q.get('state'));
+    return { code: answer.get('code')!, inbox, hash: back.hash };
   };
 
   beforeAll(async () => {
@@ -156,12 +159,18 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
   let clinic: ReturnType<typeof newClinic>;
 
   it('opens a clinic\'s area for a person of the clinic, and keeps a record the package seals, read back in parts and opened', async () => {
-    const started = await spine.start({ scope: ['openid', 'clinic'] });
+    // The person's page, never the app's server: the app's server will not even start it.
+    await expect(spine.start({ scope: ['openid', 'clinic'] })).rejects.toThrow(/page/);
+    const page = { url: issuer, clientId: appId, redirectUri: BACK, fetch: bridge };
+    const started = await startClinicSignIn(page);
     const staffKeys = (await createAccountKeys('another long enough master password', FAST)).unlocked;
     const allowed = await allow(staff, staffKeys, started, false);
-    const signed = await spine.finish(allowed.code, started.verifier, started.nonce);
-    const { session } = await spine.backboneSession(signed.accessToken!);
-    at = { server: issuer, session, fetch: bridge };
+    const key = await pageKey();
+    const tokens = await finishClinicSignIn(page, codeFromFragment(page, allowed.hash, started.state), started.verifier, key);
+    // The app's server is handed the ID token alone, and checks it.
+    expect((await spine.checkIdToken(tokens.idToken, started.nonce)).sub).toBeTruthy();
+    const { session } = await openBackbone(page, tokens.accessToken, key);
+    at = { server: issuer, session, key, fetch: bridge };
     clinic = newClinic(s, 'Cabinet Exemplu');
     const made = await backboneCall<{ clinic: { id: string }; member: { id: string } }>(at, 'POST', '/clinics', clinic.body);
     expect(made.status, JSON.stringify(made.body)).toBe(200);

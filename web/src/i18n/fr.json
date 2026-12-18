@@ -3826,5 +3826,10 @@
  "Image in the scan": "Image du scanner",
  "This image cannot be shown.": "Cette image ne peut pas être affichée.",
  "The images as the clinic saved them, one after another. Nothing here measures or changes them, and it is not a tool for diagnosis.": "Les images telles que le cabinet les a enregistrées, l’une après l’autre. Rien ici ne les mesure ni ne les modifie, et ce n’est pas un outil de diagnostic.",
- "For JavaScript and TypeScript, in Node or the browser: spine-client does the app’s side of both guides, from signing people in to sealed records and large files. Spine runs its released version against itself on every change.": "Pour JavaScript et TypeScript, dans Node ou le navigateur : spine-client fait la part de l’application dans les deux guides, de la connexion des personnes aux dossiers scellés et aux gros fichiers. Spine fait tourner sa version publiée contre lui-même à chaque changement."
+ "For JavaScript and TypeScript, in Node or the browser: spine-client does the app’s side of both guides, from signing people in to sealed records and large files. Spine runs its released version against itself on every change.": "Pour JavaScript et TypeScript, dans Node ou le navigateur : spine-client fait la part de l’application dans les deux guides, de la connexion des personnes aux dossiers scellés et aux gros fichiers. Spine fait tourner sa version publiée contre lui-même à chaque changement.",
+ "A new key for a clinic’s drop box": "Une nouvelle clé pour la boîte de dépôt d’une clinique",
+ "A clinic was created under your account": "Une clinique a été créée sous votre compte",
+ "{by} made a new key for the drop box of {clinic}": "{by} a créé une nouvelle clé pour la boîte de dépôt de {clinic}",
+ "The clinic {clinic} was created under your account": "La clinique {clinic} a été créée sous votre compte",
+ "If nobody in the clinic made it, end what you allowed and tell the clinic’s owner.": "Si personne à la clinique ne l’a fait, mettez fin à ce que vous avez autorisé et prévenez le propriétaire de la clinique."
 }

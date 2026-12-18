@@ -1488,6 +1488,15 @@ A patient of a dental clinic's app has a scan on their phone and sends it to the
 
 Status: auto (`server/src/__tests__/patient-deposits.test.ts` on every engine, `server/src/__tests__/silent-signin.test.ts` and `web/src/app-requests.test.ts` for the scope that is gone, `check:clinic-app`).
 
+### 20.6d1 A person of the clinic signs in from their own page, and is told when a key changes
+A dentist signs in to the clinic's app with Spine at the start of the day, and the clinic's records open in their browser. The app's server never holds what opens the clinic, and when someone makes a new key for the clinic's drop box, the owner hears of it from Spine.
+
+- The app's page makes a key in the browser that script cannot read out, sends the person to Spine with `openid clinic`, and gets the code back in the address's fragment, which never reaches the app's server. The page redeems it with a proof by its key and no secret, and opens a session bound to that key; every call to the clinic's records carries a fresh proof. A code redeemed with the app's secret is refused, and so is a token or a session sent without a proof by its key, with another key's, for another call, or a second time.
+- A sign-in that asks `clinic` cannot also ask for a patient's scope. Sessions made before calls were proved open nothing: everyone signs in again once.
+- When an owner or admin makes a new drop-box key, the owner and everyone it was sealed to get a mail naming who made it, and see it beside the app under Account for a month; when a clinic is made, its owner does. The app does not show these and cannot stop them.
+
+Status: auto (`server/src/__tests__/backbone-proof.test.ts` on every engine, `server/src/__tests__/mail-i18n.test.ts` for the mails in each language, `server/src/__tests__/spine-client.test.ts` with the package's page side, `check:clinic-app`: the code in the fragment, the app's secret refused, the page's key not exportable, the mails in the outbox and the Account's list).
+
 ### 20.6d2 A patient reads their chart in the clinic's app
 A patient signed in to a dental clinic's app with an email code opens their chart: what the clinic chose to show them of their care file, the latest version and the earlier ones.
 

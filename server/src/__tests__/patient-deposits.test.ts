@@ -1,3 +1,4 @@
+import { auth, codeOf, openSession as openStaffSession, redeemClinic } from './helpers/dpop.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { APP_FEED_KINDS, APP_LOG_KINDS } from 'spine-core/store/types.js';
@@ -37,10 +38,10 @@ describe('deposits from patients', () => {
   const consent = async (who: string, client: string, scope: string[]) => {
     const verifier = b64(48);
     const done = (await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies[who], 'x-forwarded-for': `10.9.${Math.floor(++from / 250)}.${1 + (from % 250)}` }, payload: { version: 0, client_id: client, redirect_uri: BACK, scope, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null } })).json();
-    const code = new URL(done.redirect).searchParams.get('code')!;
-    return (await app.inject({ method: 'POST', url: '/api/oauth/token', headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: client, redirect_uri: BACK, code_verifier: verifier }).toString() })).json().access_token as string;
+    const code = codeOf(done.redirect);
+    return (await redeemClinic(app, { code, client_id: client, redirect_uri: BACK, code_verifier: verifier })).tokens.access_token as string;
   };
-  const staffSession = async (who: string, client: string) => (await app.inject({ method: 'POST', url: '/api/backbone/sessions', payload: { access_token: await consent(who, client, ['openid', 'clinic']) } })).json().session as string;
+  const staffSession = async (who: string, client: string) => (await openStaffSession(app, await consent(who, client, ['openid', 'clinic']))).json().session as string;
   /** The app's server opens a drop-box session for one of its clinics, proving itself with its key. */
   const openSession = (clinicId: string, client = appId, key = keys.main, proof = assertionOf(key.privateKey, client, issuer, '/api/backbone/deposits/sessions')) =>
     app.inject({ method: 'POST', url: '/api/backbone/deposits/sessions', headers: { authorization: `Bearer ${proof}` }, payload: { clinic: clinicId } });
@@ -85,7 +86,7 @@ describe('deposits from patients', () => {
   afterAll(async () => { useObjects(() => createObjects()); await app.close(); });
 
   const bb = (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) =>
-    app.inject({ method, url, headers: { authorization: `Bearer ${sessions[who]}`, origin: ORIGIN, ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+    app.inject({ method, url, headers: { ...auth(sessions[who], method, url), origin: ORIGIN, ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
   const pt = async (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) =>
     app.inject({ method, url, headers: { authorization: `Bearer ${await sessionOf(who, await clinicIn(url))}`, origin: ORIGIN, ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
   const piece = (upload: { url: string; headers: Record<string, string> }, range: string, body: Buffer = Buffer.alloc(0)) =>

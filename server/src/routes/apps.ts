@@ -4,7 +4,7 @@ import { parse as parseQuery } from 'node:querystring';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { discardStudiesOfApp, endInbox } from '../inbox-studies.js';
 import { requireAuth, requireRecentAuth, sessionUser } from 'spine-core/routes/middleware.js';
-import { APP_FEED_KINDS, APP_LOG_KINDS, type AppGrantRecord, type ClinicAppDetails, type ClinicAppFields, type ClinicAppRecord } from 'spine-core/store/types.js';
+import { APP_ALERT_KINDS, APP_FEED_KINDS, APP_LOG_KINDS, type AppGrantRecord, type ClinicAppDetails, type ClinicAppFields, type ClinicAppRecord } from 'spine-core/store/types.js';
 import { mailAfter, secondFactorMethod, securityChangeMail } from '../identity/index.js';
 import { publicUrl } from 'spine-core/config.js';
 import { needs, type Doors } from '../staff/jobs.js';
@@ -12,6 +12,7 @@ import { adminEmails, historyEnds, inboxLimits } from '../config.js';
 import { hashOf, pkceMatches, sameHash, signerFrom, subjectFor, type Signer } from '../apps/tokens.js';
 import { appOfAssertion, issuer } from '../apps/assertion.js';
 import { noteApp } from '../apps/events.js';
+import { pathOf, proofKey } from '../apps/dpop.js';
 import { inboxFields, OPEN_INBOXES_LIMIT } from './inboxes.js';
 import { countUse, monthOf, usageSince } from '../apps/usage.js';
 import { windowCounter } from '../rate-limit.js';
@@ -27,6 +28,8 @@ import { windowCounter } from '../rate-limit.js';
 export const SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links', 'practice', 'clinic'] as const;
 /** What a code can be made for with no window, within what the person allowed: nothing here needs the device to seal anything. */
 const SILENT_SCOPES: readonly Scope[] = ['openid', 'email'];
+/** What a patient allows an app: never in the same sign-in as `clinic`, a person of the clinic's. */
+const PATIENT_SCOPES: readonly Scope[] = ['health', 'visits', 'links'];
 type Scope = typeof SCOPES[number];
 const APP_ID = /^[A-Za-z0-9_-]{22}$/;
 /** A backbone clinic's id, as `routes/backbone.ts` takes it. */
@@ -55,6 +58,8 @@ const FEED_PAGE = 100;
 const FEED_SETTLE_MS = 2_000;
 /** The person's log: a year, the newest fifty for each app. */
 const LOG_DAYS = 365;
+/** How long a key change of one of the person's clinics is shown beside the app (M-62). */
+const ALERT_DAYS = 30;
 const LOG_ENTRIES = 50;
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 /** A feed's place, given back to the app as it was given: the time and id of the last event it read. */
@@ -121,7 +126,7 @@ const grantOut = (g: AppGrantRecord, app: ClinicAppRecord | null, inbox?: { crea
 });
 
 /** Token routes are called by an app's own server or page: any origin, no cookie. */
-const openToApps = (reply: FastifyReply) => reply.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Authorization, Content-Type').header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS').header('Cache-Control', 'no-store').header('Pragma', 'no-cache');
+const openToApps = (reply: FastifyReply) => reply.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Authorization, Content-Type, DPoP').header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS').header('Cache-Control', 'no-store').header('Pragma', 'no-cache');
 
 export interface AppRouteOptions extends Partial<Doors> {
   /** What the tokens are signed with and people's identifiers made from (`SPINE_OIDC_SECRET`, else `SESSION_SECRET`). */
@@ -146,6 +151,10 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
       userinfo_endpoint: `${base}/api/oauth/userinfo`,
       jwks_uri: `${base}/api/oauth/jwks`,
       response_types_supported: ['code'],
+      // A sign-in that asks `clinic` always answers in the fragment, for the person's page; every other in the query, for the app's server (SECURITY.md M-62).
+      response_modes_supported: ['query', 'fragment'],
+      // The proofs a clinic's person's page signs (RFC 9449): at the token endpoint, for a backbone session, and on every backbone call.
+      dpop_signing_alg_values_supported: ['ES256'],
       grant_types_supported: ['authorization_code'],
       subject_types_supported: ['pairwise'],
       id_token_signing_alg_values_supported: ['EdDSA'],
@@ -211,6 +220,10 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     const scopes = Array.isArray(b.scope) && b.scope.every(x => (SCOPES as readonly string[]).includes(x as string)) ? [...new Set(b.scope as Scope[])] : null;
     if (!scopes || !scopes.includes('openid')) return reply.status(400).send({ error: 'the scopes, with openid', code: 'scope' });
     if (typeof b.code_challenge !== 'string' || !CHALLENGE.test(b.code_challenge) || b.code_challenge_method !== 'S256') return reply.status(400).send({ error: 'a PKCE challenge, S256', code: 'pkce' });
+    // A clinic sign-in is a person of the clinic's, redeemed by their page and never by the app's server (SECURITY.md M-62): it asks nothing of a patient's,
+    // which the app's server redeems.
+    const clinic = scopes.includes('clinic');
+    if (clinic && (scopes.some(x => PATIENT_SCOPES.includes(x)) || (b.page_sealed !== undefined && b.page_sealed !== null))) return reply.status(400).send({ error: 'a clinic sign-in asks for no patient’s scope (health, visits, links) and carries no key for the app’s copies', code: 'clinic_alone' });
     const state = b.state === undefined ? null : exact(b.state, 500);
     const nonce = b.nonce === undefined ? null : exact(b.nonce, 200);
     if (state === null && b.state !== undefined || nonce === null && b.nonce !== undefined) return reply.status(400).send({ error: 'state and nonce are short text' });
@@ -256,9 +269,11 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
       throw err;
     }
     const back = new URL(b.redirect_uri);
-    back.searchParams.set('code', code);
-    if (state !== null) back.searchParams.set('state', state);
-    back.searchParams.set('iss', issuer());
+    const answer = new URLSearchParams({ code, ...(state !== null ? { state } : {}), iss: issuer() });
+    // A clinic sign-in's code comes back in the fragment (`response_mode=fragment`), which the browser never sends: the person's page reads it, and the
+    // app's server never sees it in a request.
+    if (clinic) back.hash = answer.toString();
+    else for (const [k, v] of answer) back.searchParams.set(k, v);
     return reply.send({ redirect: back.toString() });
   });
 
@@ -347,7 +362,9 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     const grants = await store().apps.grants(req.userId);
     const apps = new Map(await Promise.all([...new Set(grants.map(g => g.app_id))].map(async id => [id, await store().apps.byId(id)] as const)));
     const inboxes = new Map((await store().inboxes.list(req.userId)).map(i => [i.id, i] as const));
-    return reply.header('Cache-Control', 'no-store').send({ grants: grants.map(g => grantOut(g, apps.get(g.app_id) ?? null, g.inbox_id ? inboxes.get(g.inbox_id) : undefined)) });
+    // A key of one of the person's clinics that changed in the last month, shown beside the app without opening its log (M-62).
+    const alerts = new Map(await Promise.all(grants.map(async g => [g.id, (await store().apps.log(req.userId, g.id, APP_ALERT_KINDS, daysAgo(ALERT_DAYS), 5)).map(e => ({ kind: e.kind, at: e.at, clinic: e.detail?.clinic ?? null, by: e.detail?.by ?? null }))] as const)));
+    return reply.header('Cache-Control', 'no-store').send({ grants: grants.map(g => ({ ...grantOut(g, apps.get(g.app_id) ?? null, g.inbox_id ? inboxes.get(g.inbox_id) : undefined), alerts: alerts.get(g.id) ?? [] })) });
   });
 
   // The patient lets the app send their history now (docs/integrations.md, "Sending a history"): a window of the larger limits on the inbox of this connection, for the hours
@@ -390,7 +407,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     const g = (await store().apps.grants(req.userId)).find(x => x.id === req.params.id);
     if (!g) return reply.status(404).send({ error: 'no such connection' });
     const entries = await store().apps.log(req.userId, g.id, APP_LOG_KINDS, daysAgo(LOG_DAYS), LOG_ENTRIES);
-    return reply.header('Cache-Control', 'no-store').send({ entries: entries.map(e => ({ kind: e.kind, at: e.at })) });
+    return reply.header('Cache-Control', 'no-store').send({ entries: entries.map(e => ({ kind: e.kind, at: e.at, ...(APP_ALERT_KINDS.includes(e.kind) ? { clinic: e.detail?.clinic ?? null, by: e.detail?.by ?? null } : {}) })) });
   });
 
   // ---- The app's side: the code for tokens, and who signed in ----
@@ -411,7 +428,15 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
       const code = await s.apps.takeCode(hashOf(b.code), now);
       const a = APP_ID.test(b.client_id) ? await s.apps.byId(b.client_id) : null;
       if (!a || a.state !== 'open') return refuse('invalid_client', 'no such app', 401);
-      if (a.secret_hash && !(typeof b.client_secret === 'string' && sameHash(hashOf(b.client_secret), a.secret_hash))) return refuse('invalid_client', 'the app’s secret', 401);
+      // A clinic sign-in's code is redeemed by the person's page, with a proof by a key it made and cannot export (DPoP), and never with the app's secret,
+      // which only its server holds: the token is bound to that key, and nothing the app's server keeps opens the clinic (SECURITY.md M-62).
+      const clinic = !!code?.scopes.includes('clinic');
+      let jkt: string | null = null;
+      if (clinic) {
+        if (b.client_secret !== undefined) return refuse('invalid_client', 'a clinic sign-in is redeemed by the person’s page, without the app’s secret', 401);
+        jkt = await proofKey(req.headers.dpop, 'POST', pathOf(req));
+        if (!jkt) return refuse('invalid_dpop_proof', 'a clinic sign-in is redeemed with a proof by the page’s key (DPoP)');
+      } else if (a.secret_hash && !(typeof b.client_secret === 'string' && sameHash(hashOf(b.client_secret), a.secret_hash))) return refuse('invalid_client', 'the app’s secret', 401);
       if (!code || code.app_id !== a.id || code.redirect_uri !== b.redirect_uri || !pkceMatches(b.code_verifier, code.code_challenge)) return refuse('invalid_grant', 'the code is not good for this');
       const grant = await s.apps.grantOf(code.user_id, a.id);
       const user = await s.users.findById(code.user_id);
@@ -428,19 +453,22 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
         if (p?.state === 'open') claims.spine_practice = { slug: p.slug, name: `${p.title} ${p.name}`.trim(), profile: publicUrl(`/dr/${p.slug}`) };
       }
       // The access token names the grant (a random id for this person and this app), never the account: two apps cannot join people by it.
-      const access = signer.sign({ iss: issuer(), sub, aud: `${issuer()}/api/oauth/userinfo`, client_id: a.id, scope: scopes.join(' '), iat, exp: iat + TOKEN_S, gid: grant.id }, 'at+jwt');
+      const access = signer.sign({ iss: issuer(), sub, aud: `${issuer()}/api/oauth/userinfo`, client_id: a.id, scope: scopes.join(' '), iat, exp: iat + TOKEN_S, gid: grant.id, ...(jkt ? { cnf: { jkt } } : {}) }, 'at+jwt');
       await countUse(req.log, a.id, { sign_ins: 1 }, grant.id);
       await noteApp(req.log, user.id, a.id, 'signed_in');
-      return reply.send({ access_token: access, token_type: 'Bearer', expires_in: TOKEN_S, scope: scopes.join(' '), id_token: signer.sign(claims), spine_sealed: code.sealed, spine_page_sealed: code.page_sealed });
+      return reply.send({ access_token: access, token_type: jkt ? 'DPoP' : 'Bearer', expires_in: TOKEN_S, scope: scopes.join(' '), id_token: signer.sign(claims), spine_sealed: code.sealed, spine_page_sealed: code.page_sealed });
     });
   });
 
   app.options('/api/oauth/userinfo', async (_req, reply) => openToApps(reply).status(204).send());
   app.get('/api/oauth/userinfo', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
     openToApps(reply);
-    const m = typeof req.headers.authorization === 'string' ? /^Bearer (\S+)$/.exec(req.headers.authorization) : null;
-    const claims = m ? signer.verify(m[1], 'at+jwt') : null;
+    const m = typeof req.headers.authorization === 'string' ? /^(Bearer|DPoP) (\S+)$/.exec(req.headers.authorization) : null;
+    const claims = m ? signer.verify(m[2], 'at+jwt') : null;
     const refuse = () => reply.status(401).header('WWW-Authenticate', 'Bearer error="invalid_token"').send({ error: 'invalid_token' });
+    // A token bound to a key (a clinic sign-in's) is read only with a proof by that key: copied, it tells nothing.
+    const jkt = (claims?.cnf as Record<string, unknown> | undefined)?.jkt;
+    if (claims && (jkt !== undefined ? m![1] !== 'DPoP' || (await proofKey(req.headers.dpop, 'GET', pathOf(req), m![2])) !== jkt : m![1] !== 'Bearer')) return refuse();
     if (!claims || claims.aud !== `${issuer()}/api/oauth/userinfo` || typeof claims.gid !== 'string') return refuse();
     const grant = await store().apps.grantById(claims.gid);
     const a = grant ? await store().apps.byId(grant.app_id) : null;

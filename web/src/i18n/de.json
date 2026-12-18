@@ -3826,5 +3826,10 @@
  "Image in the scan": "Bild in der Aufnahme",
  "This image cannot be shown.": "Dieses Bild kann nicht angezeigt werden.",
  "The images as the clinic saved them, one after another. Nothing here measures or changes them, and it is not a tool for diagnosis.": "Die Bilder so, wie die Praxis sie gespeichert hat, eins nach dem anderen. Nichts hier misst oder verändert sie, und es ist kein Werkzeug zur Diagnose.",
- "For JavaScript and TypeScript, in Node or the browser: spine-client does the app’s side of both guides, from signing people in to sealed records and large files. Spine runs its released version against itself on every change.": "Für JavaScript und TypeScript, in Node oder im Browser: spine-client übernimmt die Seite der App in beiden Leitfäden, von der Anmeldung der Personen bis zu versiegelten Einträgen und großen Dateien. Spine prüft die veröffentlichte Version bei jeder Änderung gegen sich selbst."
+ "For JavaScript and TypeScript, in Node or the browser: spine-client does the app’s side of both guides, from signing people in to sealed records and large files. Spine runs its released version against itself on every change.": "Für JavaScript und TypeScript, in Node oder im Browser: spine-client übernimmt die Seite der App in beiden Leitfäden, von der Anmeldung der Personen bis zu versiegelten Einträgen und großen Dateien. Spine prüft die veröffentlichte Version bei jeder Änderung gegen sich selbst.",
+ "A new key for a clinic’s drop box": "Ein neuer Schlüssel für den Briefkasten einer Klinik",
+ "A clinic was created under your account": "Unter Ihrem Konto wurde eine Klinik angelegt",
+ "{by} made a new key for the drop box of {clinic}": "{by} hat einen neuen Schlüssel für den Briefkasten von {clinic} erstellt",
+ "The clinic {clinic} was created under your account": "Die Klinik {clinic} wurde unter Ihrem Konto angelegt",
+ "If nobody in the clinic made it, end what you allowed and tell the clinic’s owner.": "Wenn niemand in der Klinik das war, beenden Sie, was Sie erlaubt haben, und sagen Sie es der Inhaberin oder dem Inhaber der Klinik."
 }

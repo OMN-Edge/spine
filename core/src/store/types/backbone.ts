@@ -79,9 +79,9 @@ export interface BackboneLogEntry { id: string; clinic_id: string; member_id: st
 
 export interface BackboneRepository {
   // Sessions of the clinic's app, made from a "Sign in with Spine" access token: each names the grant it was made from.
-  putSession(userId: string, s: { token_hash: string; app_id: string; grant_id: string; expires_at: string; created_at: string }): Promise<void>;
+  putSession(userId: string, s: { token_hash: string; app_id: string; grant_id: string; jkt: string; expires_at: string; created_at: string }): Promise<void>;
   /** The session a token's hash names, if it has not passed its time (exception: before there is an acting user, as `apps.takeCode`). */
-  session(tokenHash: string, now: string): Promise<{ user_id: string; app_id: string; grant_id: string; kind: 'clinic' | 'deposit' } | null>;
+  session(tokenHash: string, now: string): Promise<{ user_id: string; app_id: string; grant_id: string; kind: 'clinic' | 'deposit'; jkt: string } | null>;
   /** A drop-box session an app's server opened for one of its clinics: no account is named. Those past their time go at the same moment. */
   putDepositSession(s: { token_hash: string; app_id: string; clinic_id: string; expires_at: string; created_at: string }): Promise<void>;
   /** The drop-box session a token's hash names, if it has not passed its time. */

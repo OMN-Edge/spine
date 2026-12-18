@@ -82,6 +82,7 @@ const IN_PLACE: InPlace[] = [
   ['backbone_clinics', 'deposit_roles', "TEXT NOT NULL DEFAULT 'owner,admin,doctor'"],
   ['backbone_clinics', 'deposit_confirm_mb', 'INTEGER NOT NULL DEFAULT 100'],
   ['backbone_sessions', 'kind', "TEXT NOT NULL DEFAULT 'clinic'"],
+  ['backbone_sessions', 'jkt', "TEXT NOT NULL DEFAULT ''"],
   // A patient's copy's versions are records that name it (docs/clinic-backbone.md, "A patient's copy"), and a deposit names the drop-box session it was
   // started in, not an account (docs/clinic-backbone.md, "Deposits from patients").
   ['backbone_records', 'copy_id', 'TEXT'],

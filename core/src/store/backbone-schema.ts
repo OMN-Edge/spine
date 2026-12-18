@@ -79,6 +79,8 @@ CREATE TABLE IF NOT EXISTS backbone_sessions (
   -- 'clinic': a person of the clinic (scope clinic). ('deposit' was a patient's, made from their sign-in; an app's server opens those now, in
   -- backbone_deposit_sessions, and none of this kind is made or taken.)
   kind TEXT NOT NULL DEFAULT 'clinic',
+  -- The thumbprint of the key the person's page proves each call with (DPoP, RFC 9449); empty for a session made before calls were proved, which opens nothing.
+  jkt TEXT NOT NULL DEFAULT '',
   expires_at TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
