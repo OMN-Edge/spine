@@ -7,6 +7,7 @@
  * Idempotent `CREATE TABLE IF NOT EXISTS`, applied at every start under an advisory lock (two instances starting together must not both
  * run it). It cannot alter a table: a column added later is added with `ADD COLUMN IF NOT EXISTS` in `postgres/store.ts`, before this runs.
  */
+import { fillRecordRoles } from '../backbone-schema.js';
 import { practiceSchema } from '../practice-schema.js';
 export const accountsSchema = `
 CREATE TABLE IF NOT EXISTS users (
@@ -645,12 +646,17 @@ ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS deposit_confirm_mb INTEGER
 ALTER TABLE backbone_sessions ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'clinic';
 ALTER TABLE backbone_sessions ADD COLUMN IF NOT EXISTS jkt TEXT NOT NULL DEFAULT '';
 ALTER TABLE backbone_records ADD COLUMN IF NOT EXISTS copy_id TEXT;
+ALTER TABLE backbone_records ADD COLUMN IF NOT EXISTS created_by_role TEXT;
+ALTER TABLE backbone_log ADD COLUMN IF NOT EXISTS role_before TEXT;
+ALTER TABLE backbone_log ADD COLUMN IF NOT EXISTS role_after TEXT;
 ALTER TABLE backbone_deposits ADD COLUMN IF NOT EXISTS opened_by TEXT;
 ALTER TABLE backbone_deposits DROP COLUMN IF EXISTS user_id;
 ALTER TABLE backbone_deposits DROP COLUMN IF EXISTS grant_id;
 ALTER TABLE backbone_deposits DROP COLUMN IF EXISTS sub;
 -- No clinic opens every file to every member any more: one that had chosen it keeps the default, and makes its patients' care files from now on.
 UPDATE backbone_clinics SET access = 'care_team_and_admins' WHERE access = 'everyone';
+-- The role each record's writer held, for the records kept before roles were, where the log can tell it (\`fillRecordRoles\`).
+${fillRecordRoles};
 -- A patient's copy's versions, found by the copy (its id is read with no session): after the column, which an older database gains in place.
 CREATE INDEX IF NOT EXISTS idx_backbone_records_copy ON backbone_records(copy_id);
 ALTER TABLE app_events ADD COLUMN IF NOT EXISTS detail TEXT;

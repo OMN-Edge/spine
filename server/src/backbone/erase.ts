@@ -28,7 +28,7 @@ export async function handOverClinicsOf(userId: string): Promise<void> {
     if (clinic && next) await tellMember({ warn: (obj, msg) => logger.warn(msg, obj) }, 'member_role', clinic, next);
   }
   // The clinic's log says the owner changed, and that the account left: its members should move the key on, as after any removal.
-  for (const p of passed) await s.backbone.log({ id: randomUUID(), clinic_id: p.clinic_id, member_id: p.from, action: 'owner_changed', target_id: p.to, file_id: null, record_id: null, at });
+  for (const p of passed) await s.backbone.log({ id: randomUUID(), clinic_id: p.clinic_id, member_id: p.from, action: 'owner_changed', target_id: p.to, file_id: null, record_id: null, at, role_before: p.role, role_after: 'owner' });
   for (const m of memberships) await s.backbone.log({ id: randomUUID(), clinic_id: m.clinic_id, member_id: m.member_id, action: 'account_deleted', target_id: m.member_id, file_id: null, record_id: null, at });
   for (const clinicId of alone) {
     for (const u of await s.backbone.uploadsOf(clinicId)) await discardUpload(u, 'ended');

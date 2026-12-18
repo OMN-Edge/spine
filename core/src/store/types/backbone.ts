@@ -53,7 +53,13 @@ export interface BackboneFile { clinic_id: string; file_id: string; kind: 'share
 /** A member's ask to open a care file they are not on, and its answer: given for some hours, or declined. */
 export interface BackboneAsk { id: string; clinic_id: string; file_id: string; member_id: string; state: 'waiting' | 'given' | 'declined' | 'lapsed'; decided_by: string | null; until: string | null; created_at: string; decided_at: string | null }
 
-export interface BackboneRecord { id: string; clinic_id: string; file_id: string; key_version: number; size: number; created_by: string; created_at: string }
+/** A record as its writer sends it; Spine adds the role they held when it was stored. */
+export interface NewBackboneRecord { id: string; clinic_id: string; file_id: string; key_version: number; size: number; created_by: string; created_at: string }
+/**
+ * A record as kept: `created_by_role` is the role its writer held when it was stored, read in the statement that stored it, so a role changed after (or
+ * meanwhile) is not it. Null for a record kept before roles were, whose writer's role then the clinic's log cannot tell (docs/clinic-backbone.md, step 4).
+ */
+export interface BackboneRecord extends NewBackboneRecord { created_by_role: BackboneRole | null }
 /** A large record on its way: its record's id and size fixed at the start; `session` a bucket's address, `token_hash` a disk's pieces' token. */
 export interface BackboneUpload { id: string; clinic_id: string; file_id: string; member_id: string; record_id: string; key_version: number; size: number; session: string | null; token_hash: string | null; created_at: string; expires_at: string }
 /** A file a patient sent to a clinic's drop box (docs/clinic-backbone.md, "Deposits from patients"). */
@@ -75,7 +81,11 @@ export interface BackboneDeposit {
 export interface DepositCaps { maxBytes: number; sessionBytes: number; sessionCount: number; clinicBytes: number; sessionUploading: number; uploadingBytes: number }
 /** A patient's copy of what a care file holds (docs/clinic-backbone.md, "A patient's copy"): its id is what the patient's browser reads it by. */
 export interface BackboneCopy { id: string; clinic_id: string; file_id: string; version_id: string; created_by: string; created_at: string }
-export interface BackboneLogEntry { id: string; clinic_id: string; member_id: string; action: string; target_id: string | null; file_id: string | null; record_id: string | null; at: string }
+/**
+ * An entry of the clinic's log. `role_before` and `role_after` are the role of whom it is about, for the entries that give or change one: `created` and
+ * `joined` (after only), `role_changed` and `owner_changed` (both); none on the others, and none on entries written before roles were logged.
+ */
+export interface BackboneLogEntry { id: string; clinic_id: string; member_id: string; action: string; target_id: string | null; file_id: string | null; record_id: string | null; at: string; role_before?: BackboneRole | null; role_after?: BackboneRole | null }
 
 export interface BackboneRepository {
   // Sessions of the clinic's app, made from a "Sign in with Spine" access token: each names the grant it was made from.
@@ -168,9 +178,9 @@ export interface BackboneRepository {
    * what the caller checked the file was: `kind` comes back when it is not (a care file made at the same moment), and nothing is kept. With `state`,
    * the record becomes the file's current state only if `replaces` is the current one's id (null: it has none); `changed` otherwise, and nothing is kept.
    * Room counts what is kept and what is on its way; with `reserved`, the record is a large record whose room was kept when it started, and that room
-   * becomes its stored bytes.
+   * becomes its stored bytes. The writer's role is read as the row goes in: `left` when `created_by` is no longer an active member, and nothing is kept.
    */
-  putRecord(clinicId: string, r: BackboneRecord, maxBytes: number, kind: 'shared' | 'care', state?: { replaces: string | null }, reserved?: boolean): Promise<'ok' | 'full' | 'kind' | 'changed' | 'gone'>;
+  putRecord(clinicId: string, r: NewBackboneRecord, maxBytes: number, kind: 'shared' | 'care', state?: { replaces: string | null }, reserved?: boolean): Promise<'ok' | 'full' | 'kind' | 'changed' | 'gone' | 'left'>;
   // Large records on their way (docs/clinic-backbone.md, "Large records").
   /** Keeps room for the upload (in one statement: `bytes + pending + size` within `maxBytes`) and its row; false, with nothing kept, when there is none. */
   startUpload(u: BackboneUpload, maxBytes: number): Promise<boolean>;
@@ -251,9 +261,9 @@ export interface BackboneRepository {
   /**
    * Keeps a version of a copy: a new copy of the file when `copy` has no row yet (`replaces` null), or the copy's next version when `replaces` is its
    * current one. The record's bytes count toward the clinic's room (`full`, and nothing is kept); `changed` when the copy's current version is not
-   * `replaces` (someone saved in between), `gone` when the copy is not this file's.
+   * `replaces` (someone saved in between), `gone` when the copy is not this file's, `left` when its writer is no longer an active member.
    */
-  putCopy(clinicId: string, copy: { id: string; file_id: string; created_by: string; created_at: string }, r: BackboneRecord, maxBytes: number, replaces: string | null): Promise<'ok' | 'full' | 'changed' | 'gone'>;
+  putCopy(clinicId: string, copy: { id: string; file_id: string; created_by: string; created_at: string }, r: NewBackboneRecord, maxBytes: number, replaces: string | null): Promise<'ok' | 'full' | 'changed' | 'gone' | 'left'>;
   copy(copyId: string): Promise<BackboneCopy | null>;
   /** A care file's copies, oldest first. */
   copiesOf(clinicId: string, fileId: string): Promise<BackboneCopy[]>;
@@ -278,7 +288,7 @@ export interface BackboneRepository {
 
   // An owner's account deleted: each clinic passes to its next member (an admin with a key first, then whoever has one, then the oldest); one with
   // nobody else is given back to be deleted. `memberships` are the clinics the account was a member of, for the log.
-  handOver(userId: string, now: string): Promise<{ passed: Array<{ clinic_id: string; from: string; to: string }>; alone: string[]; memberships: Array<{ clinic_id: string; member_id: string }> }>;
+  handOver(userId: string, now: string): Promise<{ passed: Array<{ clinic_id: string; from: string; to: string; role: BackboneRole }>; alone: string[]; memberships: Array<{ clinic_id: string; member_id: string }> }>;
   /** Removes a clinic and every row of it; its records' bytes are the caller's to remove. */
   deleteClinic(clinicId: string): Promise<string[]>;
 }

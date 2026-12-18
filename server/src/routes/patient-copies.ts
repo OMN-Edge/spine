@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import type { BackboneClinic, BackboneCopy, BackboneFile, BackboneMember, BackboneRecord, BackboneRole } from 'spine-core/store/types.js';
+import type { BackboneClinic, BackboneCopy, BackboneFile, BackboneMember, BackboneRecord, BackboneRole, NewBackboneRecord } from 'spine-core/store/types.js';
 import { countUse } from '../apps/usage.js';
 import { recordKey } from '../backbone/erase.js';
 import { spaceFor } from '../disk-space.js';
@@ -74,7 +74,7 @@ export async function copyRoutes(app: FastifyInstance, c: CopyContext): Promise<
       const now = new Date().toISOString();
       const copyId = req.params.copy ?? randomBytes(32).toString('base64url');
       // Sealed to the patient, not under the file's key: version 0 says so.
-      const record: BackboneRecord = { id: randomBytes(16).toString('base64url'), clinic_id: found.clinic.id, file_id: f.file_id, key_version: 0, size: req.body.length, created_by: found.member.id, created_at: now };
+      const record: NewBackboneRecord = { id: randomBytes(16).toString('base64url'), clinic_id: found.clinic.id, file_id: f.file_id, key_version: 0, size: req.body.length, created_by: found.member.id, created_at: now };
       if (!(await store().backbone.hasRoom(found.clinic.id, record.size, c.clinicBytes))) return reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' });
       if (!(await spaceFor(record.size))) return reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
       await objects().put(recordKey(found.clinic.id, record.id), req.body);
@@ -82,6 +82,7 @@ export async function copyRoutes(app: FastifyInstance, c: CopyContext): Promise<
       if (kept !== 'ok') {
         await objects().remove(recordKey(found.clinic.id, record.id));
         if (kept === 'full') return reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' });
+        if (kept === 'left') return reply.status(404).send({ error: 'no such clinic', code: 'not_found' });
         if (kept === 'gone') return reply.status(404).send({ error: 'no such copy of this care file', code: 'not_found' });
         return reply.status(409).send({ error: 'someone saved a newer version: read it, then save yours over it', code: 'changed', version_id: (await store().backbone.copy(copyId))?.version_id ?? null });
       }
