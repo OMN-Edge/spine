@@ -4,6 +4,7 @@ import { publicUrl } from 'spine-core/config.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import type { BackboneClinic, BackboneDeposit, BackboneDepositState, BackboneFile, BackboneMember, BackboneRole } from 'spine-core/store/types.js';
 import { appOfAssertion } from '../apps/assertion.js';
+import { tellKeyChange } from '../backbone/notify.js';
 import { hashOf } from '../apps/tokens.js';
 import { countUse } from '../apps/usage.js';
 import { depositKey, discardDeposit, liveUpload, logDeposit, receivedOfDeposit, removeDepositBytes } from '../backbone/erase.js';
@@ -291,6 +292,8 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     const done = await store().backbone.setDropbox(found.clinic.id, version, pk, list, found.member.id, new Date().toISOString());
     if (done !== 'ok') return reply.status(409).send({ error: done === 'stale' ? 'not the next version' : 'not every member who may review, or someone else', code: done });
     await c.log(found.clinic.id, found.member.id, 'dropbox_keyed');
+    // Told to the owner and to everyone it was sealed to, by Spine and not the app: a key someone keeps for themselves is seen (M-62).
+    await tellKeyChange(req.log, 'dropbox_keyed', found.clinic, req.backbone!.userId, list.map(w => w.member_id));
     return reply.send({ ok: true, version });
   });
 

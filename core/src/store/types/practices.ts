@@ -375,14 +375,16 @@ export interface AppGrantRecord {
  * device took that in), `inbox_ended` (the person disconnected the inbox, sign-in still works) and `ended` (the person ended all of it, or deleted
  * their account).
  */
-export const APP_EVENT_KINDS = ['allowed', 'signed_in', 'sent', 'taken', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'inbox_ended', 'ended'] as const;
+export const APP_EVENT_KINDS = ['allowed', 'signed_in', 'sent', 'taken', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'inbox_ended', 'ended', 'dropbox_keyed', 'clinic_created'] as const;
 export type AppEventKind = typeof APP_EVENT_KINDS[number];
 /** The kinds an app reads in its feed: what it cannot learn otherwise. */
 export const APP_FEED_KINDS: readonly AppEventKind[] = ['taken', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'inbox_ended', 'ended'];
 /** The kinds the person reads in their log: what the app did, and what they did about it. */
-export const APP_LOG_KINDS: readonly AppEventKind[] = ['allowed', 'signed_in', 'sent', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'inbox_ended', 'ended'];
-/** What an event adds to its kind, coarse and never content: a study's id, why a delivery was refused, how many files were not taken in, when a window ends. */
-export type AppEventDetail = Partial<Record<'study' | 'reason' | 'until', string>> & Partial<Record<'skipped', number>>;
+export const APP_LOG_KINDS: readonly AppEventKind[] = ['allowed', 'signed_in', 'sent', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'inbox_ended', 'ended', 'dropbox_keyed', 'clinic_created'];
+/** The kinds the person is shown beside the app without opening its log: a key of one of their clinics changed (SECURITY.md M-62). */
+export const APP_ALERT_KINDS: readonly AppEventKind[] = ['dropbox_keyed', 'clinic_created'];
+/** What an event adds to its kind, coarse and never content: a study's id, why a delivery was refused, how many files were not taken in, when a window ends, and for a key change the clinic's name and who made it. */
+export type AppEventDetail = Partial<Record<'study' | 'reason' | 'until' | 'clinic' | 'by', string>> & Partial<Record<'skipped', number>>;
 export interface AppEventRecord { id: string; app_id: string; grant_id: string; sub: string; inbox_id: string | null; kind: AppEventKind; ref: string | null; detail?: AppEventDetail | null; at: string }
 
 /** A sign-in's one-time code, by its hash. */

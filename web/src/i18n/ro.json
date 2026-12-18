@@ -3826,5 +3826,10 @@
  "Image in the scan": "Imaginea din tomografie",
  "This image cannot be shown.": "Imaginea aceasta nu poate fi arătată.",
  "The images as the clinic saved them, one after another. Nothing here measures or changes them, and it is not a tool for diagnosis.": "Imaginile așa cum le-a salvat cabinetul, una după alta. Nimic de aici nu le măsoară și nu le schimbă, și nu este un instrument de diagnostic.",
- "For JavaScript and TypeScript, in Node or the browser: spine-client does the app’s side of both guides, from signing people in to sealed records and large files. Spine runs its released version against itself on every change.": "Pentru JavaScript și TypeScript, în Node sau în browser: spine-client face partea aplicației din ambele ghiduri, de la autentificarea oamenilor la documentele sigilate ale cabinetului și fișierele mari. Spine își rulează versiunea publicată la fiecare schimbare."
+ "For JavaScript and TypeScript, in Node or the browser: spine-client does the app’s side of both guides, from signing people in to sealed records and large files. Spine runs its released version against itself on every change.": "Pentru JavaScript și TypeScript, în Node sau în browser: spine-client face partea aplicației din ambele ghiduri, de la autentificarea oamenilor la documentele sigilate ale cabinetului și fișierele mari. Spine își rulează versiunea publicată la fiecare schimbare.",
+ "A new key for a clinic’s drop box": "O cheie nouă pentru cutia de documente a unei clinici",
+ "A clinic was created under your account": "A fost creată o clinică în contul tău",
+ "{by} made a new key for the drop box of {clinic}": "{by} a făcut o cheie nouă pentru cutia de documente a clinicii {clinic}",
+ "The clinic {clinic} was created under your account": "Clinica {clinic} a fost creată în contul tău",
+ "If nobody in the clinic made it, end what you allowed and tell the clinic’s owner.": "Dacă nimeni din clinică nu a făcut-o, încheie ce ai permis și spune-i proprietarului clinicii."
 }

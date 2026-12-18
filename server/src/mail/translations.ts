@@ -1,5 +1,15 @@
 /** The mail's words in Romanian, French and German: an English string to its translation (see i18n.ts). Formal address throughout, as the screens use. */
 const ro: Record<string, string> = {
+  "A new key for a clinic’s drop box": "O cheie nouă pentru cutia de documente a unei clinici",
+  "{by} made a new key for the drop box of {clinic}, in {app}. The files and appointment links patients send from now on are sealed to it, and only the people it was given to can open them.": "{by} a făcut o cheie nouă pentru cutia de documente a clinicii {clinic}, în {app}. Fișierele și linkurile pentru programări pe care pacienții le trimit de acum sunt sigilate cu ea și doar persoanele cărora le-a fost dată le pot deschide.",
+  "If it was expected, there is nothing to do. If nobody in the clinic made it, someone may hold a key they should not: tell the clinic’s owner, and end the app’s access under your account.": "Dacă era de așteptat, nu ai nimic de făcut. Dacă nimeni din clinică nu a făcut-o, cineva ar putea avea o cheie pe care nu ar trebui să o aibă: spune-i proprietarului clinicii și încheie accesul aplicației din contul tău.",
+  "A clinic was created under your account": "A fost creată o clinică în contul tău",
+  "The clinic {clinic} was created under your account, in {app}. You are its owner.": "Clinica {clinic} a fost creată în contul tău, în {app}. Tu ești proprietarul ei.",
+  "If you made it, there is nothing to do. If you did not, end the app’s access under your account.": "Dacă tu ai creat-o, nu ai nimic de făcut. Dacă nu, încheie accesul aplicației din contul tău.",
+  "Clinic": "Clinica",
+  "App": "Aplicația",
+  "Made by": "Făcută de",
+  "See your apps": "Vezi aplicațiile tale",
   "{n} person waits for an answer, since {when}.|{n} people wait for an answer, the oldest since {when}.": "{n} persoană așteaptă un răspuns, din {when}.|{n} persoane așteaptă un răspuns, cea mai veche din {when}.|{n} de persoane așteaptă un răspuns, cea mai veche din {when}.",
   "{n} account waits for approval.|{n} accounts wait for approval.": "{n} cont așteaptă aprobarea.|{n} conturi așteaptă aprobarea.|{n} de conturi așteaptă aprobarea.",
   "{n} clinic app waits for review.|{n} clinic apps wait for review.": "{n} aplicație de clinică așteaptă verificarea.|{n} aplicații de clinică așteaptă verificarea.|{n} de aplicații de clinică așteaptă verificarea.",
@@ -216,6 +226,16 @@ const ro: Record<string, string> = {
 };
 
 const fr: Record<string, string> = {
+  "A new key for a clinic’s drop box": "Une nouvelle clé pour la boîte de dépôt d’une clinique",
+  "{by} made a new key for the drop box of {clinic}, in {app}. The files and appointment links patients send from now on are sealed to it, and only the people it was given to can open them.": "{by} a créé une nouvelle clé pour la boîte de dépôt de {clinic}, dans {app}. Les fichiers et les liens de rendez-vous que les patients envoient désormais sont scellés pour elle, et seules les personnes à qui elle a été remise peuvent les ouvrir.",
+  "If it was expected, there is nothing to do. If nobody in the clinic made it, someone may hold a key they should not: tell the clinic’s owner, and end the app’s access under your account.": "Si c’était prévu, vous n’avez rien à faire. Si personne à la clinique ne l’a créée, quelqu’un détient peut-être une clé qu’il ne devrait pas avoir : prévenez le propriétaire de la clinique et mettez fin à l’accès de l’application depuis votre compte.",
+  "A clinic was created under your account": "Une clinique a été créée sous votre compte",
+  "The clinic {clinic} was created under your account, in {app}. You are its owner.": "La clinique {clinic} a été créée sous votre compte, dans {app}. Vous en êtes le propriétaire.",
+  "If you made it, there is nothing to do. If you did not, end the app’s access under your account.": "Si c’est vous, vous n’avez rien à faire. Sinon, mettez fin à l’accès de l’application depuis votre compte.",
+  "Clinic": "Clinique",
+  "App": "Application",
+  "Made by": "Créée par",
+  "See your apps": "Voir vos applications",
   "{n} person waits for an answer, since {when}.|{n} people wait for an answer, the oldest since {when}.": "{n} personne attend une réponse, depuis {when}.|{n} personnes attendent une réponse, la plus ancienne depuis {when}.",
   "{n} account waits for approval.|{n} accounts wait for approval.": "{n} compte attend une approbation.|{n} comptes attendent une approbation.",
   "{n} clinic app waits for review.|{n} clinic apps wait for review.": "{n} application de clinique attend une vérification.|{n} applications de clinique attendent une vérification.",
@@ -432,6 +452,16 @@ const fr: Record<string, string> = {
 };
 
 const de: Record<string, string> = {
+  "A new key for a clinic’s drop box": "Ein neuer Schlüssel für den Briefkasten einer Klinik",
+  "{by} made a new key for the drop box of {clinic}, in {app}. The files and appointment links patients send from now on are sealed to it, and only the people it was given to can open them.": "{by} hat einen neuen Schlüssel für den Briefkasten von {clinic} erstellt, in {app}. Dateien und Terminlinks, die Patienten ab jetzt senden, werden damit versiegelt, und nur die Personen, denen er gegeben wurde, können sie öffnen.",
+  "If it was expected, there is nothing to do. If nobody in the clinic made it, someone may hold a key they should not: tell the clinic’s owner, and end the app’s access under your account.": "Wenn das erwartet war, ist nichts zu tun. Wenn niemand in der Klinik ihn erstellt hat, hält vielleicht jemand einen Schlüssel, den er nicht haben sollte: Sagen Sie es der Inhaberin oder dem Inhaber der Klinik und beenden Sie den Zugang der App in Ihrem Konto.",
+  "A clinic was created under your account": "Unter Ihrem Konto wurde eine Klinik angelegt",
+  "The clinic {clinic} was created under your account, in {app}. You are its owner.": "Die Klinik {clinic} wurde unter Ihrem Konto angelegt, in {app}. Sie sind ihre Inhaberin oder ihr Inhaber.",
+  "If you made it, there is nothing to do. If you did not, end the app’s access under your account.": "Wenn Sie sie angelegt haben, ist nichts zu tun. Wenn nicht, beenden Sie den Zugang der App in Ihrem Konto.",
+  "Clinic": "Klinik",
+  "App": "App",
+  "Made by": "Erstellt von",
+  "See your apps": "Ihre Apps ansehen",
   "{n} person waits for an answer, since {when}.|{n} people wait for an answer, the oldest since {when}.": "{n} Person wartet auf eine Antwort, seit {when}.|{n} Personen warten auf eine Antwort, die älteste seit {when}.",
   "{n} account waits for approval.|{n} accounts wait for approval.": "{n} Konto wartet auf Freigabe.|{n} Konten warten auf Freigabe.",
   "{n} clinic app waits for review.|{n} clinic apps wait for review.": "{n} Klinik-App wartet auf Prüfung.|{n} Klinik-Apps warten auf Prüfung.",

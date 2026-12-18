@@ -60,8 +60,9 @@ export function backboneRepository(q: Query): BackboneRepository {
     q('UPDATE backbone_clinics SET pending = CASE WHEN pending >= CAST($2 AS BIGINT) THEN pending - CAST($2 AS BIGINT) ELSE 0 END WHERE id = $1', [clinicId, size]).then(() => undefined);
   return {
     async putSession(userId, s) {
-      await q('DELETE FROM backbone_sessions WHERE expires_at <= $1', [s.created_at]);
-      await q("INSERT INTO backbone_sessions (token_hash, user_id, app_id, grant_id, kind, expires_at, created_at) VALUES ($1, $2, $3, $4, 'clinic', $5, $6)", [s.token_hash, owner(userId), s.app_id, s.grant_id, s.expires_at, s.created_at]);
+      // Those that ended go, and those made before calls were proved (no key), which open nothing.
+      await q("DELETE FROM backbone_sessions WHERE expires_at <= $1 OR jkt = ''", [s.created_at]);
+      await q("INSERT INTO backbone_sessions (token_hash, user_id, app_id, grant_id, kind, jkt, expires_at, created_at) VALUES ($1, $2, $3, $4, 'clinic', $5, $6, $7)", [s.token_hash, owner(userId), s.app_id, s.grant_id, s.jkt, s.expires_at, s.created_at]);
     },
     async putDepositSession(s) {
       await q('DELETE FROM backbone_deposit_sessions WHERE expires_at <= $1', [s.created_at]);
@@ -71,7 +72,7 @@ export function backboneRepository(q: Query): BackboneRepository {
       return one<{ app_id: string; clinic_id: string }>(q, 'SELECT app_id, clinic_id FROM backbone_deposit_sessions WHERE token_hash = $1 AND expires_at > $2', [tokenHash, now]);
     },
     async session(tokenHash, now) {
-      return one<{ user_id: string; app_id: string; grant_id: string; kind: 'clinic' | 'deposit' }>(q, 'SELECT user_id, app_id, grant_id, kind FROM backbone_sessions WHERE token_hash = $1 AND expires_at > $2', [tokenHash, now]);
+      return one<{ user_id: string; app_id: string; grant_id: string; kind: 'clinic' | 'deposit'; jkt: string }>(q, 'SELECT user_id, app_id, grant_id, kind, jkt FROM backbone_sessions WHERE token_hash = $1 AND expires_at > $2', [tokenHash, now]);
     },
     async endSessions(userId, grantId) {
       await q('DELETE FROM backbone_sessions WHERE user_id = $1 AND grant_id = $2', [owner(userId), grantId]);

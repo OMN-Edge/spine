@@ -373,17 +373,94 @@ try {
     return { token: tk.access_token, sealed: opened };
   };
   const bbCall = (session, method, url, body, headers = {}) => fetch(`${base}${url}`, { method, headers: { authorization: `Bearer ${session}`, origin: base, ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
-  const staff = await consentWith(dev, 'openid clinic', 'st-clinic');
-  const staffOpen = await fetch(`${base}/api/backbone/sessions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ access_token: staff.token }) });
-  const staffSession = (await staffOpen.json().catch(() => ({}))).session;
-  check(!!staffSession, `a person of the clinic signs in to its app and holds a clinic session (${staffOpen.status})`);
+  // A person of the clinic signs in from the app's page, in their own browser (SECURITY.md M-62): the page makes the PKCE verifier and a key it cannot export,
+  // the code comes back in the fragment, and the page redeems it with a proof by the key and no secret, then opens its session the same way. Node plays the
+  // app's server here and never holds the token or the session: it sees only what the page's calls answer.
+  // The app's page is served from its own address by a server of its own: a page answered by request interception has no address of its own, and Chrome
+  // then keeps it from calling a local server.
+  const appPages = http.createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end('<!doctype html><meta charset="utf-8"><title>Clinica Exemplu</title><p>the app’s page</p>'); });
+  await new Promise((ok, no) => { appPages.once('error', no); appPages.listen(Number(new URL(BACK).port), ok); });
+  const memberTab = await dev.ctx.newPage();
+  const clinicSignIn = async () => {
+    await memberTab.goto(BACK, { waitUntil: 'load' });
+    const ask = await memberTab.evaluate(async (clientId, back) => {
+      const b64 = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      const verifier = b64(crypto.getRandomValues(new Uint8Array(48))), state = b64(crypto.getRandomValues(new Uint8Array(18)));
+      sessionStorage.setItem('signin', JSON.stringify({ verifier, state }));
+      const challenge = b64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
+      return new URLSearchParams({ response_type: 'code', response_mode: 'fragment', client_id: clientId, redirect_uri: back, scope: 'openid clinic', state, nonce: `n-${state}`, code_challenge: challenge, code_challenge_method: 'S256' }).toString();
+    }, app.id, BACK);
+    await memberTab.goto(`${base}/connect-app?${ask}`, { waitUntil: 'networkidle0' });
+    const tabText = () => memberTab.evaluate(() => document.body.innerText);
+    for (let t = 0; t < 5000 && !(await tabText()).includes('Open your records') && !(await tabText()).includes('Tick what it may have'); t += 250) await wait(250);
+    if ((await tabText()).includes('Open your records')) {
+      await memberTab.type('input[type=password]', MASTER);
+      await memberTab.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Open')?.click());
+      await wait(3000);
+      await memberTab.evaluate(r => { history.pushState(null, '', r); dispatchEvent(new PopStateEvent('popstate')); }, `/connect-app?${ask}`);
+    }
+    for (let t = 0; t < 15000 && !(await tabText()).includes('Tick what it may have'); t += 250) await wait(250);
+    await memberTab.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim().toLowerCase().startsWith('allow'))?.click());
+    for (let t = 0; t < 15000 && !memberTab.url().startsWith(BACK); t += 250) await wait(250);
+    await wait(300);
+  };
+  // A first sign-in whose code the app's server takes from the address and redeems with the app's secret, as it did before: refused, whatever key it proves.
+  await clinicSignIn();
+  const leaked = new URL(memberTab.url());
+  const leakedCode = new URLSearchParams(leaked.hash.slice(1)).get('code') ?? '';
+  const stolen = await fetch(`${base}/api/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: leakedCode, client_id: app.id, redirect_uri: BACK, code_verifier: JSON.parse(await memberTab.evaluate(() => sessionStorage.getItem('signin'))).verifier, client_secret: secret }) });
+  check(!leaked.search.includes('code=') && !!leakedCode && stolen.status === 401, `a clinic sign-in’s code comes back in the fragment, and redeemed with the app’s secret it is refused (${stolen.status})`);
+  await clinicSignIn();
+  const signedIn = await memberTab.evaluate(async (base, clientId) => {
+    const b64 = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const text = str => b64(new TextEncoder().encode(str));
+    const { verifier, state } = JSON.parse(sessionStorage.getItem('signin'));
+    const f = new URLSearchParams(location.hash.slice(1));
+    if (f.get('state') !== state) return { error: 'state' };
+    const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+    const { x, y } = await crypto.subtle.exportKey('jwk', pair.publicKey);
+    const proof = async (method, url, token) => {
+      const claims = { jti: b64(crypto.getRandomValues(new Uint8Array(16))), htm: method, htu: url.split('?')[0], iat: Math.floor(Date.now() / 1000) };
+      if (token !== undefined) claims.ath = b64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))));
+      const body = `${text(JSON.stringify({ typ: 'dpop+jwt', alg: 'ES256', jwk: { kty: 'EC', crv: 'P-256', x, y } }))}.${text(JSON.stringify(claims))}`;
+      return `${body}.${b64(new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, pair.privateKey, new TextEncoder().encode(body))))}`;
+    };
+    const tokenUrl = `${base}/api/oauth/token`;
+    const tk = await (await fetch(tokenUrl, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', dpop: await proof('POST', tokenUrl) }, body: new URLSearchParams({ grant_type: 'authorization_code', code: f.get('code'), client_id: clientId, redirect_uri: location.origin + location.pathname, code_verifier: verifier }) })).json();
+    const sessionUrl = `${base}/api/backbone/sessions`;
+    const opened = await (await fetch(sessionUrl, { method: 'POST', headers: { 'content-type': 'application/json', dpop: await proof('POST', sessionUrl, tk.access_token) }, body: JSON.stringify({ access_token: tk.access_token }) })).json();
+    // The session and the key stay in the page; its calls are proved one by one.
+    window.member = { session: opened.session, proof, extractable: pair.privateKey.extractable };
+    const bare = await fetch(`${base}/api/backbone/clinics`, { headers: { authorization: `Bearer ${opened.session}` } });
+    return { tokenType: tk.token_type, opened: typeof opened.session === 'string', extractable: pair.privateKey.extractable, bare: bare.status };
+  }, base, app.id);
+  check(signedIn.tokenType === 'DPoP' && signedIn.opened && signedIn.extractable === false && signedIn.bare === 401, `the page redeems the code with a proof by a key it cannot export, opens a clinic session bound to it, and the session without a proof opens nothing (${JSON.stringify(signedIn)})`);
+  /** A call of the clinic's person, made in their page with their session and a proof; Node gets what Spine answered and nothing else. `digest` gives the body's SHA-256. */
+  const member = async (method, url, body = null, headers = {}, digest = false) => {
+    const r = await memberTab.evaluate(async (base, method, url, body, headers, digest) => {
+      const full = `${base}${url}`;
+      const binary = body && typeof body === 'object' && 'b64' in body;
+      const payload = body == null ? undefined : binary ? Uint8Array.from(atob(body.b64), c => c.charCodeAt(0)) : JSON.stringify(body);
+      const res = await fetch(full, { method, headers: { authorization: `DPoP ${window.member.session}`, dpop: await window.member.proof(method, full, window.member.session), ...(payload === undefined ? {} : { 'content-type': binary ? 'application/octet-stream' : 'application/json' }), ...headers }, body: payload });
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (digest) return { status: res.status, hex: [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(b => b.toString(16).padStart(2, '0')).join('') };
+      let text = ''; for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+      return { status: res.status, b64: btoa(text), headers: [...res.headers] };
+    }, base, method, url, body, headers, digest);
+    if (digest) return r;
+    return new Response(r.status === 204 ? null : Buffer.from(r.b64, 'base64'), { status: r.status, headers: r.headers });
+  };
   const rnd = n => to64(s.randombytes_buf(n));
-  const made = await (await bbCall(staffSession, 'POST', '/api/backbone/clinics', { name: 'Clinica Exemplu', public_key: rnd(32), wrapped: rnd(80), recovery_key: rnd(32), recovery_wrapped: rnd(80) })).json();
+  const made = await (await member('POST', '/api/backbone/clinics', { name: 'Clinica Exemplu', public_key: rnd(32), wrapped: rnd(80), recovery_key: rnd(32), recovery_wrapped: rnd(80) })).json();
   const clinicPath = `/api/backbone/clinics/${made.clinic?.id}`;
   const dropKeys = s.crypto_box_keypair();
-  const dropSet = await bbCall(staffSession, 'POST', `${clinicPath}/dropbox`, { version: 1, public_key: to64(dropKeys.publicKey), wrapped: [{ member_id: made.member?.id, wrapped: rnd(80) }] });
-  const lowered = await bbCall(staffSession, 'PUT', `${clinicPath}/deposits/settings`, { confirm_mb: 10 });
+  const dropSet = await member('POST', `${clinicPath}/dropbox`, { version: 1, public_key: to64(dropKeys.publicKey), wrapped: [{ member_id: made.member?.id, wrapped: rnd(80) }] });
+  const lowered = await member('PUT', `${clinicPath}/deposits/settings`, { confirm_mb: 10 });
   check(!!made.clinic?.id && dropSet.ok && lowered.ok, `the clinic is made, its drop box set up for its owner, and the size above which accepting is confirmed lowered to 10 MB (${dropSet.status} ${lowered.status})`);
+  // Spine tells the owner, by mail and not through the app, of the clinic made under their account and of the drop box's new key, naming who made it.
+  let toldOwner = [];
+  for (let t = 0; t < 10000 && toldOwner.length < 2; t += 250) { toldOwner = fs.existsSync(outbox) ? fs.readFileSync(outbox, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(m => m.to === 'dev@example.test' && /clinic/i.test(m.subject)) : []; if (toldOwner.length < 2) await wait(250); }
+  check(toldOwner.some(m => m.subject === 'A clinic was created under your account') && toldOwner.some(m => m.subject === 'A new key for a clinic’s drop box' && m.text.includes('dev@example.test')), `the owner is mailed of the new clinic and of the drop box’s new key, with who made it (${toldOwner.map(m => m.subject).join('; ')})`);
 
   const openProof = assertFor('/api/backbone/deposits/sessions');
   const openDeposits = () => fetch(`${base}/api/backbone/deposits/sessions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${openProof}` }, body: JSON.stringify({ clinic: made.clinic.id }) });
@@ -391,7 +468,7 @@ try {
   const depSession = (await depOpen.json().catch(() => ({}))).session;
   check(!!depSession, `the app’s server opens a drop-box session for the clinic with its own key, for a patient it signed in its own way (${depOpen.status})`);
   check((await openDeposits()).status === 401, 'and the same proof again opens nothing');
-  check((await bbCall(depSession, 'GET', '/api/backbone/clinics')).status === 401 && (await bbCall(staffSession, 'GET', `/api/backbone/deposits/clinics/${made.clinic.id}`)).status === 401, 'the deposit session opens none of the clinic’s people’s routes, and a clinic session none of the deposit routes');
+  check((await bbCall(depSession, 'GET', '/api/backbone/clinics')).status === 401 && (await member('GET', `/api/backbone/deposits/clinics/${made.clinic.id}`)).status === 401, 'the deposit session opens none of the clinic’s people’s routes, and a clinic session none of the deposit routes');
   const info = await (await bbCall(depSession, 'GET', `/api/backbone/deposits/clinics/${made.clinic.id}`)).json();
   check(info.dropbox?.version === 1 && info.dropbox.public_key === to64(dropKeys.publicKey), 'the patient’s side reads the drop box’s public key and version');
 
@@ -411,23 +488,23 @@ try {
   const sealedDeposit = randomBytes(40 * 1024 * 1024);
   const big = await sendDeposit(sealedDeposit, 'scan-exemplu.zip');
   check(big.ok && big.state === 'pending', `a 40 MB file goes to the drop box in pieces and waits for review (${big.state})`);
-  const waiting = await (await bbCall(staffSession, 'GET', `${clinicPath}/deposits`)).json();
+  const waiting = await (await member('GET', `${clinicPath}/deposits`)).json();
   const entry = waiting.deposits?.find(d => d.id === big.id);
   const opened = entry ? JSON.parse(s.to_string(s.crypto_box_seal_open(b64(entry.header), dropKeys.publicKey, dropKeys.privateKey))) : null;
   check(entry?.state === 'pending' && entry.size === sealedDeposit.length && opened?.name === 'scan-exemplu.zip' && opened.patient === 'patient-0042' && !('sub' in entry), 'the clinic’s person lists it, opens the header with the drop box’s private key, and learns from it whose it is: Spine names nobody');
-  const files = await (await bbCall(staffSession, 'GET', `${clinicPath}/files`)).json();
+  const files = await (await member('GET', `${clinicPath}/files`)).json();
   check((files.files ?? []).length === 0, 'it is in no care file while it waits');
-  const care = await (await bbCall(staffSession, 'POST', `${clinicPath}/files`, { care_team: [made.member?.id], keys: [{ member_id: made.member?.id, wrapped: rnd(80) }], recovery_wrapped: rnd(80) })).json().catch(() => ({}));
+  const care = await (await member('POST', `${clinicPath}/files`, { care_team: [made.member?.id], keys: [{ member_id: made.member?.id, wrapped: rnd(80) }], recovery_wrapped: rnd(80) })).json().catch(() => ({}));
   const fileId = care.file?.file_id ?? care.file?.id;
-  const unconfirmed = await bbCall(staffSession, 'POST', `${clinicPath}/deposits/${big.id}/accept`, { file: fileId, key_version: care.file?.key_version ?? 1, record: rnd(200) });
+  const unconfirmed = await member('POST', `${clinicPath}/deposits/${big.id}/accept`, { file: fileId, key_version: care.file?.key_version ?? 1, record: rnd(200) });
   check(unconfirmed.status === 409 && (await unconfirmed.json()).code === 'confirm_large', `accepting a file above the clinic's limit needs the size said back (${refused.status})`);
-  const accepted = await bbCall(staffSession, 'POST', `${clinicPath}/deposits/${big.id}/accept`, { file: fileId, key_version: care.file?.key_version ?? 1, record: rnd(200), confirm_size: sealedDeposit.length }, { 'idempotency-key': rnd(16) });
+  const accepted = await member('POST', `${clinicPath}/deposits/${big.id}/accept`, { file: fileId, key_version: care.file?.key_version ?? 1, record: rnd(200), confirm_size: sealedDeposit.length }, { 'idempotency-key': rnd(16) });
   check(accepted.ok && (await accepted.json()).deposit?.state === 'accepted', `with the size said back it is accepted into the care file (${accepted.status})`);
-  const readBack = Buffer.from(await (await bbCall(staffSession, 'GET', `${clinicPath}/deposits/${big.id}/object`)).arrayBuffer());
-  check(readBack.equals(sealedDeposit), 'the accepted file is read back byte for byte, where it was left');
+  const readBack = await member('GET', `${clinicPath}/deposits/${big.id}/object`, null, {}, true);
+  check(readBack.status === 200 && readBack.hex === createHash('sha256').update(sealedDeposit).digest('hex'), 'the accepted file is read back byte for byte, where it was left');
   const small = await sendDeposit(randomBytes(300000), 'other.zip');
-  const rejected = await bbCall(staffSession, 'POST', `${clinicPath}/deposits/${small.id}/reject`, null, { 'idempotency-key': rnd(16) });
-  check(small.ok && rejected.ok && (await bbCall(staffSession, 'GET', `${clinicPath}/deposits/${small.id}/object`)).status === 404, 'a second file is rejected and its bytes are gone');
+  const rejected = await member('POST', `${clinicPath}/deposits/${small.id}/reject`, null, { 'idempotency-key': rnd(16) });
+  check(small.ok && rejected.ok && (await member('GET', `${clinicPath}/deposits/${small.id}/object`)).status === 404, 'a second file is rejected and its bytes are gone');
   const mineNow = (await (await bbCall(depSession, 'GET', `/api/backbone/deposits/clinics/${made.clinic.id}/mine`)).json()).deposits ?? [];
   check(mineNow.find(d => d.id === big.id)?.state === 'accepted' && mineNow.find(d => d.id === small.id)?.state === 'rejected', 'the session that sent them is told where each stands');
   await pat.p.goto(`${base}/robots.txt`);
@@ -473,7 +550,7 @@ try {
   check(!!first.landed?.searchParams.get('code') && first.asked.some(u => u.includes('/api/oauth/unlock')) && !first.asked.some(u => u.includes('/api/oauth/consent')), 'a returning patient whose app’s page sent its key comes back with a code and no window, and nothing they allowed is approved again');
   check(!!first.seed && first.told?.page_key === first.pageKey && first.told?.public_key === to64(patientKey.publicKey), 'the page opens the seed sealed to its key, the app’s server is told only the public half and the page key it was sealed to, and the two make one key');
   const chartV1 = s.crypto_box_seal(s.from_string(JSON.stringify({ clinic: made.clinic.id, file: fileId, teeth: { 36: 'crown' } })), patientKey.publicKey);
-  const copyMade = await fetch(`${base}${clinicPath}/files/${fileId}/copies`, { method: 'POST', headers: { authorization: `Bearer ${staffSession}`, origin: base, 'content-type': 'application/octet-stream' }, body: chartV1 });
+  const copyMade = await member('POST', `${clinicPath}/files/${fileId}/copies`, { b64: Buffer.from(chartV1).toString('base64') });
   const copy = (await copyMade.json().catch(() => ({}))).copy;
   check(!!copy?.id, `the care team keeps the patient’s chart sealed to the patient’s key (${copyMade.status})`);
   const readCopy = () => fetch(`${base}/api/backbone/copies/${copy?.id}`, { headers: { origin: 'https://clinic-app.example' } });
@@ -481,7 +558,7 @@ try {
   const openedChart = chartRead.ok ? JSON.parse(s.to_string(s.crypto_box_seal_open(new Uint8Array(await chartRead.arrayBuffer()), patientKey.publicKey, patientKey.privateKey))) : null;
   check(openedChart?.teeth?.['36'] === 'crown' && chartRead.headers.get('access-control-allow-origin') === '*', 'the patient’s browser reads it by its id, from the app’s page, with no session, and opens it with their key');
   const chartV2 = s.crypto_box_seal(s.from_string(JSON.stringify({ clinic: made.clinic.id, file: fileId, teeth: { 36: 'crown', 37: 'filling' } })), patientKey.publicKey);
-  const saved = await fetch(`${base}${clinicPath}/files/${fileId}/copies/${copy?.id}`, { method: 'PUT', headers: { authorization: `Bearer ${staffSession}`, origin: base, 'content-type': 'application/octet-stream', 'x-replaces': copy?.version_id ?? '' }, body: chartV2 });
+  const saved = await member('PUT', `${clinicPath}/files/${fileId}/copies/${copy?.id}`, { b64: Buffer.from(chartV2).toString('base64') }, { 'x-replaces': copy?.version_id ?? '' });
   const newest = await readCopy();
   const openedV2 = newest.ok ? JSON.parse(s.to_string(s.crypto_box_seal_open(new Uint8Array(await newest.arrayBuffer()), patientKey.publicKey, patientKey.privateKey))) : null;
   const versions = await (await fetch(`${base}/api/backbone/copies/${copy?.id}/versions`)).json().catch(() => ({}));
@@ -511,7 +588,9 @@ try {
   await dev.press('What it used'); await wait(1500);
   const counted = await dev.p.evaluate(() => { const t = document.body.innerText; const n = (label) => Number(new RegExp(`${label}\\s+(\\d+)`).exec(t)?.[1] ?? -1); return { on: n('Patients on file'), treated: n('Patients treated this month') }; });
   check(counted.on >= 1 && counted.treated >= 1, `the developer’s page counts the clinics’ patients on file and treated this month (${counted.on}, ${counted.treated})`);
-  const clinicLog = (await (await bbCall(staffSession, 'GET', `${clinicPath}/log`)).json()).log ?? [];
+  const alerts = await dev.p.evaluate(async () => (await (await fetch('/api/app-grants')).json()).grants.flatMap(g => g.alerts ?? []).map(a => a.kind));
+  check(alerts.includes('dropbox_keyed') && alerts.includes('clinic_created'), `under Account, beside the app, the owner is shown the new clinic and the drop box’s new key (${alerts.join(', ')})`);
+  const clinicLog = (await (await member('GET', `${clinicPath}/log`)).json()).log ?? [];
   check(clinicLog.some(e => e.action === 'copy_read' && e.member_id === 'patient' && e.target_id === copy?.id), 'the clinic’s log says the copy was read, by “patient”: Spine does not know whom');
 
   // Signing in again without the window (docs/integrations.md): the patient is signed in to Spine and allowed the app before.

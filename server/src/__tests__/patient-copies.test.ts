@@ -1,3 +1,4 @@
+import { auth, codeOf, openSession, redeemClinic } from './helpers/dpop.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
@@ -29,13 +30,13 @@ describe('a patient’s copy of a care file', () => {
   const consent = async (who: string, client: string) => {
     const verifier = b64(48);
     const done = (await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies[who], 'x-forwarded-for': `10.8.0.${++from}` }, payload: { version: 0, client_id: client, redirect_uri: BACK, scope: ['openid', 'clinic'], code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null } })).json();
-    const code = new URL(done.redirect).searchParams.get('code')!;
-    return (await app.inject({ method: 'POST', url: '/api/oauth/token', headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: client, redirect_uri: BACK, code_verifier: verifier }).toString() })).json().access_token as string;
+    const code = codeOf(done.redirect);
+    return (await redeemClinic(app, { code, client_id: client, redirect_uri: BACK, code_verifier: verifier })).tokens.access_token as string;
   };
   const bb = (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) =>
-    app.inject({ method, url, headers: { authorization: `Bearer ${sessions[who]}`, ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+    app.inject({ method, url, headers: { ...auth(sessions[who], method, url), ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
   const sealed = (who: string, method: 'POST' | 'PUT', url: string, body: Buffer, headers: Record<string, string> = {}) =>
-    app.inject({ method, url, headers: { authorization: `Bearer ${sessions[who]}`, 'content-type': 'application/octet-stream', ...headers }, payload: body });
+    app.inject({ method, url, headers: { ...auth(sessions[who], method, url), 'content-type': 'application/octet-stream', ...headers }, payload: body });
   /** The patient's browser: no session, only the copy's id. */
   const read = (url: string, ip = '10.7.0.1') => app.inject({ method: 'GET', url, headers: { 'x-forwarded-for': ip } });
 
@@ -56,7 +57,7 @@ describe('a patient’s copy of a care file', () => {
       if (name === 'Alta') otherAppId = made.app.id; else appId = made.app.id;
     }
     issuer = (await app.inject({ method: 'GET', url: '/.well-known/openid-configuration' })).json().issuer;
-    for (const who of ['owner', 'doc', 'nurse', 'front']) sessions[who] = (await app.inject({ method: 'POST', url: '/api/backbone/sessions', payload: { access_token: await consent(who, appId) } })).json().session;
+    for (const who of ['owner', 'doc', 'nurse', 'front']) sessions[who] = (await openSession(app, await consent(who, appId))).json().session;
     // A clinic whose care files the care team alone opens: Dr. Doc on this patient's care team, a nurse (a doctor's role) who is not, and the front desk.
     const made = (await bb('owner', 'POST', '/api/backbone/clinics', { name: 'Clinica Dintelui', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80), access: 'care_team' })).json();
     clinicId = made.clinic.id;

@@ -643,6 +643,7 @@ ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS dropbox_stale INTEGER NOT 
 ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS deposit_roles TEXT NOT NULL DEFAULT 'owner,admin,doctor';
 ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS deposit_confirm_mb INTEGER NOT NULL DEFAULT 100;
 ALTER TABLE backbone_sessions ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'clinic';
+ALTER TABLE backbone_sessions ADD COLUMN IF NOT EXISTS jkt TEXT NOT NULL DEFAULT '';
 ALTER TABLE backbone_records ADD COLUMN IF NOT EXISTS copy_id TEXT;
 ALTER TABLE backbone_deposits ADD COLUMN IF NOT EXISTS opened_by TEXT;
 ALTER TABLE backbone_deposits DROP COLUMN IF EXISTS user_id;

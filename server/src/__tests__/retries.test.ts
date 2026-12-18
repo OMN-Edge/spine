@@ -1,3 +1,4 @@
+import { auth, codeOf, openSession, redeemClinic } from './helpers/dpop.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
@@ -34,9 +35,9 @@ describe('a write sent again', () => {
     for (const who of ['ana', 'bogdan']) {
       const verifier = b64(48);
       const consent = (await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies[who] }, payload: { version: 0, client_id: made.app.id, redirect_uri: BACK, scope: ['openid', 'clinic'], code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null } })).json();
-      const code = new URL(consent.redirect).searchParams.get('code')!;
-      const tokens = (await app.inject({ method: 'POST', url: '/api/oauth/token', headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: made.app.id, redirect_uri: BACK, code_verifier: verifier }).toString() })).json();
-      sessions[who] = (await app.inject({ method: 'POST', url: '/api/backbone/sessions', payload: { access_token: tokens.access_token } })).json().session;
+      const code = codeOf(consent.redirect);
+      const tokens = (await redeemClinic(app, { code, client_id: made.app.id, redirect_uri: BACK, code_verifier: verifier })).tokens;
+      sessions[who] = (await openSession(app, tokens.access_token)).json().session;
     }
     const clinic = (await bb('ana', 'POST', '/api/backbone/clinics', { name: 'Clinica Mare', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) })).json().clinic;
     c = `/api/backbone/clinics/${clinic.id}`;
@@ -51,7 +52,7 @@ describe('a write sent again', () => {
   afterAll(async () => { await app.close(); });
 
   function bb(who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) {
-    return app.inject({ method, url, headers: { authorization: `Bearer ${sessions[who]}`, origin: 'https://clinic-app.example', ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+    return app.inject({ method, url, headers: { ...auth(sessions[who], method, url), origin: 'https://clinic-app.example', ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
   }
   const record = (who: string, file: string, bytes: Buffer, key?: string) =>
     bb(who, 'POST', `${c}/files/${file}/records`, bytes, { 'content-type': 'application/octet-stream', 'x-key-version': '1', ...(key ? { 'idempotency-key': key } : {}) });

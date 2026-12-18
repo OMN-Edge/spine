@@ -18,12 +18,15 @@ import { readSlots } from '../read-slots.js';
 import { backboneReadBytesPerHour, readBudget } from '../read-budget.js';
 import { spaceFor } from '../disk-space.js';
 import { countUse } from '../apps/usage.js';
+import { pathOf, proofKey } from '../apps/dpop.js';
+import { tellKeyChange } from '../backbone/notify.js';
 import { bodyHash, keepAnswers, onlyOnce } from '../idempotency.js';
 
 /**
  * The clinic backbone (docs/clinic-backbone.md, SECURITY.md **M-62**): a clinic's app keeps the clinic's own records here, sealed on the staff's
- * devices with the clinic's key, which Spine never holds. A person of the clinic signs in to the app with Spine (scope `clinic`); the app exchanges
- * the access token for a session of twelve hours, and calls these routes with it. The server keeps who is in which clinic and with what role, each
+ * devices with the clinic's key, which Spine never holds. A person of the clinic signs in to the app with Spine (scope `clinic`); their page (never the
+ * app's server) redeems the code with a key it made and cannot export, exchanges the access token for a session of twelve hours bound to that key, and
+ * calls these routes with it, each call proved by the key (DPoP, `apps/dpop.ts`). The server keeps who is in which clinic and with what role, each
  * member's public key, the clinic's key sealed to each of them and to the clinic's recovery key, the sealed records with their sizes and times, and a
  * log of who opened or wrote what, which the clinic's owner and admins read. Every route checks the session, that its app is still open, and that
  * the person is an active member of the clinic with the role the step needs.
@@ -45,7 +48,7 @@ const ASK_HOURS = 12;
 const MAX_FILE_VERSIONS = 200;
 
 const wrappedOk = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= WRAPPED && B64.test(v);
-const openToApps = (reply: FastifyReply) => reply.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Authorization, Content-Type, Content-Range, Range, If-Range, Idempotency-Key, X-Key-Version, X-Replaces, X-Upload-Token').header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS').header('Access-Control-Expose-Headers', 'X-Key-Version, X-State-Id, X-Copy-Version, Range, Content-Range, Accept-Ranges, ETag, Idempotent-Replayed').header('Cache-Control', 'no-store');
+const openToApps = (reply: FastifyReply) => reply.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Authorization, DPoP, Content-Type, Content-Range, Range, If-Range, Idempotency-Key, X-Key-Version, X-Replaces, X-Upload-Token').header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS').header('Access-Control-Expose-Headers', 'X-Key-Version, X-State-Id, X-Copy-Version, Range, Content-Range, Accept-Ranges, ETag, Idempotent-Replayed').header('Cache-Control', 'no-store');
 const clinicOut = (c: BackboneClinic) => ({ id: c.id, name: c.name, key_version: c.key_version, access: c.access, bytes: c.bytes, created_at: c.created_at });
 const uploadOut = (u: BackboneUpload, received: number) => ({ id: u.id, file_id: u.file_id, record_id: u.record_id, key_version: u.key_version, size: u.size, received, expires_at: u.expires_at });
 const memberOut = (m: BackboneMember) => ({ id: m.id, role: m.role, public_key: m.public_key, state: m.state, created_at: m.created_at, removed_at: m.removed_at });
@@ -94,8 +97,11 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   const perSession = windowCounter('backbone session calls');
   /** The session the request carries, for an app that is still open; 401 otherwise. */
   const session = async (req: FastifyRequest, reply: FastifyReply) => {
-    const m = typeof req.headers.authorization === 'string' ? /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization) : null;
-    const s = m ? await store().backbone.session(hashOf(m[1]), new Date().toISOString()) : null;
+    const m = typeof req.headers.authorization === 'string' ? /^DPoP ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization) : null;
+    const found = m ? await store().backbone.session(hashOf(m[1]), new Date().toISOString()) : null;
+    // Every call proves the key the session was made with, by the person's page (SECURITY.md M-62): a session copied anywhere else opens nothing, and
+    // one made before calls were proved (no key) opens nothing either.
+    const s = found && found.jkt !== '' && (await proofKey(req.headers.dpop, req.method, pathOf(req), m![1])) === found.jkt ? found : null;
     // The session lasts only while what the person allowed does (they can end it under Account), and while the app is open: one waiting for a
     // person after a change keeps its clinics, so they are not cut off by an edit; one closed or deleted is not.
     const grant = s ? await store().apps.grantOf(s.user_id, s.app_id) : null;
@@ -149,9 +155,13 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
 
   // ---- A session, from a "Sign in with Spine" access token with the clinic scope ----
 
+  // Made by the person's page, never by the app's server: the access token is bound to the key the page redeemed it with (`cnf.jkt`), and the request
+  // carries a proof by that key. The session is bound to the same key, and every call with it proves it again.
   app.post<{ Body: { access_token?: unknown } }>('/api/backbone/sessions', { config: { rateLimit: { max: 600, timeWindow: '1 minute' }, perSession: { max: 60, windowMs: MINUTE } } }, async (req, reply) => {
     const token = req.body?.access_token;
     const claims = typeof token === 'string' ? signer.verify(token, 'at+jwt') : null;
+    const bound = claims?.cnf && typeof (claims.cnf as Record<string, unknown>).jkt === 'string' ? (claims.cnf as Record<string, string>).jkt : null;
+    if (!claims || !bound || (await proofKey(req.headers.dpop, 'POST', pathOf(req), token as string)) !== bound) return reply.status(401).send({ error: 'an access token the person’s page redeemed, with a proof by its key', code: 'proof' });
     const grant = claims && typeof claims.gid === 'string' ? await store().apps.grantById(claims.gid) : null;
     const a = grant ? await store().apps.byId(grant.app_id) : null;
     // The token's own scope too, not only the grant's: a token made for `openid` alone (the silent sign-in gives no more) does not open one, even where the person's approval holds `clinic` (S-151).
@@ -159,7 +169,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     if (!grant || grant.state !== 'open' || grant.app_id !== claims?.client_id || a?.state !== 'open' || !grant.scopes.includes('clinic') || !tokenScopes.includes('clinic')) return reply.status(401).send({ error: 'an access token of an open app, with the clinic scope', code: 'token' });
     const value = randomBytes(32).toString('base64url');
     const now = new Date();
-    await store().backbone.putSession(grant.user_id, { token_hash: hashOf(value), app_id: a.id, grant_id: grant.id, expires_at: new Date(now.getTime() + SESSION_MS).toISOString(), created_at: now.toISOString() });
+    await store().backbone.putSession(grant.user_id, { token_hash: hashOf(value), app_id: a.id, grant_id: grant.id, jkt: bound, expires_at: new Date(now.getTime() + SESSION_MS).toISOString(), created_at: now.toISOString() });
     return reply.send({ session: value, expires_at: new Date(now.getTime() + SESSION_MS).toISOString() });
   });
 
@@ -183,6 +193,9 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     const memberId = randomBytes(16).toString('base64url');
     await store().backbone.createClinic(req.backbone!.userId, { id, app_id: req.backbone!.appId, name: n, recovery_key: recoveryKey, access, recovery_wrapped: recovery, member: { id: memberId, public_key: pk, wrapped } }, new Date().toISOString());
     await log(id, memberId, 'created');
+    // Told to the owner by Spine, by mail and under Account: a clinic made from a session they did not hold is seen (M-62).
+    const made = await store().backbone.clinicById(id);
+    if (made) await tellKeyChange(req.log, 'clinic_created', made, req.backbone!.userId);
     return reply.send({ clinic: { id, name: n, key_version: 1, access }, member: { id: memberId, role: 'owner' } });
   });
 

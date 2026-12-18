@@ -1,3 +1,4 @@
+import { codeOf as codeIn, openSession, pageKey, redeemClinic } from './helpers/dpop.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
@@ -320,20 +321,20 @@ describe('what a silent sign-in cannot reach (pass 25)', () => {
   let w: Awaited<ReturnType<typeof world>>;
   beforeAll(async () => { w = await world('sx'); });
   afterAll(async () => { await w.app.close(); });
-  const codeOf = (res: { json: () => { redirect: string } }) => new URL(res.json().redirect).searchParams.get('code')!;
-  const session = (accessToken: string) => w.call('POST', '/api/backbone/sessions', null, { access_token: accessToken });
+  const codeOf = (res: { json: () => { redirect: string } }) => codeIn(res.json().redirect);
 
   it('opens no clinic session from a token made for openid alone, though the person allowed the clinic scope (S-151)', async () => {
     const allowed = await w.consent(['openid', 'clinic']);
     expect(allowed.statusCode).toBe(200);
-    // A token from the window, with the clinic scope, opens one.
-    expect((await session((await w.exchange(codeOf(allowed))).json().access_token)).statusCode).toBe(200);
-    // One from the silent route, which gives openid and no more, does not.
+    // A token from the window, with the clinic scope, redeemed by the person's page, opens one.
+    const page = await redeemClinic(w.app, { code: codeOf(allowed), client_id: w.appId, redirect_uri: BACK, code_verifier: verifier });
+    expect((await openSession(w.app, page.tokens.access_token, page.key)).statusCode).toBe(200);
+    // One from the silent route, which gives openid and no more, does not, whatever key the page proves.
     const quiet = await w.silent(w.sofia, { scope: 'openid' });
     const tokens = (await w.exchange(codeOf(quiet))).json();
     expect(tokens.scope).toBe('openid');
-    const refused = await session(tokens.access_token);
-    expect([refused.statusCode, refused.json().code]).toEqual([401, 'token']);
+    const refused = await openSession(w.app, tokens.access_token, pageKey());
+    expect([refused.statusCode, refused.json().code]).toEqual([401, 'proof']);
   });
 
   it('asks the person again in the window once the app changed after they allowed it (S-152)', async () => {
