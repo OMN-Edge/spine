@@ -207,8 +207,8 @@ for (const engine of ['sqlite', 'postgres'] as const) {
         await store.backbone.invite('c1', { code_hash: code, role, created_by: 'm-ana', expires_at: T(60), created_at: T(2) });
         await store.backbone.accept(who, code, { id: mid, public_key: `pk-${who}` }, T(3));
       }
-      await store.backbone.putRecord('c2', { ...rec('r9', 10), clinic_id: 'c2' }, 1000, 'shared');
-      expect(await store.backbone.handOver('ana', T(8))).toEqual({ passed: [{ clinic_id: 'c1', from: 'm-ana', to: 'm-car' }], alone: ['c2'], memberships: [{ clinic_id: 'c1', member_id: 'm-ana' }] });
+      await store.backbone.putRecord('c2', { ...rec('r9', 10), clinic_id: 'c2', created_by: 'm-ana2' }, 1000, 'shared');
+      expect(await store.backbone.handOver('ana', T(8))).toEqual({ passed: [{ clinic_id: 'c1', from: 'm-ana', to: 'm-car', role: 'admin' }], alone: ['c2'], memberships: [{ clinic_id: 'c1', member_id: 'm-ana' }] });
       expect((await store.backbone.memberOf('carmen', 'c1'))).toMatchObject({ clinic: { user_id: 'carmen' }, member: { role: 'owner' } });
       expect(await store.backbone.deleteClinic('c2')).toEqual(['r9']);
       await store.users.delete('ana');

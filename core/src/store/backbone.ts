@@ -1,7 +1,7 @@
 import type { Query } from './postgres/query.js';
 import { changed, many, one } from './postgres/query.js';
 import { owner } from './owner.js';
-import type { BackboneAsk, BackboneClinic, BackboneCopy, BackboneDeposit, BackboneFile, BackboneLogEntry, BackboneMember, BackboneRecord, BackboneRepository, BackboneRole, BackboneUpload } from './types.js';
+import type { BackboneAsk, BackboneClinic, BackboneCopy, BackboneDeposit, BackboneFile, BackboneLogEntry, BackboneMember, BackboneRecord, BackboneRepository, BackboneRole, BackboneUpload, NewBackboneRecord } from './types.js';
 
 
 /** An invitation's maker still an active owner or admin of its clinic, for the invitations row under `alias` (S-156). */
@@ -17,11 +17,18 @@ const FILE_COLUMNS = 'clinic_id, file_id, kind, key_version, stale, created_by, 
 const ASK_COLUMNS = 'id, clinic_id, file_id, member_id, state, decided_by, until, created_at, decided_at';
 const asFile = (r: Record<string, unknown>): BackboneFile => ({ ...(r as unknown as BackboneFile), key_version: Number(r.key_version), stale: Number(r.stale) === 1 });
 const MEMBER_COLUMNS = 'id, clinic_id, user_id, role, public_key, state, created_at, removed_at';
-const RECORD_COLUMNS = 'id, clinic_id, file_id, key_version, size, created_by, created_at';
+const RECORD_COLUMNS = 'id, clinic_id, file_id, key_version, size, created_by, created_at, created_by_role';
+/**
+ * A record's row, with its writer's role read from their membership in the same statement: none goes in for a writer who is not an active member
+ * when it is stored, and a role changed a moment before is the one it carries. `$8` is the row's `state`, `$9` the copy it is a version of.
+ */
+const INSERT_RECORD = `INSERT INTO backbone_records (${RECORD_COLUMNS}, state, copy_id)
+  SELECT $1, $2, $3, CAST($4 AS INTEGER), CAST($5 AS BIGINT), $6, $7, m.role, CAST($8 AS INTEGER), $9 FROM backbone_members m WHERE m.id = $6 AND m.clinic_id = $2 AND m.state = 'active'`;
+const recordRow = (r: NewBackboneRecord, clinicId: string, state: number, copyId: string | null) => [r.id, clinicId, r.file_id, r.key_version, r.size, r.created_by, r.created_at, state, copyId];
 const COPY_COLUMNS = 'id, clinic_id, file_id, version_id, created_by, created_at';
 const UPLOAD_COLUMNS = 'id, clinic_id, file_id, member_id, record_id, key_version, size, session, token_hash, created_at, expires_at';
 const asUpload = (r: Record<string, unknown>): BackboneUpload => ({ ...(r as unknown as BackboneUpload), key_version: Number(r.key_version), size: Number(r.size) });
-const LOG_COLUMNS = 'id, clinic_id, member_id, action, target_id, file_id, record_id, at';
+const LOG_COLUMNS = 'id, clinic_id, member_id, action, target_id, file_id, record_id, at, role_before, role_after';
 const ROLE_SET: readonly BackboneRole[] = ['owner', 'admin', 'doctor', 'desk'];
 /**
  * A member who may review and holds no key of the drop box's current version (a role given to theirs, an invitation accepted, a new owner) leaves the drop
@@ -314,6 +321,10 @@ export function backboneRepository(q: Query): BackboneRepository {
       return !!c && Number(c.bytes) + Number(c.pending) + size <= maxBytes;
     },
     async putRecord(clinicId, r, maxBytes, kind, state, reserved) {
+      // A writer no longer in the clinic makes nothing, not even the empty shared file their record would have started.
+      if (!(await one(q, "SELECT 1 AS x FROM backbone_members WHERE id = $1 AND clinic_id = $2 AND state = 'active'", [r.created_by, clinicId]))) {
+        return 'left';
+      }
       // The file first: a record for a shared file never lands in a care file made at the same moment, nor the other way round.
       // Never under the id of a file that was deleted: a late write gets 'gone', not a new shared file where a care file was.
       await q(`INSERT INTO backbone_files (clinic_id, file_id, kind, created_by, created_at) SELECT $1, $2, 'shared', $3, $4
@@ -326,7 +337,12 @@ export function backboneRepository(q: Query): BackboneRepository {
         ? await changed(q, 'UPDATE backbone_clinics SET bytes = bytes + CAST($2 AS BIGINT), pending = pending - CAST($2 AS BIGINT), updated_at = $3 WHERE id = $1 AND pending >= CAST($2 AS BIGINT)', [clinicId, r.size, r.created_at])
         : await changed(q, 'UPDATE backbone_clinics SET bytes = bytes + CAST($2 AS BIGINT), updated_at = $3 WHERE id = $1 AND bytes + pending + CAST($2 AS BIGINT) <= CAST($4 AS BIGINT)', [clinicId, r.size, r.created_at, maxBytes]);
       if (n !== 1) return 'full';
-      await q(`INSERT INTO backbone_records (${RECORD_COLUMNS}, state) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [r.id, clinicId, r.file_id, r.key_version, r.size, r.created_by, r.created_at, state ? 1 : 0]);
+      if ((await changed(q, INSERT_RECORD, recordRow(r, clinicId, state ? 1 : 0, null))) !== 1) {
+        // Its writer left the clinic meanwhile: the room it took goes back, as it was.
+        await q('UPDATE backbone_clinics SET bytes = CASE WHEN bytes >= CAST($2 AS BIGINT) THEN bytes - CAST($2 AS BIGINT) ELSE 0 END WHERE id = $1', [clinicId, r.size]);
+        if (reserved) await q('UPDATE backbone_clinics SET pending = pending + CAST($2 AS BIGINT) WHERE id = $1', [clinicId, r.size]);
+        return 'left';
+      }
       // Its bytes are given back only by the statement that removed its row: a file deleted at the same moment counted them already. A large record's
       // room goes back to what is on its way, as it was before, since its caller gives that back with the upload it ends.
       const undo = async () => {
@@ -548,7 +564,10 @@ export function backboneRepository(q: Query): BackboneRepository {
       if (there && there.version_id !== replaces) return 'changed';
       const n = await changed(q, 'UPDATE backbone_clinics SET bytes = bytes + CAST($2 AS BIGINT), updated_at = $3 WHERE id = $1 AND bytes + pending + CAST($2 AS BIGINT) <= CAST($4 AS BIGINT)', [clinicId, r.size, r.created_at, maxBytes]);
       if (n !== 1) return 'full';
-      await q(`INSERT INTO backbone_records (${RECORD_COLUMNS}, state, copy_id) VALUES ($1, $2, $3, $4, $5, $6, $7, 2, $8)`, [r.id, clinicId, r.file_id, r.key_version, r.size, r.created_by, r.created_at, copy.id]);
+      if ((await changed(q, INSERT_RECORD, recordRow(r, clinicId, 2, copy.id))) !== 1) {
+        await q('UPDATE backbone_clinics SET bytes = CASE WHEN bytes >= CAST($2 AS BIGINT) THEN bytes - CAST($2 AS BIGINT) ELSE 0 END WHERE id = $1', [clinicId, r.size]);
+        return 'left';
+      }
       // A new copy is one row, made once; a version takes the copy's place in one statement, and only from the one its writer read: two writers never both win.
       const placed = replaces === null
         ? await changed(q, `INSERT INTO backbone_copies (${COPY_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING`, [copy.id, clinicId, copy.file_id, r.id, copy.created_by, copy.created_at])
@@ -601,7 +620,7 @@ export function backboneRepository(q: Query): BackboneRepository {
     },
 
     async log(e) {
-      await q(`INSERT INTO backbone_log (${LOG_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [e.id, e.clinic_id, e.member_id, e.action, e.target_id, e.file_id, e.record_id, e.at]);
+      await q(`INSERT INTO backbone_log (${LOG_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, [e.id, e.clinic_id, e.member_id, e.action, e.target_id, e.file_id, e.record_id, e.at, e.role_before ?? null, e.role_after ?? null]);
     },
     async logOf(clinicId, before, limit) {
       return many<BackboneLogEntry>(q, `SELECT ${LOG_COLUMNS} FROM backbone_log WHERE clinic_id = $1 AND at < $2 ORDER BY at DESC, id DESC LIMIT ${Math.max(1, Math.min(500, Math.floor(limit)))}`, [clinicId, before ?? '9999']);
@@ -610,10 +629,10 @@ export function backboneRepository(q: Query): BackboneRepository {
     async handOver(userId, now) {
       const id = owner(userId);
       const memberships = await many<{ clinic_id: string; member_id: string }>(q, "SELECT clinic_id, id AS member_id FROM backbone_members WHERE user_id = $1 AND state = 'active'", [id]);
-      const passed: Array<{ clinic_id: string; from: string; to: string }> = [], alone: string[] = [];
+      const passed: Array<{ clinic_id: string; from: string; to: string; role: BackboneRole }> = [], alone: string[] = [];
       for (const c of await many<{ id: string }>(q, 'SELECT id FROM backbone_clinics WHERE user_id = $1', [id])) {
         // An admin who holds the latest key first, then anyone who holds it, then whoever joined first.
-        const next = await one<{ id: string; user_id: string }>(q, `SELECT m.id, m.user_id FROM backbone_members m JOIN backbone_clinics c ON c.id = m.clinic_id
+        const next = await one<{ id: string; user_id: string; role: BackboneRole }>(q, `SELECT m.id, m.user_id, m.role FROM backbone_members m JOIN backbone_clinics c ON c.id = m.clinic_id
           WHERE m.clinic_id = $1 AND m.user_id <> $2 AND m.state = 'active'
           ORDER BY CASE WHEN EXISTS (SELECT 1 FROM backbone_keys k WHERE k.member_id = m.id AND k.version = c.key_version) THEN 0 ELSE 1 END,
             CASE m.role WHEN 'admin' THEN 0 ELSE 1 END, m.created_at LIMIT 1`, [c.id, id]);
@@ -621,7 +640,7 @@ export function backboneRepository(q: Query): BackboneRepository {
         const from = memberships.find(x => x.clinic_id === c.id)?.member_id ?? '';
         await q("UPDATE backbone_members SET role = 'owner' WHERE id = $1", [next.id]);
         await q('UPDATE backbone_clinics SET user_id = $2, updated_at = $3 WHERE id = $1', [c.id, next.user_id, now]);
-        passed.push({ clinic_id: c.id, from, to: next.id });
+        passed.push({ clinic_id: c.id, from, to: next.id, role: next.role });
         await markKeyless(q, c.id);
       }
       return { passed, alone, memberships: memberships.filter(x => !alone.includes(x.clinic_id)) };

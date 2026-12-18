@@ -395,6 +395,7 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     if (kept !== 'ok') {
       await objects().remove(recordKey(found.clinic.id, rec.id));
       if (kept === 'gone') return reply.status(404).send({ error: 'the file was deleted', code: 'deleted' });
+      if (kept === 'left') return reply.status(404).send({ error: 'no such clinic', code: 'not_found' });
       return kept === 'full' ? reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' }) : reply.status(409).send({ error: 'the file was made a care file just now: send it again', code: 'kind' });
     }
     // The deposit is taken once: of two accepts (or an accept and a reject) at the same moment, only one has it, and the record the other made goes.

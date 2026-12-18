@@ -126,8 +126,8 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     if (!roles.includes(found.member.role)) return { error: 403 as const };
     return found;
   };
-  const log = (clinicId: string, memberId: string, action: string, more: { target?: string; file?: string; record?: string } = {}) =>
-    store().backbone.log({ id: randomUUID(), clinic_id: clinicId, member_id: memberId, action, target_id: more.target ?? null, file_id: more.file ?? null, record_id: more.record ?? null, at: new Date().toISOString() });
+  const log = (clinicId: string, memberId: string, action: string, more: { target?: string; file?: string; record?: string; before?: BackboneRole; after?: BackboneRole } = {}) =>
+    store().backbone.log({ id: randomUUID(), clinic_id: clinicId, member_id: memberId, action, target_id: more.target ?? null, file_id: more.file ?? null, record_id: more.record ?? null, at: new Date().toISOString(), role_before: more.before ?? null, role_after: more.after ?? null });
   const refuse = (reply: FastifyReply, status: 403 | 404) => reply.status(status).send(status === 404 ? { error: 'no such clinic', code: 'not_found' } : { error: 'your role does not allow this', code: 'role' });
   /** Whether a care file's key is sealed, by the clinic's choice, to the owner and admins as well as its care team. */
   const managersOpen = (c: BackboneClinic) => c.access === 'care_team_and_admins';
@@ -194,7 +194,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     const id = randomBytes(16).toString('base64url');
     const memberId = randomBytes(16).toString('base64url');
     await store().backbone.createClinic(req.backbone!.userId, { id, app_id: req.backbone!.appId, name: n, recovery_key: recoveryKey, access, recovery_wrapped: recovery, member: { id: memberId, public_key: pk, wrapped } }, new Date().toISOString());
-    await log(id, memberId, 'created');
+    await log(id, memberId, 'created', { after: 'owner' });
     // Told to the owner by Spine, by mail and under Account: a clinic made from a session they did not hold is seen (M-62).
     const made = await store().backbone.clinicById(id);
     if (made) await tellKeyChange(req.log, 'clinic_created', made, req.backbone!.userId);
@@ -240,7 +240,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     const m = await store().backbone.accept(req.backbone!.userId, hashOf(code), { id: randomBytes(16).toString('base64url'), public_key: pk }, now);
     const found = m ? await store().backbone.memberOf(req.backbone!.userId, m.clinic_id) : null;
     if (!m || !found) return reply.status(404).send({ error: 'no such invitation, or it ended, or you are in this clinic already', code: 'not_found' });
-    await log(m.clinic_id, m.id, 'joined');
+    await log(m.clinic_id, m.id, 'joined', { after: m.role });
     await tellMember(req.log, 'member_added', found.clinic, m);
     return reply.send({ clinic: clinicOut(found.clinic), me: memberOut(m) });
   });
@@ -298,7 +298,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     if (target.role === role) return reply.status(409).send({ error: 'that is their role already', code: 'same_role' });
     const before = await store().backbone.setRole(found.clinic.id, target.id, target.role, role, new Date().toISOString());
     if (!before) return reply.status(409).send({ error: 'their role changed meanwhile; read the clinic again', code: 'changed' });
-    await log(found.clinic.id, found.member.id, 'role_changed', { target: target.id });
+    await log(found.clinic.id, found.member.id, 'role_changed', { target: target.id, before, after: role });
     await tellMember(req.log, 'member_role', found.clinic, { ...target, role });
     await tellRoleChange(req.log, found.clinic, target.user_id, before, role, req.backbone!.userId);
     // The clinic's key stays (every member holds it); a move down may leave care files and the drop box stale, which the clinic's reads show.
@@ -589,6 +589,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
         await objects().remove(recordKey(found.clinic.id, record.id));
         if (kept === 'changed') return reply.status(409).send({ error: 'someone saved a newer state: read it, then save yours over it', code: 'changed', state_id: (await store().backbone.stateOf(found.clinic.id, record.file_id))?.id ?? null });
         if (kept === 'gone') return reply.status(404).send({ error: 'the file was deleted', code: 'deleted' });
+        if (kept === 'left') return refuse(reply, 404);
         return kept === 'full' ? reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' }) : reply.status(409).send({ error: 'the file was made a care file just now: send it again', code: 'kind' });
       }
       await log(found.clinic.id, found.member.id, state ? 'state_write' : 'write', { file: record.file_id, record: record.id });
@@ -625,7 +626,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     if (f && !(await accessTo(found.clinic, found.member, f))) return reply.status(403).send({ error: 'ask to open this care file', code: 'ask' });
     const before = typeof req.query.before === 'string' && !Number.isNaN(Date.parse(req.query.before)) ? req.query.before : null;
     await log(found.clinic.id, found.member.id, 'list', { file: req.params.file });
-    return reply.send({ states: (await store().backbone.states(found.clinic.id, req.params.file, before)).map(r => ({ id: r.id, key_version: r.key_version, size: r.size, created_by: r.created_by, created_at: r.created_at })) });
+    return reply.send({ states: (await store().backbone.states(found.clinic.id, req.params.file, before)).map(r => ({ id: r.id, key_version: r.key_version, size: r.size, created_by: r.created_by, created_by_role: r.created_by_role, created_at: r.created_at })) });
   });
 
   app.get<{ Params: { id: string }; Querystring: { after?: string } }>('/api/backbone/clinics/:id/files', { onRequest: session, config: { rateLimit: { max: 1200, timeWindow: '1 minute' }, perSession: { max: 120, windowMs: MINUTE } } }, async (req, reply) => {
@@ -645,7 +646,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     if (f && !(await accessTo(found.clinic, found.member, f))) return reply.status(403).send({ error: 'ask to open this care file', code: 'ask' });
     const before = typeof req.query.before === 'string' && !Number.isNaN(Date.parse(req.query.before)) ? req.query.before : null;
     await log(found.clinic.id, found.member.id, 'list', { file: req.params.file });
-    return reply.send({ records: (await store().backbone.records(found.clinic.id, req.params.file, before)).map(r => ({ id: r.id, key_version: r.key_version, size: r.size, created_by: r.created_by, created_at: r.created_at })) });
+    return reply.send({ records: (await store().backbone.records(found.clinic.id, req.params.file, before)).map(r => ({ id: r.id, key_version: r.key_version, size: r.size, created_by: r.created_by, created_by_role: r.created_by_role, created_at: r.created_at })) });
   });
 
   app.get<{ Params: { id: string; rid: string } }>('/api/backbone/clinics/:id/records/:rid', { onRequest: session, config: { rateLimit: { max: 6000, timeWindow: '1 minute' }, perSession: { max: 600, windowMs: MINUTE } } }, async (req, reply) => {
@@ -803,6 +804,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     if (kept !== 'ok') {
       await abandonUpload(u);
       if (kept === 'gone') return reply.status(404).send({ error: 'the file was deleted', code: 'deleted' });
+      if (kept === 'left') return refuse(reply, 404);
       return kept === 'full' ? reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' }) : reply.status(409).send({ error: 'the file was made a care file just now: send it again', code: 'kind' });
     }
     if (resumable.kind === 'pieces') {
@@ -854,6 +856,6 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     const found = await member(req, ['owner', 'admin']);
     if ('error' in found) return refuse(reply, found.error);
     const before = typeof req.query.before === 'string' && !Number.isNaN(Date.parse(req.query.before)) ? req.query.before : null;
-    return reply.send({ log: (await store().backbone.logOf(found.clinic.id, before, 200)).map(e => ({ member_id: e.member_id, action: e.action, target_id: e.target_id, file_id: e.file_id, record_id: e.record_id, at: e.at })) });
+    return reply.send({ log: (await store().backbone.logOf(found.clinic.id, before, 200)).map(e => ({ member_id: e.member_id, action: e.action, target_id: e.target_id, role_before: e.role_before ?? null, role_after: e.role_after ?? null, file_id: e.file_id, record_id: e.record_id, at: e.at })) });
   });
 }

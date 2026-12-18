@@ -1,3 +1,4 @@
+import { fillRecordRoles } from '../backbone-schema.js';
 import type { Database, OpenDatabase } from './driver.js';
 import { accountsSchema } from './schema-accounts.js';
 import { recordsSchema } from './schema-records.js';
@@ -86,6 +87,11 @@ const IN_PLACE: InPlace[] = [
   // A patient's copy's versions are records that name it (docs/clinic-backbone.md, "A patient's copy"), and a deposit names the drop-box session it was
   // started in, not an account (docs/clinic-backbone.md, "Deposits from patients").
   ['backbone_records', 'copy_id', 'TEXT'],
+  // The role a record's writer held when it was stored, and the roles a log entry gives or changes (docs/clinic-backbone.md, step 4): `fillRecordRoles`
+  // gives the records from before theirs where the log can tell it.
+  ['backbone_records', 'created_by_role', 'TEXT'],
+  ['backbone_log', 'role_before', 'TEXT'],
+  ['backbone_log', 'role_after', 'TEXT'],
   ['backbone_deposits', 'opened_by', 'TEXT'],
   // A passkey that opens the vault holds the account key sealed under a key its PRF output makes; the server cannot open it.
   ['user_passkeys', 'wrapped_key', 'TEXT'],
@@ -210,6 +216,8 @@ function addColumnsInPlace(db: Database): void {
 
   // No clinic opens every file to every member any more: one that had chosen it keeps the default, and makes its patients' care files from now on.
   if (columns('backbone_clinics').length > 0) db.exec("UPDATE backbone_clinics SET access = 'care_team_and_admins' WHERE access = 'everyone'");
+
+  if (columns('backbone_records').length > 0) db.exec(fillRecordRoles);
 
   // The two that do more than add a column, each in a transaction of its own.
   const pages = columns('pages');

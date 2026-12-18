@@ -170,7 +170,27 @@ describe('who works at an app’s clinics', () => {
     expect((await s.members(clinicId)).find(m => m.id === ids.paul)?.role).toBe('admin');
   });
 
+  it('keeps with each record the role its writer held when it was stored, and logs the roles a joining or a change gives', async () => {
+    const url = `${c}/files/desk-roles/records`;
+    const write = () => app.inject({ method: 'POST', url, headers: { ...auth(sessions.sorin, 'POST', url), 'content-type': 'application/octet-stream', 'x-key-version': '1' }, payload: randomBytes(64) });
+    expect((await write()).statusCode).toBe(200);
+    expect((await bb('oana', 'PUT', `${c}/members/${ids.sorin}/role`, { role: 'desk' })).statusCode).toBe(200);
+    expect((await write()).statusCode).toBe(200);
+    // Moved back, for the tests after: the records keep what they were written as.
+    expect((await bb('oana', 'PUT', `${c}/members/${ids.sorin}/role`, { role: 'doctor' })).statusCode).toBe(200);
+    const listed = (await bb('rita', 'GET', url)).json().records as Array<{ created_by: string; created_by_role: string }>;
+    expect(listed.map(r => [r.created_by, r.created_by_role])).toEqual([[ids.sorin, 'desk'], [ids.sorin, 'doctor']]);
+    const log = (await bb('oana', 'GET', `${c}/log`)).json().log as Array<Record<string, unknown>>;
+    const about = (action: string, target: string | null) => log.filter(e => e.action === action && (e.action === 'joined' ? e.member_id : e.target_id) === target).map(e => [e.role_before, e.role_after]);
+    expect(about('role_changed', ids.sorin)).toEqual([['desk', 'doctor'], ['doctor', 'desk']]);
+    expect(about('joined', ids.rita)).toEqual([[null, 'doctor']]);
+    expect(log.find(e => e.action === 'created')).toMatchObject({ role_before: null, role_after: 'owner' });
+    expect(log.find(e => e.action === 'write')).toMatchObject({ role_before: null, role_after: null });
+  });
+
   it('tells the app who left, removed or with their account deleted, and that the clinic’s next member owns it', async () => {
+    const paulWas = (await getAccountsStore().backbone.members(clinicId)).find(m => m.id === ids.paul)!.role;
+    expect(paulWas).not.toBe('owner');
     expect((await bb('oana', 'DELETE', `${c}/members/${ids.sorin}`)).statusCode).toBe(200);
     await deleteAccount((await getAccountsStore().users.findByEmail('oana-mb@example.com'))!.id);
     // The deleted account's own events go with it (what the app had read, it read); what is told of its leaving stays, without the account.
@@ -180,5 +200,9 @@ describe('who works at an app’s clinics', () => {
     expect(told[0]).toEqual(['member_removed', subs.sorin, ids.sorin, 'doctor', 'removed']);
     expect(told.slice(1)).toEqual(expect.arrayContaining([['member_removed', subs.oana, ids.oana, 'owner', 'account_deleted'], ['member_role', subs.paul, ids.paul, 'owner', null]]));
     expect((await signIn('paul')).claims.spine_clinics).toEqual([{ id: clinicId, member: ids.paul, role: 'owner' }]);
+    // The clinic's log says the role its next owner had before.
+    sessions.paul = (await signIn('paul')).session;
+    const passed = ((await bb('paul', 'GET', `${c}/log`)).json().log as Array<Record<string, unknown>>).find(e => e.action === 'owner_changed');
+    expect(passed).toMatchObject({ target_id: ids.paul, role_before: paulWas, role_after: 'owner' });
   });
 });

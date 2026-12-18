@@ -161,7 +161,8 @@ CREATE TABLE IF NOT EXISTS backbone_records (
   state INTEGER NOT NULL DEFAULT 0,
   copy_id TEXT,
   created_by TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  created_by_role TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_backbone_records_file ON backbone_records(clinic_id, file_id, created_at);
 
@@ -193,7 +194,9 @@ CREATE TABLE IF NOT EXISTS backbone_log (
   target_id TEXT,
   file_id TEXT,
   record_id TEXT,
-  at TEXT NOT NULL
+  at TEXT NOT NULL,
+  role_before TEXT,
+  role_after TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_backbone_log_clinic ON backbone_log(clinic_id, at);
 
@@ -264,3 +267,17 @@ CREATE TABLE IF NOT EXISTS backbone_copies (
 );
 CREATE INDEX IF NOT EXISTS idx_backbone_copies_file ON backbone_copies(clinic_id, file_id);
 `;
+
+/**
+ * The role each record's writer held, for the records kept before roles were (docs/clinic-backbone.md, step 4), run at every start and changing only
+ * those. No role changed in place before roles were logged, so a writer's role then is their role now, unless the log has a change of theirs with no
+ * role in it: a role changed, the clinic passed to them, or a return after a removal, which takes the invitation's role. Those, and a writer whose
+ * membership went with their account, are left without one.
+ */
+export const fillRecordRoles = `UPDATE backbone_records SET created_by_role = (SELECT m.role FROM backbone_members m WHERE m.id = backbone_records.created_by AND m.clinic_id = backbone_records.clinic_id)
+WHERE created_by_role IS NULL
+  AND EXISTS (SELECT 1 FROM backbone_members m WHERE m.id = backbone_records.created_by AND m.clinic_id = backbone_records.clinic_id)
+  AND NOT EXISTS (SELECT 1 FROM backbone_log l WHERE l.clinic_id = backbone_records.clinic_id AND l.target_id = backbone_records.created_by
+    AND l.action IN ('role_changed', 'owner_changed') AND l.role_after IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM backbone_log j JOIN backbone_log r ON r.clinic_id = j.clinic_id AND r.target_id = j.member_id AND r.action = 'removed' AND r.at <= j.at
+    WHERE j.clinic_id = backbone_records.clinic_id AND j.member_id = backbone_records.created_by AND j.action = 'joined' AND j.role_after IS NULL)`;
