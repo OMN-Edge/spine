@@ -28,7 +28,7 @@
     "fsevents": false
   },
   "overrides": {
-    "vite": "^7.3.7"
+    "vite": "^7.3.8"
   },
   "version": "1.0.0"
 }
