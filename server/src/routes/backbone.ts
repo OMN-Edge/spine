@@ -19,7 +19,9 @@ import { backboneReadBytesPerHour, readBudget } from '../read-budget.js';
 import { spaceFor } from '../disk-space.js';
 import { countUse } from '../apps/usage.js';
 import { pathOf, proofKey } from '../apps/dpop.js';
-import { tellKeyChange } from '../backbone/notify.js';
+import { tellKeyChange, tellRoleChange } from '../backbone/notify.js';
+import { membersOf, tellMember } from '../backbone/members.js';
+import { appOfAssertion } from '../apps/assertion.js';
 import { bodyHash, keepAnswers, onlyOnce } from '../idempotency.js';
 
 /**
@@ -196,6 +198,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     // Told to the owner by Spine, by mail and under Account: a clinic made from a session they did not hold is seen (M-62).
     const made = await store().backbone.clinicById(id);
     if (made) await tellKeyChange(req.log, 'clinic_created', made, req.backbone!.userId);
+    if (made) await tellMember(req.log, 'member_added', made, { id: memberId, user_id: req.backbone!.userId, role: 'owner' });
     return reply.send({ clinic: { id, name: n, key_version: 1, access }, member: { id: memberId, role: 'owner' } });
   });
 
@@ -238,6 +241,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     const found = m ? await store().backbone.memberOf(req.backbone!.userId, m.clinic_id) : null;
     if (!m || !found) return reply.status(404).send({ error: 'no such invitation, or it ended, or you are in this clinic already', code: 'not_found' });
     await log(m.clinic_id, m.id, 'joined');
+    await tellMember(req.log, 'member_added', found.clinic, m);
     return reply.send({ clinic: clinicOut(found.clinic), me: memberOut(m) });
   });
 
@@ -263,9 +267,42 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     if (!target || target.role === 'owner' || (found.member.role === 'admin' && MANAGERS.includes(target.role))) return reply.status(404).send({ error: 'no such member you may remove', code: 'not_found' });
     if (!(await store().backbone.remove(found.clinic.id, target.id, new Date().toISOString()))) return reply.status(404).send({ error: 'no such member you may remove', code: 'not_found' });
     await log(found.clinic.id, found.member.id, 'removed', { target: target.id });
+    await tellMember(req.log, 'member_removed', found.clinic, target, 'removed');
     // What they were sending goes with them: a removed member's upload neither finishes nor keeps the clinic's room.
     for (const u of (await store().backbone.uploadsOf(found.clinic.id)).filter(x => x.member_id === target.id)) await discardUpload(u, 'ended');
     return reply.send({ ok: true, rotate: true });
+  });
+
+  // The app's server reads who works at one of its clinics, proving itself with an assertion signed by its own key for exactly this address, each once
+  // (as its feed and its drop-box sessions): to check the list it keeps against Spine's after it was down, or the feed was cut short. Each member by
+  // the identifier the app knows, with their role and since when; no keys, nobody outside the clinic; another app's clinic, or none, is 404.
+  app.get<{ Params: { id: string } }>('/api/backbone/apps/clinics/:id/members', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const a = await appOfAssertion(req, pathOf(req));
+    if (!a) return reply.status(401).header('WWW-Authenticate', 'Bearer error="invalid_client"').send({ error: 'an assertion of an open app, signed with its key', code: 'invalid_client' });
+    const clinic = ID.test(req.params.id) ? await store().backbone.clinicById(req.params.id) : null;
+    if (!clinic || clinic.app_id !== a.id) return reply.status(404).send({ error: 'no such clinic of this app', code: 'not_found' });
+    return reply.send({ members: await membersOf(clinic.id, a.id) });
+  });
+
+  // A member's role changed in place, keeping who they are, their care teams (but the front desk's) and their history (docs/clinic-backbone.md, "People").
+  // Who may change whom is who may invite and remove them: the owner anyone but themselves, an admin doctors and the desk to doctor or desk; nobody to or
+  // from owner, which holds the printed recovery key. What the new role may not open goes as when someone leaves (`setRole`); the member is mailed and the
+  // app told.
+  app.put<{ Params: { id: string; mid: string }; Body: { role?: unknown } }>('/api/backbone/clinics/:id/members/:mid/role', { onRequest: session, config: { rateLimit: { max: 300, timeWindow: '1 hour' }, perSession: { max: 30, windowMs: HOUR } } }, async (req, reply) => {
+    const found = await member(req, ['owner', 'admin']);
+    if ('error' in found) return refuse(reply, found.error);
+    const role = req.body?.role as BackboneRole;
+    if (!ROLES.includes(role) || (role === 'admin' && found.member.role !== 'owner')) return reply.status(400).send({ error: 'doctor or desk, or admin (by the owner)', code: 'invalid' });
+    const target = (await store().backbone.members(found.clinic.id)).find(m => m.id === req.params.mid && m.state === 'active');
+    if (!target || target.role === 'owner' || target.id === found.member.id || (found.member.role === 'admin' && MANAGERS.includes(target.role))) return reply.status(404).send({ error: 'no such member whose role you may change', code: 'not_found' });
+    if (target.role === role) return reply.status(409).send({ error: 'that is their role already', code: 'same_role' });
+    const before = await store().backbone.setRole(found.clinic.id, target.id, target.role, role, new Date().toISOString());
+    if (!before) return reply.status(409).send({ error: 'their role changed meanwhile; read the clinic again', code: 'changed' });
+    await log(found.clinic.id, found.member.id, 'role_changed', { target: target.id });
+    await tellMember(req.log, 'member_role', found.clinic, { ...target, role });
+    await tellRoleChange(req.log, found.clinic, target.user_id, before, role, req.backbone!.userId);
+    // The clinic's key stays (every member holds it); a move down may leave care files and the drop box stale, which the clinic's reads show.
+    return reply.send({ ok: true, role });
   });
 
   // A new version of the clinic's key, after someone was removed: sealed to every active member and to the recovery key.

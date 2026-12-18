@@ -5,6 +5,7 @@ import { objects } from '../objects/index.js';
 import { logger } from 'spine-core/logger.js';
 import { reasonOf } from '../failure.js';
 import { UPLOAD_MS } from '../uploads/pieces.js';
+import { noteMembersGone, tellMember } from './members.js';
 
 /**
  * What deleting an account does to the clinics it owns on the backbone (docs/clinic-backbone.md): each passes to its next member (an admin first, then
@@ -16,7 +17,16 @@ export async function handOverClinicsOf(userId: string): Promise<void> {
   const at = new Date().toISOString();
   // What the account was sending goes first, with its room, in every clinic it is in.
   for (const u of await s.backbone.uploadsBy(userId)) await discardUpload(u, 'ended');
+  // Read before the hand-over: each clinic's app learns from its feed that the account left (M-62).
+  const places = (await s.backbone.clinicsOf(userId)).map(x => ({ clinic: x.clinic, member: x.member }));
   const { passed, alone, memberships } = await s.backbone.handOver(userId, at);
+  await noteMembersGone(userId, places);
+  // And that the clinic's next member is its owner now.
+  for (const p of passed) {
+    const clinic = await s.backbone.clinicById(p.clinic_id);
+    const next = clinic ? (await s.backbone.members(p.clinic_id)).find(m => m.id === p.to) : undefined;
+    if (clinic && next) await tellMember({ warn: (obj, msg) => logger.warn(msg, obj) }, 'member_role', clinic, next);
+  }
   // The clinic's log says the owner changed, and that the account left: its members should move the key on, as after any removal.
   for (const p of passed) await s.backbone.log({ id: randomUUID(), clinic_id: p.clinic_id, member_id: p.from, action: 'owner_changed', target_id: p.to, file_id: null, record_id: null, at });
   for (const m of memberships) await s.backbone.log({ id: randomUUID(), clinic_id: m.clinic_id, member_id: m.member_id, action: 'account_deleted', target_id: m.member_id, file_id: null, record_id: null, at });

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import {
   backboneCall, deleteFile, listCopies, makeCopy, newCareFile, newClinic, openCopy, openRecord, patientKeyPair, readCopy, recordReader,
   saveCopy, sealCopy, sealRecord, sealedSize, sendPieces, spineApp, studySource, toB64, type AppConfig, type BackboneAt, type SpineApp,
-  codeFromFragment, finishClinicSignIn, openBackbone, pageKey, startClinicSignIn,
+  codeFromFragment, finishClinicSignIn, openBackbone, pageKey, startClinicSignIn, clinicsOf,
 } from '@omn-edge/spine-client';
 import { resolveDataDir } from 'spine-core/config.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
@@ -167,8 +167,9 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     const allowed = await allow(staff, staffKeys, started, false);
     const key = await pageKey();
     const tokens = await finishClinicSignIn(page, codeFromFragment(page, allowed.hash, started.state), started.verifier, key);
-    // The app's server is handed the ID token alone, and checks it.
-    expect((await spine.checkIdToken(tokens.idToken, started.nonce)).sub).toBeTruthy();
+    // The app's server is handed the ID token alone, and checks it: it names the person's clinics of this app (none yet).
+    const staffClaims = await spine.checkIdToken(tokens.idToken, started.nonce);
+    expect(clinicsOf(staffClaims)).toEqual([]);
     const { session } = await openBackbone(page, tokens.accessToken, key);
     at = { server: issuer, session, key, fetch: bridge };
     clinic = newClinic(s, 'Cabinet Exemplu');
@@ -176,6 +177,8 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     expect(made.status, JSON.stringify(made.body)).toBe(200);
     const id = clinicId = made.body.clinic.id;
     ownerId = made.body.member.id;
+    // With its own key, the app's server reads who works there, by the identifier its ID token gave.
+    expect(await spine.members(id)).toEqual([expect.objectContaining({ member: ownerId, sub: staffClaims.sub, role: 'owner' })]);
     const sealed = sealRecord(s, clinic.k, id, 'desk-file-1', { note: 'Programare joi' });
     const kept = await backboneCall<{ record: { id: string } }>(at, 'POST', `/clinics/${id}/files/desk-file-1/records`, sealed, { 'x-key-version': '1', 'idempotency-key': 'record-one' });
     expect(kept.status, JSON.stringify(kept.body)).toBe(200);
