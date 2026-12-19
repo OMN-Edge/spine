@@ -4,7 +4,96 @@
 
 ## Unreleased
 
+## 1.1.0
+
+### For whoever runs an instance
+
+- **Nothing to do to upgrade.** No setting is renamed or removed, and every new one below has a default; leave them out and Spine runs as before.
+- The database needs nothing from you: new tables and columns are added to an existing one at the first start. The few columns and the table removed in place belong to the clinic parts new in this release, so a 1.0.0 database has none of them.
+- **Everyone is asked to agree again** at their next sign-in: the privacy notice and the terms changed (`HEALTH_CONSENT_VERSION` is 2026-12-19, `TERMS_VERSION` 2026-12-16).
+- Doctors can open a practice on Spine ([docs/doctors.md](docs/doctors.md)). Every practice waits under Support › Practices for a person with the support job, who sees its college certificate, its register entry and flags for the same number or certificate on another account, and opens it, declines it or declines it as a fraud.
+- `SPINE_REGISTER_LOOKUP=off` stops the one lookup of a dentist's number in the college's public register; unset (the default), it is looked up once and the reviewer sees what the register said.
+- Clinic apps are registered by their builders and opened by the support job, on the admin page or with `npm run cli -- open-app <client_id>` ([docs/integrations.md](docs/integrations.md)). The admin page's list of what waits, and the morning mail to whoever holds the support job, now say when a practice or a clinic app waits for review.
+- `SPINE_OIDC_SECRET` (optional; when set, held at start to the same rules as `SESSION_SECRET`) is what "Sign in with Spine" signs its tokens with and makes each person's identifier for each app from. Unset, it is derived from `SESSION_SECRET`, so changing that secret would change both for every app: set it before apps are in use if you may ever change `SESSION_SECRET`. The relay is not given it: `systemd/spine-relay.service` and `compose.yaml` take it out, so if you set it, install the new unit (`sudo ./install.sh -s`); a relay that still holds it says so in its log at start.
+- A clinic's own records on Spine are bounded by settings, each with a default ([docs/configuration.md](docs/configuration.md), [docs/clinic-backbone.md](docs/clinic-backbone.md)): `SPINE_BACKBONE_CLINIC_MB` (50 GB a clinic), `SPINE_BACKBONE_STATE_KB` (2 MB for a file's current state), `SPINE_BACKBONE_READ_MB_PER_HOUR` (20 GB read an hour by one session) and the `SPINE_BACKBONE_DEPOSIT_*` settings for the files patients leave in a clinic's drop box. A value out of range stops the start, and so does a `SPINE_BACKBONE_CLINIC_MB` not larger than twice `SPINE_BACKBONE_DEPOSIT_CLINIC_MB`.
+- What a clinic's app may send to patients is bounded too, each with a default: `SPINE_INBOX_HISTORY_*` (the first day of an inbox, when a whole history may be sent), `SPINE_INBOX_WAITING_TOTAL_MB` and `SPINE_INBOX_APP_WAITING_MB` (what waits in all inboxes, and in one app's), and `SPINE_INBOX_STUDY_*` (large scans sent in a visit). Visits wait in the database and scans in the object store, so raising them is a decision about their size.
+- With `SPINE_LIMITS=store`, a clinic app's calls to an inbox, a clinic's sessions, an upload's pieces and the hourly bytes read of a clinic's records are counted in the database too, for every instance together.
+- A file larger than 16 MiB is saved to the vault in pieces of 16 MiB, so it fits under Cloud Run's 32 MiB request limit. The Cloud Run files now set `SPINE_VAULT_MAX_OBJECT_MB` and `SPINE_SHARE_MAX_MB` to 30; a copy of your own should too ([docs/deploy-cloud-run.md](docs/deploy-cloud-run.md)).
+- `SPINE_MAILER=outbox` writes each mail to a file (`SPINE_MAIL_OUTBOX`, default `outbox.jsonl` in the data directory) instead of sending it, and `npm run cli -- sandbox-people` makes invented people to try a clinic app with. Both are for a test copy and refused on a real address.
+- Under `SPINE_REGISTRATION=approval`, `npm run cli -- allow-signup <email> [--days=14]` lets an address in before it asks (up to 90 days): its account is approved when the confirmation link is used. It needs a mailer; `allowed-signups` lists them and `allow-signup-remove` takes one off.
+- `sudo ./install.sh -u` makes a test machine follow a branch (`SPINE_UPDATE_BRANCH`, default `develop`): every five minutes it builds the newest commit whose CI passed, backs up, switches, and goes back if the server does not answer ([docs/releasing.md](docs/releasing.md), "Following a branch").
+- An instance that sells shows ANPC's SAL pictogram, linked to its complaints page, in the public footer; one that sells nothing shows none. [docs/operator-checklist.md](docs/operator-checklist.md) lists what the new terms promise that only you can do: answer reports of illegal content, answer complaints, and give notice before ending an account.
+- A build downloads the chat (`@omn-edge/chat-kit` 0.1.1) and the scan viewer (`@omn-edge/scan-kit` 0.3.0) from their own GitHub releases, each held by its hash in the lockfile, so `npm ci` needs to reach github.com.
+
+### For people who use Spine
+
+**Adding and keeping documents**
+
+- An export imported again comes back as it was: uploads keep their order and dates, an upload whose grouping was waiting is waiting again, and translations are carried so nothing is translated twice.
+- An export imported into an archive that already has records adds to it and changes nothing there: a document you already have stands for the exported one, episodes are never merged (one that meets yours comes back as a suggestion), and an export of another person asks before it adds anything.
+- A file of an export that could not be restored can be restored again from its row, without the AI and without the zip. An export names the version of Spine that made it.
+- The Upload page keeps what became of each zip until you tick it as seen: only the counts that are not zero, and a file that could not be restored said above the list.
+- File names made on a Mac are read right from a zip.
+- Exporting, signing out and leaving the demo cover the screen while they run.
+- Files larger than 16 MB are saved in pieces, so a large file can be saved where the service limits the size of one request.
+- The timeline's note that an upload waits for its grouping leads to that upload.
+
+**Doctors and clinics**
+
+- You can connect with a doctor's practice by scanning the code on their sign, from their profile page, or by saying yes to a doctor who read a link you sent. You choose what the doctor sees: nothing for now, today's visit for two hours, or documents you pick for a time you pick.
+- A conversation with a doctor is sealed between your two accounts, and your doctors come first in the chat panel. A doctor's ask to see something is matched against your documents on your device, and you tick what to share.
+- A link given to a doctor lets the doctor ask the assistant about what it shares, a tick you can take off.
+- "Sign in with Spine" lets you sign in to a clinic's app with your Spine account. You choose what the app may have, and each app sees you under a different identifier. Coming back to an app you allowed no longer shows the whole window each time; an app that changed its name, addresses or keys is shown to you again.
+- Under Account, each clinic app you allowed has "What it did": when you allowed it, when it signed you in, when it sent you something, and when you stopped it. Never what was sent.
+- A clinic's app can send your visits: they arrive as uploads, marked with who sent them. A clinic's own record of the visit is used instead of reading the file with the AI, and a corrected visit replaces the earlier one, which stays as history.
+- A link for an appointment, given from a clinic's app, opens only from a set time and ends when you were told. It is sealed to the clinic you chose, so the app's server cannot read its address.
+- A large scan a clinic sends (up to 2 GB) waits for you to take it in or decline it. "Look at the scan" opens it on the Upload page, compressed forms too; it shows and does nothing else, and is not a tool for diagnosis.
+- "Allow it to send my history now", under an app on Account, lets a clinic send your whole history for a day, once a day.
+- You can send files to a clinic's app for its staff to review; under Account you see each one's state (sent, accepted, not accepted, removed), never more.
+- If an app's keys change from those you approved, the window says so and Allow needs a second press.
+- If you work in a clinic that keeps its records on Spine, you are told by mail and under Account when a new drop-box key or a new clinic is made, and by mail when your role changes.
+
+### For doctors
+
+- A practice opens from the For doctors page, beside your own records and never mixed with them, in three steps: who you are, your college certificate and register entry, and a profile. A person checks it before it opens; a new name on it is checked again.
+- A dentist gives their CMSR number, which is looked up once; a physician gives the address their CMR certificate's code opens; a doctor elsewhere names their register.
+- On the profile, languages are picked from a list and when you answer is one of four ready sentences or your own words; patients read both in their language.
+- Your sign carries a code for patients to scan. "Show the code" fills a phone's screen with it and keeps the screen on, the sign can be printed, and the profile's address copied or shared. On a phone the sign sits above the list of patients.
+- Patients and conversations are pages of the practice; "Open records" opens what a patient shares now, in a tab of its own.
+
+### For clinic apps and their developers
+
+- Apps are registered at `/clinic-apps` and reviewed before they open. An app's keys are made in the developer's browser and saved as a key file, and can be replaced. The guide is [docs/integrations.md](docs/integrations.md); every route an app calls is described at `/api/openapi.json`, and the guides are served as an MCP server too.
+- "Sign in with Spine": PKCE, an exact return address, an EdDSA ID token, a different subject for each app, silent sign-in (`prompt=none`) and a remembered approval.
+- Visits are sealed and signed to the patient's inbox. A file may carry a `record` that is read in place of the file, records may be sent alone, `replaces` corrects an earlier visit, and a cabinet's own key, certified by the app, may sign a visit.
+- A study of up to 2 GiB is sent to a patient's inbox in resumable pieces.
+- `GET /api/apps/events` tells the app what happened: visits taken, partly taken or refused, studies taken, declined or expired, history windows, grants ended, and members added, changed or removed. Spine never calls an app.
+- The clinic backbone keeps a clinic's own records sealed with a key Spine never holds ([docs/clinic-backbone.md](docs/clinic-backbone.md)): members and roles (owner, admin, doctor, front desk), invitations, a recovery key, a new key when someone leaves, care files sealed to their care team, a front desk that asks to read one for 1 to 12 hours, and a log of who opened what.
+- A file keeps a current state read and replaced whole, with its history; large records are uploaded in resumable pieces and read with `Range`; writes take an `Idempotency-Key`; every refusal has a code.
+- A patient's copy of their care file is sealed to a key the patient's own device makes, under app keys the device pins; patients can send files to a clinic's drop box, reviewed one at a time by its staff.
+- A staff member's backbone session is held by their own page, bound to a key it made (DPoP), never by the app's server. The app learns who works at its clinics from the `spine_clinics` claim, the feed and a members route, and a member's role changes in place.
+- A record keeps the role its writer held when it was stored, and the log gives the roles each change gives.
+- The clinic's log, a file's records and states, and a copy's versions are paged with the `next` each page gives, so no row is skipped; `before` still works. A patient's copy is read with `Range` too.
+- The app's usage page shows what it used by month, patients on file and patients treated this month.
+- `@omn-edge/spine-client` (0.6.0) is the app's side of all this, and Spine's own tests run against it. A test copy of Spine runs on a developer's machine with invented people and no AI service ([docs/integrations.md](docs/integrations.md#testing-an-app)).
+
+### Fixes
+
 - "Check the values read with low confidence" could open an empty list: it counted the results read with low confidence (a lab value, a vital) but listed only the other values. The results are listed too now, with Keep and Save as the others.
+- Signing out in Safari could wait for good and leave the session open on the server; it no longer waits on the browser's local copy.
+- A document's own page lists its extracted fields again when nothing is being edited.
+- An export asked for while an import was still being restored could miss that file's pages; it now waits for the restore.
+- A restored file whose failure could not be written down left its import waiting for good; the import now ends, with the reason in the log.
+- Finding related documents no longer waits for good on an AI service that stops answering; it gives up after a minute, as the other AI calls do.
+
+### Security and privacy
+
+- The doctors' side, clinic apps and the clinic backbone were each reviewed for code and security before they were merged; the findings are fixed (S-145 to S-150, and S-144 closed). [SECURITY.md](SECURITY.md) M-60, M-61 and M-62 say what each protects and what it does not.
+- Security pass 25 reviewed everything new since 1.0.0 and fixed S-151 to S-158: among them, an app that changes its name, addresses or keys is shown again before a silent sign-in, declining an app closes it whatever its state, and a reviewer cannot decide on their own practice.
+- A patient's key for an app's copies is made on their device; an app's server can no longer make it.
+- Vite 7.3.8 and semver 7.8.6, past two advisories (neither reached production).
+- The privacy notice says what is kept of practices, certificates, an app's sign-ins and events, imports, the key to a patient's copies, what an app is told of a clinic's people and their roles, and an address let in before it asks; the terms add how to report illegal content, complaints and taking your records elsewhere for free.
+- Reviewed before release: security pass 26 read everything since pass 25 (the clinic page sessions and their keys, members and roles, patient copies and their keys, app key pins, sign-up allowances, sealed appointment links, record roles, export, import and restore again) on the server and on the device, and found nothing to fix at confidence 8 or more; a code review of everything since 1.0.0 found twenty-one bugs, all fixed with a test each (among them a doctor's practice that a failed load could blank, a link left live when handing it to a doctor failed, and a dropped pin a dishonest server could use to change a doctor's key); the documents were checked against the code (559 claims, 26 corrected).
 
 ## 1.0.0
 

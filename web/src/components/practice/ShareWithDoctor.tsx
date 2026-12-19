@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type Document } from '../../api';
 import { vaultState } from '../../crypto/vault-state';
 import { sealLinkKeyFor, sealPracticeMessage } from '../../crypto/practice';
-import { keyForConnection } from '../../practice';
+import { handOver, keyForConnection, LinkLeftLive } from '../../practice';
 import { msg, useI18n } from '../../i18n';
 import { useFormat } from '../../format';
 import { action } from '../buttons';
@@ -33,7 +33,7 @@ export default function ShareWithDoctor({ connection, doctorName, ask, onDone, o
   onDone: () => void;
   onCancel: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, tn } = useI18n();
   const format = useFormat();
   const [suggested, setSuggested] = useState<Document[] | null>(null);
   const [query, setQuery] = useState('');
@@ -88,14 +88,17 @@ export default function ShareWithDoctor({ connection, doctorName, ask, onDone, o
         require_approval: false,
         allow_chat: questions,
       });
-      const key = new URL(made.url).hash.slice(1);
-      if (!key) throw new Error('the new link carries no key');
-      await api.connections.grant(made.id, connection.id, await sealLinkKeyFor(unlocked, trusted.key, key), made.expires_at);
-      const what = everything ? t('I shared everything with you.') : ids.length === 1 ? t('I shared a document with you.') : t('I shared {n} documents with you.', { n: ids.length });
-      await api.connections.write(connection.id, await sealPracticeMessage(unlocked, trusted.key, { by: 'patient', kind: 'shared', text: what, ask: ask?.seq ?? null, documents: everything ? 0 : ids.length, until: made.expires_at }));
+      // The link is live once made: if the doctor is not given it, or not told, it is ended again.
+      await handOver(made.id, async () => {
+        const key = new URL(made.url).hash.slice(1);
+        if (!key) throw new Error('the new link carries no key');
+        await api.connections.grant(made.id, connection.id, await sealLinkKeyFor(unlocked, trusted.key, key), made.expires_at);
+        const what = everything ? t('I shared everything with you.') : tn(ids.length, 'I shared a document with you.', 'I shared {n} documents with you.');
+        await api.connections.write(connection.id, await sealPracticeMessage(unlocked, trusted.key, { by: 'patient', kind: 'shared', text: what, ask: ask?.seq ?? null, documents: everything ? 0 : ids.length, until: made.expires_at }));
+      });
       onDone();
-    } catch {
-      setError(t('Nothing was shared. Check your connection and try again.'));
+    } catch (err) {
+      setError(err instanceof LinkLeftLive ? t('It was not shared, but the link made for it is still open. End it from Share.') : t('Nothing was shared. Check your connection and try again.'));
     } finally {
       setBusy(false);
     }

@@ -4,6 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { objects } from '../objects/index.js';
 import { recordKey } from '../backbone/erase.js';
+import { maxConcurrentReads, readSlots } from '../read-slots.js';
 import { appKeys } from './helpers/app-keys.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob } from './helpers/seed.js';
@@ -252,5 +253,56 @@ describe('a patient’s copy of a care file', () => {
     // The log keeps who deleted it; a second delete finds nothing.
     expect((await bb('owner', 'GET', `${c}/log`)).json().log[0]).toMatchObject({ action: 'file_deleted', member_id: ids.owner, file_id: old });
     expect((await bb('owner', 'DELETE', `${c}/files/${old}`)).statusCode).toBe(404);
+  });
+
+  it('reads part of a version when asked with Range, as a record is read, and says ranges are taken only where they are', async () => {
+    const body = randomBytes(3000);
+    const copy = (await sealed('doc', 'POST', `${c}/files/${care}/copies`, body)).json().copy;
+    const ranged = (range: string, more: Record<string, string> = {}) => app.inject({ method: 'GET', url: `/api/backbone/copies/${copy.id}`, headers: { 'x-forwarded-for': '10.7.5.1', range, ...more } });
+    const part = await ranged('bytes=1000-1999');
+    expect([part.statusCode, part.headers['content-range'], part.headers['accept-ranges']]).toEqual([206, 'bytes 1000-1999/3000', 'bytes']);
+    expect(part.rawPayload.equals(body.subarray(1000, 2000))).toBe(true);
+    const tail = await app.inject({ method: 'GET', url: `/api/backbone/copies/${copy.id}/versions/${copy.version_id}`, headers: { 'x-forwarded-for': '10.7.5.1', range: 'bytes=2500-' } });
+    expect([tail.statusCode, tail.rawPayload.equals(body.subarray(2500))]).toEqual([206, true]);
+    // Conditional on the version: the right one reads the part, any other the whole.
+    expect((await ranged('bytes=0-9', { 'if-range': `"${copy.version_id}"` })).statusCode).toBe(206);
+    const whole = await ranged('bytes=0-9', { 'if-range': '"another-version"' });
+    expect([whole.statusCode, whole.rawPayload.equals(body)]).toEqual([200, true]);
+    const past = await ranged('bytes=5000-');
+    expect([past.statusCode, past.headers['content-range'], past.json().code]).toEqual([416, 'bytes */3000', 'range']);
+  });
+
+  it('gives the address its read slot back when the read cannot be written in the clinic’s log', async () => {
+    const copy = (await sealed('doc', 'POST', `${c}/files/${care}/copies`, randomBytes(200))).json().copy;
+    // Each read is the first of its hour here, so each is written in the log, and each write fails.
+    const first = vi.spyOn(getAccountsStore().maintenance, 'hitWindow').mockResolvedValue(1);
+    const failing = vi.spyOn(getAccountsStore().backbone, 'log').mockRejectedValue(new Error('the database went away'));
+    try {
+      for (let n = 0; n < maxConcurrentReads() + 1; n++) expect((await read(`/api/backbone/copies/${copy.id}/versions/${copy.version_id}`, '10.7.6.1')).statusCode).toBe(500);
+    } finally { failing.mockRestore(); first.mockRestore(); }
+    const free = readSlots.acquireAll('copy:10.7.6.1');
+    readSlots.releaseAll('copy:10.7.6.1', free);
+    expect(free).toBe(maxConcurrentReads());
+    expect((await read(`/api/backbone/copies/${copy.id}`, '10.7.6.1')).statusCode).toBe(200);
+  });
+
+  it('pages the clinic’s log by time and then id, so two lines of the same millisecond at a page’s edge are both read, and a time alone still pages as before', async () => {
+    const base = Date.UTC(2099, 0, 1);
+    // 199 lines newer than two of the same millisecond: the page of 200 ends between those two.
+    for (let i = 0; i < 199; i++) await getAccountsStore().backbone.log({ id: `edge-later-${String(i).padStart(3, '0')}`, clinic_id: clinicId, member_id: ids.owner, action: 'list', target_id: null, file_id: null, record_id: null, at: new Date(base + 1000 + i).toISOString() });
+    for (const id of ['edge-a', 'edge-b']) await getAccountsStore().backbone.log({ id, clinic_id: clinicId, member_id: ids.owner, action: 'list', target_id: null, file_id: null, record_id: null, at: new Date(base).toISOString() });
+    const first = (await bb('owner', 'GET', `${c}/log`)).json();
+    expect(first.log).toHaveLength(200);
+    expect(first.next).toBe(`${new Date(base).toISOString()}~edge-b`);
+    const second = (await bb('owner', 'GET', `${c}/log?before=${encodeURIComponent(first.next)}`)).json();
+    expect(second.log[0].at).toBe(new Date(base).toISOString());
+    expect(second.log.filter((e: { at: string }) => e.at === new Date(base).toISOString())).toHaveLength(1);
+    // A time alone reads what is before it, as it did.
+    expect((await bb('owner', 'GET', `${c}/log?before=${encodeURIComponent(new Date(base).toISOString())}`)).json().log[0].at < new Date(base).toISOString()).toBe(true);
+    // A page that is not full has no next; a copy's versions and a file's records answer the same way.
+    expect(second.next).toBeNull();
+    const copy = (await sealed('doc', 'POST', `${c}/files/${care}/copies`, randomBytes(50))).json().copy;
+    expect((await read(`/api/backbone/copies/${copy.id}/versions`)).json()).toMatchObject({ versions: [expect.objectContaining({ id: copy.version_id })], next: null });
+    expect((await bb('doc', 'GET', `${c}/files/${shared}/records`)).json()).toMatchObject({ next: null });
   });
 });

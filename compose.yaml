@@ -51,6 +51,7 @@ services:
       - relay.env
     environment:
       SESSION_SECRET: ""
+      SPINE_OIDC_SECRET: ""
       BREVO_API_KEY: ""
       STRIPE_SECRET_KEY: ""
       STRIPE_WEBHOOK_SECRET: ""

@@ -29,6 +29,8 @@ const COPY_COLUMNS = 'id, clinic_id, file_id, version_id, created_by, created_at
 const UPLOAD_COLUMNS = 'id, clinic_id, file_id, member_id, record_id, key_version, size, session, token_hash, created_at, expires_at';
 const asUpload = (r: Record<string, unknown>): BackboneUpload => ({ ...(r as unknown as BackboneUpload), key_version: Number(r.key_version), size: Number(r.size) });
 const LOG_COLUMNS = 'id, clinic_id, member_id, action, target_id, file_id, record_id, at, role_before, role_after';
+/** Rows before a page's edge, newest first: before its time, or at its time with a lower id (`$n` the time, `$n+1` the id, empty for none). */
+const BEFORE = (column: string, n: number): string => `(${column} < $${n} OR (${column} = $${n} AND id < $${n + 1}))`;
 const ROLE_SET: readonly BackboneRole[] = ['owner', 'admin', 'doctor', 'desk'];
 /**
  * A member who may review and holds no key of the drop box's current version (a role given to theirs, an invitation accepted, a new owner) leaves the drop
@@ -371,7 +373,7 @@ export function backboneRepository(q: Query): BackboneRepository {
       return rows.map(r => ({ file_id: r.file_id, kind: r.kind, key_version: Number(r.key_version), stale: Number(r.stale) === 1, records: Number(r.records), state_id: r.state_id ?? null, updated_at: r.updated_at ?? r.created_at }));
     },
     async records(clinicId, fileId, before) {
-      return (await many(q, `SELECT ${RECORD_COLUMNS} FROM backbone_records WHERE clinic_id = $1 AND file_id = $2 AND state = 0 AND created_at < $3 ORDER BY created_at DESC, id DESC LIMIT 500`, [clinicId, fileId, before ?? '9999'])).map(asRecord);
+      return (await many(q, `SELECT ${RECORD_COLUMNS} FROM backbone_records WHERE clinic_id = $1 AND file_id = $2 AND state = 0 AND ${BEFORE('created_at', 3)} ORDER BY created_at DESC, id DESC LIMIT 500`, [clinicId, fileId, before?.at ?? '9999', before?.id ?? ''])).map(asRecord);
     },
     async stateOf(clinicId, fileId) {
       const r = await one(q, `SELECT ${RECORD_COLUMNS.split(', ').map(c => `r.${c}`).join(', ')} FROM backbone_files f JOIN backbone_records r ON r.id = f.state_id WHERE f.clinic_id = $1 AND f.file_id = $2`, [clinicId, fileId]);
@@ -379,7 +381,7 @@ export function backboneRepository(q: Query): BackboneRepository {
     },
     async states(clinicId, fileId, before) {
       // A state whose writer lost the race was deleted then: these are the states that held the file's place.
-      return (await many(q, `SELECT ${RECORD_COLUMNS} FROM backbone_records WHERE clinic_id = $1 AND file_id = $2 AND state = 1 AND created_at < $3 ORDER BY created_at DESC, id DESC LIMIT 500`, [clinicId, fileId, before ?? '9999'])).map(asRecord);
+      return (await many(q, `SELECT ${RECORD_COLUMNS} FROM backbone_records WHERE clinic_id = $1 AND file_id = $2 AND state = 1 AND ${BEFORE('created_at', 3)} ORDER BY created_at DESC, id DESC LIMIT 500`, [clinicId, fileId, before?.at ?? '9999', before?.id ?? ''])).map(asRecord);
     },
     async startUpload(u, maxBytes) {
       // The room first, in one statement on the clinic's row: two starts at once cannot both take the last of it.
@@ -596,7 +598,7 @@ export function backboneRepository(q: Query): BackboneRepository {
       return r ? asRecord(r) : null;
     },
     async copyVersions(copyId, before) {
-      return (await many(q, `SELECT ${RECORD_COLUMNS} FROM backbone_records WHERE copy_id = $1 AND state = 2 AND created_at < $2 ORDER BY created_at DESC, id DESC LIMIT 500`, [copyId, before ?? '9999'])).map(asRecord);
+      return (await many(q, `SELECT ${RECORD_COLUMNS} FROM backbone_records WHERE copy_id = $1 AND state = 2 AND ${BEFORE('created_at', 2)} ORDER BY created_at DESC, id DESC LIMIT 500`, [copyId, before?.at ?? '9999', before?.id ?? ''])).map(asRecord);
     },
     async deleteFile(clinicId, fileId) {
       // The file's row is the claim: of two deletes at once, one has it. Then what hangs on it, each statement giving back only the bytes it removed.
@@ -623,7 +625,7 @@ export function backboneRepository(q: Query): BackboneRepository {
       await q(`INSERT INTO backbone_log (${LOG_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, [e.id, e.clinic_id, e.member_id, e.action, e.target_id, e.file_id, e.record_id, e.at, e.role_before ?? null, e.role_after ?? null]);
     },
     async logOf(clinicId, before, limit) {
-      return many<BackboneLogEntry>(q, `SELECT ${LOG_COLUMNS} FROM backbone_log WHERE clinic_id = $1 AND at < $2 ORDER BY at DESC, id DESC LIMIT ${Math.max(1, Math.min(500, Math.floor(limit)))}`, [clinicId, before ?? '9999']);
+      return many<BackboneLogEntry>(q, `SELECT ${LOG_COLUMNS} FROM backbone_log WHERE clinic_id = $1 AND ${BEFORE('at', 2)} ORDER BY at DESC, id DESC LIMIT ${Math.max(1, Math.min(500, Math.floor(limit)))}`, [clinicId, before?.at ?? '9999', before?.id ?? '']);
     },
 
     async handOver(userId, now) {

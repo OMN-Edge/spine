@@ -14,7 +14,7 @@ import { historyEnds, inboxLimits, studyLimits, type InboxLimits } from '../conf
 import { objects } from '../objects/index.js';
 import { RangeNotSatisfiable } from '../objects/types.js';
 import { rangeAsked, rangeRefused, streamedHeaders } from '../ranges.js';
-import { UPLOAD_MS, PIECE_UNIT, registerPieceRoute } from '../uploads/pieces.js';
+import { UPLOAD_MS, PIECE_UNIT, receivedOfUpload, registerPieceRoute } from '../uploads/pieces.js';
 import { discardStudy, endInbox, studyKey } from '../inbox-studies.js';
 import { spaceFor } from '../disk-space.js';
 import { logFailure } from '../failure.js';
@@ -228,13 +228,7 @@ export async function inboxRoutes(app: FastifyInstance) {
 
   const studyOut = (st: InboxStudyRecord, received: number) => ({ id: st.id, size: st.size, received, state: st.state, expires_at: st.expires_at });
   /** How many bytes of a study the store holds; null when it no longer has it (a bucket's session that ended). */
-  const studyReceived = async (st: InboxStudyRecord): Promise<number | null> => {
-    const r = objects().resumable;
-    if (r.kind === 'direct') return st.session ? r.received(st.session, st.size) : null;
-    // On a disk, what is staged, or, for a study whose bytes were put in their place and not yet marked ready, the object.
-    const staged = await r.received(studyKey(st.inbox_id, st.id));
-    return staged > 0 ? staged : ((await objects().size(studyKey(st.inbox_id, st.id))) ?? 0);
-  };
+  const studyReceived = (st: InboxStudyRecord): Promise<number | null> => receivedOfUpload(studyKey(st.inbox_id, st.id), st);
   /** This inbox's study, still in its time. */
   const ownStudy = async (inbox: InboxRecord, id: string) => {
     const st = ID.test(id) ? await store().inboxes.study(id) : null;

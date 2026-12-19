@@ -89,7 +89,7 @@ describePipeline('asking the assistant about the sample records', () => {
   it('answers a question asked in Romanian in Romanian', async () => {
     const reply = await ask(w, 'Când am fost internat în spital și pentru ce?');
     const text = reply.answer ?? '';
-    expect(text, text).toMatch(/pneumonie|pneumonia/i);
+    expect(text, text).toMatch(/pneumoni/i); // pneumonie, pneumonia, and Romanian's other forms (pneumonii)
     expect(text, text).toMatch(/septembrie|09\.2025|2025/i);
     // Romanian, not English: one of the words a Romanian answer cannot do without.
     expect(text, text).toMatch(/\b(și|în|pentru|la|din)\b/i);

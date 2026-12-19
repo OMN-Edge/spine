@@ -11,8 +11,15 @@ import { subjectFor } from './tokens.js';
  * app can join it to anything.
  */
 
-/** What tokens are signed with and people's identifiers made from: `SPINE_OIDC_SECRET`, else `SESSION_SECRET`. One home, read by every route that needs it. */
-export const appSecret = (env: NodeJS.ProcessEnv = process.env): string => env.SPINE_OIDC_SECRET || env.SESSION_SECRET || '';
+/**
+ * What tokens are signed with and people's identifiers made from: `SPINE_OIDC_SECRET`, else `SESSION_SECRET`. One home, read by every route that needs it.
+ * `loadConfig` checks both at start; the hourly job and the CLI never run it, so this refuses too, rather than make identifiers with an empty key.
+ */
+export const appSecret = (env: NodeJS.ProcessEnv = process.env): string => {
+  const secret = env.SPINE_OIDC_SECRET || env.SESSION_SECRET;
+  if (!secret) throw new Error('neither SPINE_OIDC_SECRET nor SESSION_SECRET is set');
+  return secret;
+};
 
 /**
  * An event's id, shaped as a UUID (version 7): the time first, then a count within the same millisecond, then random. Two events written in one

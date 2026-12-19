@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Transform } from 'node:stream';
 import { publicUrl } from 'spine-core/config.js';
-import { backboneDepositLimits, backboneStateBytes, type DepositLimits } from '../config.js';
+import { backboneClinicBytes, backboneDepositLimits, backboneStateBytes, type DepositLimits } from '../config.js';
 import { depositRoutes } from './deposits.js';
 import { copyRoutes } from './patient-copies.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
@@ -12,7 +12,8 @@ import { objects } from '../objects/index.js';
 import { RangeNotSatisfiable, spanOf } from '../objects/types.js';
 import { bytesSent, rangeAsked, rangeRefused, streamedHeaders } from '../ranges.js';
 import { abandonUpload, discardUpload, recordKey, removeDepositBytes } from '../backbone/erase.js';
-import { PIECE_UNIT, UPLOAD_MS, registerPieceRoute } from '../uploads/pieces.js';
+import { PIECE_UNIT, UPLOAD_MS, receivedOfUpload, registerPieceRoute } from '../uploads/pieces.js';
+import { beforeOf, LIST_PAGE, nextOf } from '../backbone/paging.js';
 import { windowCounter, type WindowLimit } from '../rate-limit.js';
 import { readSlots } from '../read-slots.js';
 import { backboneReadBytesPerHour, readBudget } from '../read-budget.js';
@@ -48,6 +49,8 @@ const CARERS: BackboneRole[] = ['owner', 'admin', 'doctor'];
 const ACCESS: BackboneAccess[] = ['care_team_and_admins', 'care_team'];
 const ASK_HOURS = 12;
 const MAX_FILE_VERSIONS = 200;
+/** A page of the clinic's log. */
+const LOG_PAGE = 200;
 
 const wrappedOk = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= WRAPPED && B64.test(v);
 const openToApps = (reply: FastifyReply) => reply.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Authorization, DPoP, Content-Type, Content-Range, Range, If-Range, Idempotency-Key, X-Key-Version, X-Replaces, X-Upload-Token').header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS').header('Access-Control-Expose-Headers', 'X-Key-Version, X-State-Id, X-Copy-Version, Range, Content-Range, Accept-Ranges, ETag, Idempotent-Replayed').header('Cache-Control', 'no-store');
@@ -55,12 +58,6 @@ const clinicOut = (c: BackboneClinic) => ({ id: c.id, name: c.name, key_version:
 const uploadOut = (u: BackboneUpload, received: number) => ({ id: u.id, file_id: u.file_id, record_id: u.record_id, key_version: u.key_version, size: u.size, received, expires_at: u.expires_at });
 const memberOut = (m: BackboneMember) => ({ id: m.id, role: m.role, public_key: m.public_key, state: m.state, created_at: m.created_at, removed_at: m.removed_at });
 
-/** How much one clinic may keep, until clinics have plans: `SPINE_BACKBONE_CLINIC_MB` megabytes, 50 GB unless set. */
-const CLINIC_MB = 50 * 1024;
-export const clinicBytes = (env: NodeJS.ProcessEnv = process.env): number => {
-  const mb = Number(env.SPINE_BACKBONE_CLINIC_MB ?? CLINIC_MB);
-  return (Number.isFinite(mb) && mb > 0 ? Math.floor(mb) : CLINIC_MB) * 1024 * 1024;
-};
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
 /** Requests refused for want of a session or a token, from one address: counted before any body is read, so none sends heavy bodies without one. */
@@ -86,7 +83,7 @@ export interface BackboneRouteOptions {
 export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOptions) {
   const store = () => getAccountsStore();
   const signer = signerFrom(opts.secret);
-  const maxBytes = opts.maxClinicBytes ?? clinicBytes();
+  const maxBytes = opts.maxClinicBytes ?? backboneClinicBytes();
   const stateBytes = opts.maxStateBytes ?? backboneStateBytes();
 
   app.addHook('onRequest', async (req, reply) => { if (req.url.startsWith('/api/backbone/')) openToApps(reply); });
@@ -548,8 +545,15 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     }
     opened.body.once('close', release);
     opened.body.on('error', err => req.log.error({ err }, 'a backbone record could not be read to the end'));
-    await o.logged();
-    await countUse(req.log, req.backbone!.appId, { records_read: 1, bytes_read: bytesSent(opened) });
+    try {
+      await o.logged();
+      await countUse(req.log, req.backbone!.appId, { records_read: 1, bytes_read: bytesSent(opened) });
+    } catch (err) {
+      // Nothing is sent: the file is closed and the slot given back, or the person would hold it for good.
+      opened.body.destroy();
+      release();
+      throw err;
+    }
     for (const [k, v] of Object.entries(o.headers)) reply.header(k, v);
     return streamedHeaders(reply.type('application/octet-stream'), opened, o.etag).send(opened.body);
   };
@@ -624,9 +628,10 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     if (!FILE.test(req.params.file)) return reply.status(400).send({ error: 'a file id', code: 'invalid' });
     const f = await store().backbone.file(found.clinic.id, req.params.file);
     if (f && !(await accessTo(found.clinic, found.member, f))) return reply.status(403).send({ error: 'ask to open this care file', code: 'ask' });
-    const before = typeof req.query.before === 'string' && !Number.isNaN(Date.parse(req.query.before)) ? req.query.before : null;
+    const before = beforeOf(req.query.before);
     await log(found.clinic.id, found.member.id, 'list', { file: req.params.file });
-    return reply.send({ states: (await store().backbone.states(found.clinic.id, req.params.file, before)).map(r => ({ id: r.id, key_version: r.key_version, size: r.size, created_by: r.created_by, created_by_role: r.created_by_role, created_at: r.created_at })) });
+    const states = await store().backbone.states(found.clinic.id, req.params.file, before);
+    return reply.send({ states: states.map(r => ({ id: r.id, key_version: r.key_version, size: r.size, created_by: r.created_by, created_by_role: r.created_by_role, created_at: r.created_at })), next: nextOf(states.map(r => ({ id: r.id, at: r.created_at })), LIST_PAGE) });
   });
 
   app.get<{ Params: { id: string }; Querystring: { after?: string } }>('/api/backbone/clinics/:id/files', { onRequest: session, config: { rateLimit: { max: 1200, timeWindow: '1 minute' }, perSession: { max: 120, windowMs: MINUTE } } }, async (req, reply) => {
@@ -644,9 +649,10 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     if (!FILE.test(req.params.file)) return reply.status(400).send({ error: 'a file id', code: 'invalid' });
     const f = await store().backbone.file(found.clinic.id, req.params.file);
     if (f && !(await accessTo(found.clinic, found.member, f))) return reply.status(403).send({ error: 'ask to open this care file', code: 'ask' });
-    const before = typeof req.query.before === 'string' && !Number.isNaN(Date.parse(req.query.before)) ? req.query.before : null;
+    const before = beforeOf(req.query.before);
     await log(found.clinic.id, found.member.id, 'list', { file: req.params.file });
-    return reply.send({ records: (await store().backbone.records(found.clinic.id, req.params.file, before)).map(r => ({ id: r.id, key_version: r.key_version, size: r.size, created_by: r.created_by, created_by_role: r.created_by_role, created_at: r.created_at })) });
+    const records = await store().backbone.records(found.clinic.id, req.params.file, before);
+    return reply.send({ records: records.map(r => ({ id: r.id, key_version: r.key_version, size: r.size, created_by: r.created_by, created_by_role: r.created_by_role, created_at: r.created_at })), next: nextOf(records.map(r => ({ id: r.id, at: r.created_at })), LIST_PAGE) });
   });
 
   app.get<{ Params: { id: string; rid: string } }>('/api/backbone/clinics/:id/records/:rid', { onRequest: session, config: { rateLimit: { max: 6000, timeWindow: '1 minute' }, perSession: { max: 600, windowMs: MINUTE } } }, async (req, reply) => {
@@ -674,10 +680,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     return null;
   };
   /** How many bytes of an upload the store holds; null when the store no longer has it (a bucket's session that ended). */
-  const receivedOf = async (u: BackboneUpload): Promise<number | null> => {
-    const r = objects().resumable;
-    return r.kind === 'direct' ? (u.session ? r.received(u.session, u.size) : null) : r.received(recordKey(u.clinic_id, u.record_id));
-  };
+  const receivedOf = (u: BackboneUpload): Promise<number | null> => receivedOfUpload(recordKey(u.clinic_id, u.record_id), u);
   /** The member's own upload in this clinic, still in its time. */
   const ownUpload = async (req: FastifyRequest<{ Params: { id: string; uid: string } }>, found: { clinic: BackboneClinic; member: BackboneMember }) => {
     const u = ID.test(req.params.uid) ? await store().backbone.upload(req.params.uid) : null;
@@ -855,7 +858,8 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   app.get<{ Params: { id: string }; Querystring: { before?: string } }>('/api/backbone/clinics/:id/log', { onRequest: session }, async (req, reply) => {
     const found = await member(req, ['owner', 'admin']);
     if ('error' in found) return refuse(reply, found.error);
-    const before = typeof req.query.before === 'string' && !Number.isNaN(Date.parse(req.query.before)) ? req.query.before : null;
-    return reply.send({ log: (await store().backbone.logOf(found.clinic.id, before, 200)).map(e => ({ member_id: e.member_id, action: e.action, target_id: e.target_id, role_before: e.role_before ?? null, role_after: e.role_after ?? null, file_id: e.file_id, record_id: e.record_id, at: e.at })) });
+    const before = beforeOf(req.query.before);
+    const entries = await store().backbone.logOf(found.clinic.id, before, LOG_PAGE);
+    return reply.send({ log: entries.map(e => ({ member_id: e.member_id, action: e.action, target_id: e.target_id, role_before: e.role_before ?? null, role_after: e.role_after ?? null, file_id: e.file_id, record_id: e.record_id, at: e.at })), next: nextOf(entries, LOG_PAGE) });
   });
 }

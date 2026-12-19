@@ -135,5 +135,5 @@ describe('a clinic’s inbox', () => {
     expect(taken).toBeGreaterThan(0);
     expect(taken).toBeLessThanOrEqual(Math.floor(400_000_000 / big.length));
     expect(taken).toBeGreaterThanOrEqual(Math.floor(400_000_000 / big.length) - 1);
-  });
+  }, 90_000); // 400 MB through the store: five seconds here on Postgres in WebAssembly, over fifteen on CI's machines
 });

@@ -4,10 +4,12 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import type { BackboneClinic, BackboneCopy, BackboneFile, BackboneMember, BackboneRecord, BackboneRole, NewBackboneRecord } from 'spine-core/store/types.js';
 import { countUse } from '../apps/usage.js';
 import { recordKey } from '../backbone/erase.js';
+import { beforeOf, LIST_PAGE, nextOf } from '../backbone/paging.js';
 import { spaceFor } from '../disk-space.js';
 import { bodyHash, onlyOnce } from '../idempotency.js';
 import { objects } from '../objects/index.js';
-import { bytesSent, streamedHeaders } from '../ranges.js';
+import { RangeNotSatisfiable, spanOf } from '../objects/types.js';
+import { bytesSent, rangeAsked, rangeRefused, streamedHeaders } from '../ranges.js';
 import { readBudget, shareReadBytesPerHour } from '../read-budget.js';
 import { readSlots } from '../read-slots.js';
 import { windowCounter, type WindowLimit } from '../rate-limit.js';
@@ -141,13 +143,22 @@ export async function copyRoutes(app: FastifyInstance, c: CopyContext): Promise<
   };
   /**
    * A version's sealed bytes, streamed within a slot for the address (no more reads open at once than one account may have, S-58) and its bytes for the hour
-   * (as a share's copy is read, S-57): a reader with no session is bounded where it reads from.
+   * (as a share's copy is read, S-57): a reader with no session is bounded where it reads from. A `Range` reads part of it, as a record is read (`If-Range`
+   * with the version's id, which never changes).
    */
   const send = async (req: FastifyRequest, reply: FastifyReply, found: { copy: BackboneCopy; clinic: BackboneClinic }, r: BackboneRecord) => {
+    const etag = `"${r.id}"`;
+    const asked = rangeAsked(req.headers, etag);
+    const span = asked ? spanOf(asked, r.size) : undefined;
+    if (span === null) return rangeRefused(reply, r.size);
     const release = readSlots.take(`copy:${req.ip}`);
     if (!release) return reply.status(429).send({ error: 'too many reads are open at once; try again in a moment', code: 'too_many_reads' });
     let opened: Awaited<ReturnType<ReturnType<typeof objects>['stream']>>;
-    try { opened = await objects().stream(recordKey(found.clinic.id, r.id)); } catch (err) { release(); throw err; }
+    try { opened = await objects().stream(recordKey(found.clinic.id, r.id), span ?? undefined); } catch (err) {
+      release();
+      if (err instanceof RangeNotSatisfiable) return rangeRefused(reply, err.size);
+      throw err;
+    }
     if (!opened) { release(); return reply.status(404).send({ error: 'no such copy', code: 'not_found' }); }
     if (!(await readBudget.take(`copy:${req.ip}`, bytesSent(opened), shareReadBytesPerHour()))) {
       opened.body.destroy();
@@ -155,12 +166,20 @@ export async function copyRoutes(app: FastifyInstance, c: CopyContext): Promise<
       return reply.status(429).send({ error: 'this address has read all it may this hour; try again later', code: 'read_budget' });
     }
     opened.body.once('close', release);
-    // The clinic's log says the copy was read, and when (by whom it cannot say, as Spine does not know): once an hour for each version, so reads cannot bury it.
-    if ((await store().maintenance.hitWindow('copy-read', `${found.copy.id}:${r.id}`, HOUR, Date.now())) === 1) {
-      await c.log(found.clinic.id, 'patient', 'copy_read', { target: found.copy.id, file: found.copy.file_id, record: r.id });
+    opened.body.on('error', err => req.log.error({ err }, 'a patient’s copy could not be read to the end'));
+    try {
+      // The clinic's log says the copy was read, and when (by whom it cannot say, as Spine does not know): once an hour for each version, so reads cannot bury it.
+      if ((await store().maintenance.hitWindow('copy-read', `${found.copy.id}:${r.id}`, HOUR, Date.now())) === 1) {
+        await c.log(found.clinic.id, 'patient', 'copy_read', { target: found.copy.id, file: found.copy.file_id, record: r.id });
+      }
+      await countUse(req.log, found.clinic.app_id, { records_read: 1, bytes_read: bytesSent(opened) });
+    } catch (err) {
+      // Nothing is sent: the file is closed and the slot given back, or the address would hold it for good.
+      opened.body.destroy();
+      release();
+      throw err;
     }
-    await countUse(req.log, found.clinic.app_id, { records_read: 1, bytes_read: bytesSent(opened) });
-    return streamedHeaders(reply.type('application/octet-stream').header('X-Copy-Version', r.id), opened, `"${r.id}"`).send(opened.body);
+    return streamedHeaders(reply.type('application/octet-stream').header('X-Copy-Version', r.id), opened, etag).send(opened.body);
   };
 
   app.get<{ Params: { copy: string } }>('/api/backbone/copies/:copy', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
@@ -174,8 +193,9 @@ export async function copyRoutes(app: FastifyInstance, c: CopyContext): Promise<
   app.get<{ Params: { copy: string }; Querystring: { before?: string } }>('/api/backbone/copies/:copy/versions', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
     const found = await readable(req, reply);
     if (!found) return reply;
-    const before = typeof req.query.before === 'string' && !Number.isNaN(Date.parse(req.query.before)) ? req.query.before : null;
-    return reply.send({ current: found.copy.version_id, versions: (await store().backbone.copyVersions(found.copy.id, before)).map(r => ({ id: r.id, size: r.size, created_at: r.created_at })) });
+    const before = beforeOf(req.query.before);
+    const versions = await store().backbone.copyVersions(found.copy.id, before);
+    return reply.send({ current: found.copy.version_id, versions: versions.map(r => ({ id: r.id, size: r.size, created_at: r.created_at })), next: nextOf(versions.map(r => ({ id: r.id, at: r.created_at })), LIST_PAGE) });
   });
 
   app.get<{ Params: { copy: string; version: string } }>('/api/backbone/copies/:copy/versions/:version', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {

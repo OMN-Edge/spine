@@ -197,6 +197,8 @@ export class Persistence {
    * failed after draining (the network, the vault's limit) would otherwise have lost them for good: they stay here and go first next time.
    */
   private unsent: Change[] = [];
+  /** How many log parts this device has put: a save that fails after putting one keeps the files it put, since that part may name them. */
+  private logParts = 0;
   /** What `load` has opened so far, for the line it logs. */
   private loaded = { bytes: 0, objects: 0 };
   onChanged: (() => void) | null = null;
@@ -244,6 +246,7 @@ export class Persistence {
     for (const change of await this.records.changes.drain()) this.unsent.push(change);
     for (const group of chunks(this.unsent)) {
       const part = await this.putJson('log', { v: 1, changes: group });
+      this.logParts++;
       this.open.set(part.id, part.seq);
       this.openChanges.set(part.id, group);
       this.applied.add(part.id);
@@ -427,8 +430,10 @@ export class Persistence {
       throw new Error('the key of these records is one that was replaced');
     }
     const obsolete: Piece[] = [];
-    // What this save put: removed again if the save fails before the files are settled, since the next one writes them again.
+    // What this save put: removed again if the save fails before a log part naming them was sent, since the next one writes them again. Once one
+    // was, the vault's records may name them: they stay, and are left for the sweep if the next save writes the file again.
     const put: Piece[] = [];
+    const partsBefore = this.logParts;
 
     const { written, removed } = memory.changes();
     const saved: Array<[string, Uint8Array]> = [];
@@ -456,7 +461,7 @@ export class Persistence {
       await this.pull();
       await this.refreshRegistry();
     } catch (err) {
-      for (const piece of put) await this.removeFile(piece);
+      if (this.logParts === partsBefore) for (const piece of put) await this.removeFile(piece);
       throw err;
     }
 
