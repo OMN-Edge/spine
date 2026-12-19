@@ -5,6 +5,7 @@ import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob } from './helpers/seed.js';
 import { auth, codeOf, openSession, pageKey, proved, redeemClinic } from './helpers/dpop.js';
 import { hashOf } from '../apps/tokens.js';
+import { appKeys, dropboxCertificateOf } from './helpers/app-keys.js';
 import { resetMailer, type Mailer, type MailMessage } from '../mail/index.js';
 
 /**
@@ -25,12 +26,14 @@ describe('a clinic’s person proves their page’s key', () => {
   const mailer: Mailer = { get enabled() { return true; }, async send(m) { sent.push(m); } };
   beforeEach(() => { sent = []; resetMailer(mailer); });
 
+  /** The app's signing key, as its server holds it: it vouches for the drop box's key. */
+  const signer = appKeys();
   beforeAll(async () => {
     app = await buildTestApp({ admin: { admins: () => new Set(['admin-dp@example.com']), secondStep: false } });
     for (const who of ['admin', 'dev', 'desk', 'ilinca', 'matei', 'nora']) await createTestUser(`${who}-dp@example.com`);
     await giveJob('desk-dp@example.com', { support: true }, false);
     for (const who of ['dev', 'desk', 'ilinca', 'matei', 'nora']) cookies[who] = await loginAs(app, `${who}-dp@example.com`);
-    const made = (await app.inject({ method: 'POST', url: '/api/clinic-apps', headers: { cookie: cookies.dev }, payload: { name: 'Clinica Pinului', contact: 'dev-dp@example.com', redirect_uris: [BACK], sign_key: b64(32), box_key: b64(32), confidential: true } })).json();
+    const made = (await app.inject({ method: 'POST', url: '/api/clinic-apps', headers: { cookie: cookies.dev }, payload: { name: 'Clinica Pinului', contact: 'dev-dp@example.com', redirect_uris: [BACK], sign_key: signer.x, box_key: b64(32), confidential: true } })).json();
     appId = made.app.id;
     secret = made.client_secret;
     await app.inject({ method: 'POST', url: `/api/admin/clinic-apps/${appId}/decision`, headers: { cookie: cookies.desk }, payload: { decision: 'open' } });
@@ -136,7 +139,8 @@ describe('a clinic’s person proves their page’s key', () => {
     const members = (await bb(ilinca.session, 'GET', c)).json().members as Array<{ id: string; role: string }>;
     const reviewers = members.filter(m => m.role === 'owner' || m.role === 'doctor');
     sent = [];
-    const keyed = await bb(ilinca.session, 'POST', `${c}/dropbox`, { version: 1, public_key: b64(32), wrapped: reviewers.map(m => ({ member_id: m.id, wrapped: b64(80) })) });
+    const dropKey = b64(32);
+    const keyed = await bb(ilinca.session, 'POST', `${c}/dropbox`, { version: 1, public_key: dropKey, certificate: dropboxCertificateOf(signer.privateKey, appId, made.clinic.id, 1, dropKey), wrapped: reviewers.map(m => ({ member_id: m.id, wrapped: b64(80) })) });
     expect(keyed.statusCode).toBe(200);
     expect(sent.map(m => m.to).sort()).toEqual(['ilinca-dp@example.com', 'matei-dp@example.com']);
     expect(sent.every(m => m.subject === 'A new key for a clinic’s drop box' && m.text.includes('Clinica Pinului') && m.text.includes('ilinca-dp@example.com'))).toBe(true);

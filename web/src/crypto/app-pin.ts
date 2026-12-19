@@ -84,8 +84,11 @@ export async function appKeyState(unlocked: UnlockedKeys, app: { id: string; sig
   return { pinned: opened ? opened.split('.')[0]! : null, known: pin !== null || remembered !== null, changed };
 }
 
-/** Whether the keys shown for the app are the ones the person approved, pinned and unchanged: what anything sealed to the app without the window (a link for an appointment) needs. */
-export async function pinnedKeysHold(unlocked: UnlockedKeys, app: { id: string; sign_key: string; box_key: string }, pin: string | null): Promise<boolean> {
+/**
+ * The app's signing key as pinned, when the keys shown for the app are the ones the person approved, pinned and unchanged: what anything sealed to the app
+ * without the window (a link for an appointment) needs, and what checks the app's certificate of a clinic's drop-box key. Null otherwise.
+ */
+export async function pinnedSignKey(unlocked: UnlockedKeys, app: { id: string; sign_key: string; box_key: string }, pin: string | null): Promise<string | null> {
   const known = await appKeyState(unlocked, app, pin);
-  return known.pinned !== null && !known.changed;
+  return known.pinned !== null && !known.changed ? known.pinned : null;
 }

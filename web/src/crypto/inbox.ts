@@ -3,6 +3,7 @@ import { open, seal } from './seal.js';
 import { openPin, sealPin } from './delegation.js';
 import type { UnlockedKeys } from './keys.js';
 import { clinicRecordText, parseClinicRecord, type ClinicRecord } from 'spine-core/clinic-record';
+import { DROPBOX_CERTIFICATE, dropboxKeyMessage } from 'spine-core/dropbox-certificate';
 import { MAX_STUDY_BYTES, chunksOf, type StudyOffered } from './study.js';
 
 /**
@@ -191,10 +192,37 @@ export type InboxReply =
   | { v: 2; kind: 'link'; clinic: string; dropbox_version: number; sealed_address: string; until: string; opens?: string; appointment?: string }
   | { v: 1; kind: 'declined' };
 
-/** A link's address sealed to a clinic's drop box key (`crypto_box_seal`): only those who hold the drop box's private key of that version open it. */
-export async function sealToClinic(address: string, dropboxKey: string): Promise<string> {
+/** A drop box's key that the app's pinned key vouched for (`certifiedDropbox`): the only kind a link's address is sealed to. */
+export interface CertifiedDropbox { readonly version: number; readonly public_key: string; readonly certified: true }
+
+/**
+ * The drop box's key Spine gave for one of the app's clinics, if the app's signing key the person's device pinned signed it for this app, clinic and
+ * version (`core/src/dropbox-certificate.ts`; docs/clinic-backbone.md, "The drop box's keys"): Spine hands the key out, and a Spine server that meant
+ * harm could hand out one of its own, which the app's key would not have signed. Null for a key with no certificate (made before), or one that does not check.
+ */
+export async function certifiedDropbox(pinnedSignKey: string, at: { app: string; clinic: string }, dropbox: { version: number; public_key: string; certificate?: string | null }): Promise<CertifiedDropbox | null> {
   const s = await sodium();
-  return toB64(s, s.crypto_box_seal(s.from_string(address), fromB64(s, dropboxKey)));
+  if (typeof dropbox.certificate !== 'string' || !DROPBOX_CERTIFICATE.test(dropbox.certificate)) return null;
+  try {
+    const message = dropboxKeyMessage({ app: at.app, clinic: at.clinic, version: dropbox.version, public_key: dropbox.public_key });
+    if (fromB64(s, dropbox.public_key).length !== s.crypto_box_PUBLICKEYBYTES) return null;
+    if (!s.crypto_sign_verify_detached(fromB64(s, dropbox.certificate), s.from_string(message), fromB64(s, pinnedSignKey))) return null;
+  } catch { return null; }
+  return { version: dropbox.version, public_key: dropbox.public_key, certified: true };
+}
+
+/** A link's address sealed to a clinic's drop box key (`crypto_box_seal`): only those who hold the drop box's private key of that version open it. */
+export async function sealToClinic(address: string, dropbox: CertifiedDropbox): Promise<string> {
+  const s = await sodium();
+  return toB64(s, s.crypto_box_seal(s.from_string(address), fromB64(s, dropbox.public_key)));
+}
+
+/** The app's signing key this device pinned for an inbox (`pinAppKey`), or null when it has none or it does not open. */
+export async function inboxPinnedKey(unlocked: UnlockedKeys, inbox: { id: string; clinic_pin: string | null }): Promise<string | null> {
+  if (!inbox.clinic_pin) return null;
+  const s = await sodium();
+  const pinned = await openPin(unlocked.accountKey, pinContext(inbox.id), inbox.clinic_pin);
+  return pinned ? toB64(s, pinned) : null;
 }
 
 /** The app's signing key pinned for an inbox at once, when the app is registered with Spine and the person allows it: the first delivery has nothing to choose. */

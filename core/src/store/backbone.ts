@@ -52,7 +52,7 @@ async function markKeyless(q: Query, clinicId: string): Promise<void> {
 /** Who may review deposits, as kept (a list of roles): the owner always may. */
 const rolesOf = (v: unknown): BackboneRole[] => [...new Set(['owner', ...String(v ?? 'owner,admin,doctor').split(',')])].filter((x): x is BackboneRole => (ROLE_SET as readonly string[]).includes(x));
 const asClinic = (r: Record<string, unknown>): BackboneClinic => ({ ...(r as unknown as BackboneClinic), key_version: Number(r.key_version), bytes: Number(r.bytes), dropbox_version: Number(r.dropbox_version ?? 0), dropbox_stale: Number(r.dropbox_stale ?? 0) === 1, deposit_roles: rolesOf(r.deposit_roles), deposit_confirm_mb: Number(r.deposit_confirm_mb ?? 100) });
-const DEPOSIT_COLUMNS = 'id, clinic_id, opened_by, size, state, dropbox_version, header, session, token_hash, file_id, record_id, decided_by, decided_at, created_at, expires_at';
+const DEPOSIT_COLUMNS = 'id, clinic_id, opened_by, size, state, dropbox_version, header, session, token_hash, file_id, record_id, decided_by, decided_at, created_at, expires_at, secret_hash';
 const asDeposit = (r: Record<string, unknown>): BackboneDeposit => ({ ...(r as unknown as BackboneDeposit), size: Number(r.size), dropbox_version: Number(r.dropbox_version) });
 const DEPOSIT_STATES = ['uploading', 'pending', 'accepted', 'rejected', 'expired'];
 const asRecord = (r: Record<string, unknown>): BackboneRecord => ({ ...(r as unknown as BackboneRecord), key_version: Number(r.key_version), size: Number(r.size) });
@@ -435,13 +435,13 @@ export function backboneRepository(q: Query): BackboneRepository {
     },
 
     async dropboxKey(clinicId) {
-      const r = await one<{ version: number | string; public_key: string }>(q, 'SELECT d.version, d.public_key FROM backbone_dropbox d JOIN backbone_clinics c ON c.id = d.clinic_id AND c.dropbox_version = d.version WHERE d.clinic_id = $1', [clinicId]);
-      return r ? { version: Number(r.version), public_key: r.public_key } : null;
+      const r = await one<{ version: number | string; public_key: string; certificate: string | null }>(q, 'SELECT d.version, d.public_key, d.certificate FROM backbone_dropbox d JOIN backbone_clinics c ON c.id = d.clinic_id AND c.dropbox_version = d.version WHERE d.clinic_id = $1', [clinicId]);
+      return r ? { version: Number(r.version), public_key: r.public_key, certificate: r.certificate ?? null } : null;
     },
     async dropboxKeysOf(clinicId, memberId) {
       return versionsOf(await many(q, 'SELECT version, wrapped FROM backbone_dropbox_keys WHERE clinic_id = $1 AND member_id = $2 ORDER BY version', [clinicId, memberId]));
     },
-    async setDropbox(clinicId, version, publicKey, wrapped, by, now) {
+    async setDropbox(clinicId, version, publicKey, certificate, wrapped, by, now) {
       const c = await one<{ dropbox_version: number | string; deposit_roles: string }>(q, 'SELECT dropbox_version, deposit_roles FROM backbone_clinics WHERE id = $1', [clinicId]);
       if (!c || Number(c.dropbox_version) + 1 !== version) return 'stale';
       const roles = rolesOf(c.deposit_roles);
@@ -453,7 +453,7 @@ export function backboneRepository(q: Query): BackboneRepository {
       // Readers take the clinic's version, so nothing above it is ever seen.
       await q('DELETE FROM backbone_dropbox_keys WHERE clinic_id = $1 AND version >= $2', [clinicId, version]);
       await q('DELETE FROM backbone_dropbox WHERE clinic_id = $1 AND version >= $2', [clinicId, version]);
-      if ((await changed(q, 'INSERT INTO backbone_dropbox (clinic_id, version, public_key, created_by, created_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (clinic_id, version) DO NOTHING', [clinicId, version, publicKey, by, now])) !== 1) return 'stale';
+      if ((await changed(q, 'INSERT INTO backbone_dropbox (clinic_id, version, public_key, created_by, created_at, certificate) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (clinic_id, version) DO NOTHING', [clinicId, version, publicKey, by, now, certificate])) !== 1) return 'stale';
       for (const w of wrapped) await q('INSERT INTO backbone_dropbox_keys (clinic_id, version, member_id, wrapped) VALUES ($1, $2, $3, $4) ON CONFLICT (clinic_id, version, member_id) DO NOTHING', [clinicId, version, w.member_id, w.wrapped]);
       if ((await changed(q, 'UPDATE backbone_clinics SET dropbox_version = $2, dropbox_stale = 0, updated_at = $3 WHERE id = $1 AND dropbox_version = $4', [clinicId, version, now, version - 1])) !== 1) return 'stale';
       return 'ok';
@@ -478,8 +478,8 @@ export function backboneRepository(q: Query): BackboneRepository {
       // The room first, in one statement on the clinic's row (as a large record's): two starts at once cannot both take the last of it.
       const kept = await changed(q, 'UPDATE backbone_clinics SET pending = pending + CAST($2 AS BIGINT) WHERE id = $1 AND bytes + pending + CAST($2 AS BIGINT) <= CAST($3 AS BIGINT)', [d.clinic_id, d.size, caps.maxBytes]);
       if (kept !== 1) return 'room';
-      await q(`INSERT INTO backbone_deposits (${DEPOSIT_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
-        [d.id, d.clinic_id, d.opened_by, d.size, d.state, d.dropbox_version, d.header, d.session, d.token_hash, d.file_id, d.record_id, d.decided_by, d.decided_at, d.created_at, d.expires_at]);
+      await q(`INSERT INTO backbone_deposits (${DEPOSIT_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+        [d.id, d.clinic_id, d.opened_by, d.size, d.state, d.dropbox_version, d.header, d.session, d.token_hash, d.file_id, d.record_id, d.decided_by, d.decided_at, d.created_at, d.expires_at, d.secret_hash]);
       // Then what waits, for this session and for the clinic, counted with this row in; over a bound, the row goes with its room. Two starts that raced may both
       // be refused where one would have fitted: the app sends it again.
       const mine = await one<{ n: number | string; bytes: number | string; up: number | string }>(q, "SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes, COALESCE(SUM(CASE WHEN state = 'uploading' THEN 1 ELSE 0 END), 0) AS up FROM backbone_deposits WHERE clinic_id = $1 AND opened_by = $2 AND state IN ('uploading', 'pending')", [d.clinic_id, d.opened_by]);
@@ -507,6 +507,9 @@ export function backboneRepository(q: Query): BackboneRepository {
     },
     async setDepositToken(depositId, tokenHash) {
       await q('UPDATE backbone_deposits SET token_hash = $2 WHERE id = $1', [depositId, tokenHash]);
+    },
+    async setDepositSecret(depositId, secretHash) {
+      return (await changed(q, "UPDATE backbone_deposits SET secret_hash = $2 WHERE id = $1 AND state = 'uploading'", [depositId, secretHash])) === 1;
     },
     async finishDeposit(depositId, now, reviewUntil) {
       // Taken once, in one statement: of two finishes at the same moment only one has it.

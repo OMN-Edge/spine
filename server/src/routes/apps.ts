@@ -194,7 +194,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
   });
 
   // The clinic an appointment link is for (docs/integrations.md, steps 5 and 6; SECURITY.md M-61): the person's device seals the link's address to this clinic's
-  // drop box, so the app's server carries it and cannot open it. Only a clinic of this app, and only to a person who let this app ask for links.
+  // drop box, once it has checked the app's certificate of the key, so the app's server carries it and cannot open it. Only a clinic of this app, and only to a person who let this app ask for links.
   app.get<{ Params: { id: string; cid: string } }>('/api/oauth/apps/:id/clinics/:cid', { preHandler: [requireAuth], config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
     const s = store();
     const a = APP_ID.test(req.params.id) ? await s.apps.byId(req.params.id) : null;
@@ -205,7 +205,8 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     // A clinic of another app is answered as one that does not exist: the app names its own clinics only.
     if (!clinic || clinic.app_id !== a.id) return reply.status(404).send({ error: 'no such clinic of this app', code: 'clinic' });
     const key = clinic.dropbox_version > 0 && !clinic.dropbox_stale ? await s.backbone.dropboxKey(clinic.id) : null;
-    return reply.header('Cache-Control', 'no-store').send({ clinic: { id: clinic.id, name: clinic.name }, dropbox: key ? { version: key.version, public_key: key.public_key } : null });
+    // With the app's certificate of the key: the device seals nothing to it unless the app's key it pinned signed it (null for a version made before; M-62).
+    return reply.header('Cache-Control', 'no-store').send({ clinic: { id: clinic.id, name: clinic.name }, dropbox: key ? { version: key.version, public_key: key.public_key, certificate: key.certificate } : null });
   });
 
   // What the person allows: a code for the app, sent back to the address it registered. The device made the inbox and sealed what only it reads.

@@ -3,8 +3,8 @@ import { useLocation } from 'react-router-dom';
 import { api, type AppForConsent, type AppGrant, type ClinicInbox } from '../api';
 import { device } from '../core/client';
 import { vaultState } from '../crypto/vault-state';
-import { openInboxKey, sealReply, sealToClinic } from '../crypto/inbox';
-import { pinnedKeysHold } from '../crypto/app-pin';
+import { certifiedDropbox, openInboxKey, sealReply, sealToClinic } from '../crypto/inbox';
+import { pinnedSignKey } from '../crypto/app-pin';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { action } from '../components/buttons';
@@ -29,7 +29,9 @@ export default function AppLink() {
   const [inbox, setInbox] = useState<ClinicInbox | null>(null);
   const [open, setOpen] = useState<{ id: string; name: string } | null>(null);
   /** The clinic the link is for, with its drop box's key; 'unknown' when it is not one of this app's, 'unavailable' when its drop box takes nothing now. */
-  const [clinic, setClinic] = useState<{ id: string; name: string; dropbox: { version: number; public_key: string } } | 'unknown' | 'unavailable' | null>(null);
+  const [clinic, setClinic] = useState<{ id: string; name: string; dropbox: { version: number; public_key: string; certificate: string | null } } | 'unknown' | 'unavailable' | null>(null);
+  /** The drop box's key Spine gave is not one the app's pinned key vouched for: no link is given, and the person goes back to the app. */
+  const [unvouched, setUnvouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -65,6 +67,8 @@ export default function AppLink() {
   if (clinic === 'unknown') return <Page><h1 className="font-display text-3xl text-gray-900">{t('This request is not complete')}</h1><p className="mt-3 text-gray-700">{t('{app} asked for a link for a clinic it does not have on Spine. Nothing was shared.', { app: app.name })}</p><button type="button" onClick={() => window.location.assign(backTo(request, { error: 'invalid_request' }))} className={`mt-5 ${action({ kind: 'outlined' })}`}>{t('Back to {app}', { app: app.name })}</button></Page>;
   if (clinic === 'unavailable' || clinic === null) return <Page><h1 className="font-display text-3xl text-gray-900">{t('The clinic cannot take a link now')}</h1><p className="mt-3 text-gray-700">{t('{app} has not set up who at the clinic may open it. Nothing was shared. Tell the clinic, or try again later.', { app: app.name })}</p><button type="button" onClick={() => window.location.assign(backTo(request, { error: 'clinic_unavailable' }))} className={`mt-5 ${action({ kind: 'outlined' })}`}>{t('Back to {app}', { app: app.name })}</button></Page>;
 
+  if (unvouched) return <Page><h1 className="font-display text-3xl text-gray-900">{t('The clinic cannot take a link now')}</h1><p className="mt-3 text-gray-700">{t('{app} has not vouched for the key {clinic} opens links with, so nothing was shared. Tell the clinic; it can set its key up again in {app}.', { app: app.name, clinic: clinic.name })}</p><button type="button" onClick={() => window.location.assign(backTo(request, { error: 'clinic_unavailable' }))} className={`mt-5 ${action({ kind: 'outlined' })}`}>{t('Back to {app}', { app: app.name })}</button></Page>;
+
   const w = windowOf(request);
   const wrongRecords = open?.id !== inbox.profile_id;
   const give = async () => {
@@ -76,8 +80,16 @@ export default function AppLink() {
       const key = await openInboxKey(unlocked, inbox.id, inbox.sealed_private_key);
       if (!key) throw new Error('the inbox does not open');
       // The link's address goes sealed to the app's box key: only the one pinned when the person allowed the app (`crypto/app-pin.ts`), before any link is made.
-      if (!(await pinnedKeysHold(unlocked, app, (await api.apps.copyKey(app.id)).pin))) {
+      const pinned = await pinnedSignKey(unlocked, app, (await api.apps.copyKey(app.id)).pin);
+      if (!pinned) {
         setError(t('{app} has changed its keys since you allowed it. Allow it again from the app before you give it a link.', { app: app.name }));
+        setBusy(false);
+        return;
+      }
+      // And to the clinic's drop box only if the app's key pinned here vouched for the key Spine gave (M-62), before any link is made.
+      const dropbox = await certifiedDropbox(pinned, { app: app.id, clinic: clinic.id }, clinic.dropbox);
+      if (!dropbox) {
+        setUnvouched(true);
         setBusy(false);
         return;
       }
@@ -85,8 +97,8 @@ export default function AppLink() {
       const now = windowOf(request);
       const made = await api.share.create({ label: clinic.name, scope: 'all', expires_at: now.until.toISOString(), include_scans: true, require_approval: false, ...(now.opens ? { opens_at: now.opens.toISOString() } : {}) });
       // The address only the clinic's reviewers open; the app's server is given it sealed, with the times it checks against the appointment.
-      const sealedAddress = await sealToClinic(made.url, clinic.dropbox.public_key);
-      const sealed = await sealReply(key, app.box_key, { v: 2, kind: 'link', clinic: clinic.id, dropbox_version: clinic.dropbox.version, sealed_address: sealedAddress, until: made.expires_at, ...(now.opens ? { opens: now.opens.toISOString() } : {}), appointment: request.starts.toISOString() });
+      const sealedAddress = await sealToClinic(made.url, dropbox);
+      const sealed = await sealReply(key, app.box_key, { v: 2, kind: 'link', clinic: clinic.id, dropbox_version: dropbox.version, sealed_address: sealedAddress, until: made.expires_at, ...(now.opens ? { opens: now.opens.toISOString() } : {}), appointment: request.starts.toISOString() });
       window.location.assign(backTo(request, { sealed }));
     } catch (err) {
       setError((err as { code?: string }).code === 'nothing_to_share' ? t('There is nothing in these records to share yet. Add your documents first, then give the link from the app again.') : t('The link was not made. Check your connection and try again.'));

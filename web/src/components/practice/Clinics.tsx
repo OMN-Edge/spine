@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type ClinicInbox } from '../../api';
 import { device } from '../../core/client';
 import { vaultState } from '../../crypto/vault-state';
-import { openInboxKey, sealReply, sealToClinic } from '../../crypto/inbox';
+import { certifiedDropbox, inboxPinnedKey, openInboxKey, sealReply, sealToClinic } from '../../crypto/inbox';
 import { takeInWaiting, type LinkRequest } from '../../inbox-intake';
 import { handOver, LinkLeftLive } from '../../practice';
 import { useI18n } from '../../i18n';
@@ -132,11 +132,15 @@ export function ClinicView({ inbox, requests, onChanged }: { inbox: ClinicInbox;
         // carries it and cannot open it. A request that names no clinic of the app, or one whose drop box takes nothing now, is not given a link.
         const found = r.clinicId ? await api.apps.clinic(inbox.app_id, r.clinicId).catch(() => null) : null;
         if (!found?.dropbox) { setError(t('This clinic cannot take a link now. Nothing was shared. Tell the clinic, or answer No.')); return; }
+        // Sealed only to a key the app's signing key, as pinned for this inbox when the person allowed the app, vouched for (M-62).
+        const pinned = await inboxPinnedKey(unlocked, inbox);
+        const dropbox = pinned ? await certifiedDropbox(pinned, { app: inbox.app_id, clinic: found.clinic.id }, found.dropbox) : null;
+        if (!dropbox) { setError(t('The app has not vouched for the key this clinic opens links with, so nothing was shared. Tell the clinic, or answer No.')); return; }
         const made = await api.share.create({ label: found.clinic.name, scope: 'all', expires_hours: r.hours, include_scans: true, require_approval: false });
         // The link is live once made: if the clinic is not sent it, it is ended again.
         await handOver(made.id, async () => {
-          const sealedAddress = await sealToClinic(made.url, found.dropbox!.public_key);
-          await api.inboxes.reply(inbox.id, await sealReply(key, r.clinic.box_key, { v: 2, kind: 'link', clinic: found.clinic.id, dropbox_version: found.dropbox!.version, sealed_address: sealedAddress, until: made.expires_at }));
+          const sealedAddress = await sealToClinic(made.url, dropbox);
+          await api.inboxes.reply(inbox.id, await sealReply(key, r.clinic.box_key, { v: 2, kind: 'link', clinic: found.clinic.id, dropbox_version: dropbox.version, sealed_address: sealedAddress, until: made.expires_at }));
         });
         sent = true;
       } else if (yes) {

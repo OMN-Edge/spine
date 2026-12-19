@@ -53,6 +53,7 @@ spine/
 │       ├── tags.ts         # STARTER_TAGS and cleanTag(): what a tag is and a new account starts with
 │       ├── share-scope.ts  # the only place a share-link scope is validated or resolved
 │       ├── share-code.ts   # the eight characters made from a visitor's key that the owner and the visitor compare before an approval (S-40)
+│       ├── dropbox-certificate.ts # the message an app's signing key signs to vouch for a clinic's drop-box key (docs/clinic-backbone.md, step 9): the server checks it, a patient's device checks it with the app's pinned key
 │       ├── clinic-record.ts # a visit's record a clinic's app sends with a file or alone (docs/integrations.md, step 4): its form, checked, written out as text, and read in place of the file, the model reading only its free text
 │       ├── kept-files.ts   # what a kept file (a large scan sent with a visit) is made of: pieces of 16 MiB at most, each a vault file; routes/kept-files.ts takes them in and reads none
 │       ├── llm/            # LLM interface: types.ts, prompts.ts, chat-llm.ts, index.ts (registry), adapters/
