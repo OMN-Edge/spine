@@ -1,4 +1,5 @@
 /** The SQL of this schema (see docs/architecture/data.md, Schema): idempotent \`CREATE TABLE IF NOT EXISTS\`, applied whenever a database is opened. */
+import { practiceSchema } from '../practice-schema.js';
 export const accountsSchema = `-- Idempotent: re-applied every boot. \`CREATE TABLE IF NOT EXISTS\` cannot alter an
 -- existing table, so a change to a table that already exists means recreating the
 -- database, which is only safe while it holds nothing (SECURITY.md M-10).
@@ -209,7 +210,8 @@ CREATE TABLE IF NOT EXISTS shared_bundles (
   reviewed_at TEXT, -- a card: when its owner last sent it or said it is still right
   reminded_at TEXT, -- a card: when the yearly reminder was last sent
   pass_check TEXT, -- a value only the share's key makes: what a recipient's browser shows to get the pass for its model calls (S-48); null for a copy made before it
-  profile_id TEXT -- which person's records a share is of (a random id): their owner may end it, and it ends with its maker's access (T-101)
+  profile_id TEXT, -- which person's records a share is of (a random id): their owner may end it, and it ends with its maker's access (T-101)
+  opens_at TEXT -- when the copy starts to open (a link for an appointment); null: at once
 );
 
 -- The addresses of shares and cards that ended and whose rows are gone: random ids, of nobody, so that none is ever published under again (SECURITY.md S-90).
@@ -566,11 +568,33 @@ CREATE TABLE IF NOT EXISTS rate_windows (
   PRIMARY KEY (limiter, subject)
 );
 
+-- The first answer to a request an app may send again (its Idempotency-Key, docs/integrations.md): who sent it (a clinic's member, an inbox), the key,
+-- the hash of what was sent, and the answer once there is one (a 2xx only), for a day. A row with no answer is a request still being made. Not an
+-- account's data: an answer is an id, a size and a time.
+CREATE TABLE IF NOT EXISTS request_keys (
+  scope TEXT NOT NULL,
+  request_key TEXT NOT NULL,
+  body_hash TEXT NOT NULL,
+  status INTEGER,
+  answer TEXT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (scope, request_key)
+);
+CREATE INDEX IF NOT EXISTS idx_request_keys_created ON request_keys(created_at);
+
 -- People who asked to be told when Spine opens: an address and a time, not accounts.
 CREATE TABLE IF NOT EXISTS waitlist (
   email TEXT NOT NULL PRIMARY KEY COLLATE NOCASE,
   created_at TEXT NOT NULL,
   source TEXT
+);
+
+-- Addresses the operator let in before they asked, under SPINE_REGISTRATION=approval (SECURITY.md M-44): not accounts. Spent when an account at the
+-- address is confirmed by its link; removed by the hourly work when until has passed.
+CREATE TABLE IF NOT EXISTS signup_allowances (
+  email TEXT NOT NULL PRIMARY KEY COLLATE NOCASE,
+  created_at TEXT NOT NULL,
+  until TEXT NOT NULL
 );
 
 -- Another account's access to one profile of an owner's vault (SECURITY.md M-49). An invitation holds the profile key sealed under a key that
@@ -635,4 +659,7 @@ CREATE TABLE IF NOT EXISTS family_left (
   organizer_id TEXT NOT NULL,
   left_at TEXT NOT NULL
 );
+${practiceSchema}
+-- A patient's copy's versions, found by the copy (its id is read with no session): after the column, which an older database gains in place.
+CREATE INDEX IF NOT EXISTS idx_backbone_records_copy ON backbone_records(copy_id);
 `;

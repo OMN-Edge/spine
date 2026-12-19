@@ -69,8 +69,10 @@ export function formatCents(minor: number, currency: string, lang: ScreenLanguag
   return new Intl.NumberFormat(LOCALE[lang], { style: 'currency', currency, currencyDisplay: 'narrowSymbol', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(minor / 100);
 }
 
-/** A size: "640 MB", "25 GB", "1.5 GB" ("1,5 GB"): one decimal only where there is one to show. */
+/** A size: "640 MB", "25 GB", "1.5 GB" ("1,5 GB"): one decimal only where there is one to show; nothing is "0 MB", and less than a megabyte is in kB. */
 export function formatBytes(bytes: number, lang: ScreenLanguage): string {
+  if (bytes <= 0) return `${new Intl.NumberFormat(LOCALE[lang]).format(0)} MB`;
+  if (bytes < 1024 ** 2) return `${new Intl.NumberFormat(LOCALE[lang]).format(Math.max(1, Math.round(bytes / 1024)))} kB`;
   const unit = bytes >= 1024 ** 3 ? { size: 1024 ** 3, name: 'GB' } : { size: 1024 ** 2, name: 'MB' };
   const value = bytes >= 1024 ** 3 ? bytes / unit.size : Math.max(1, Math.round(bytes / unit.size));
   return `${new Intl.NumberFormat(LOCALE[lang], { maximumFractionDigits: 1 }).format(value)} ${unit.name}`;

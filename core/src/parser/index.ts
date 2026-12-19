@@ -100,6 +100,21 @@ export function getModelParser(model?: string, thinking = false): Parser {
   return _modelParser;
 }
 
+let _textParser: Parser | null = null;
+
+/**
+ * The file's own text layer and nothing else (PDF.js, on this device; a page with none comes back empty): for a file whose reading is given
+ * already, a visit a clinic sent with its record, which no model is asked about whatever the operator configured. A test's replacement stands in for it.
+ */
+export function getTextParser(): Parser {
+  if (_parserReplaced && _parser) return _parser;
+  if (!_textParser) {
+    const config = loadParserConfig();
+    _textParser = createParser({ ...config, mode: 'text' }, realDeps(config));
+  }
+  return _textParser;
+}
+
 /** Whether the operator has allowed page images to be sent to the model at all. */
 export function aiReadingAllowed(): boolean {
   return loadParserConfig().multimodalEnabled;

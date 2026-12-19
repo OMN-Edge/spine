@@ -10,7 +10,8 @@ import { readsByModel } from '../file-kind.js';
 import { logger } from '../logger.js';
 import { announceUploadLater } from '../chat/notices.js';
 import { startReadingUpload } from './read-upload.js';
-import { aiReadingAllowed, getModelParser, getParser } from '../parser/index.js';
+import { aiReadingAllowed, getModelParser, getParser, getTextParser, type Parser } from '../parser/index.js';
+import { getPageImageDimensions } from './image-size.js';
 import { checkContinuation } from './continuation.js';
 import { groupingCheckFrom, llmConcurrency } from '../config.js';
 import { mapLimit } from '../concurrency.js';
@@ -95,13 +96,16 @@ async function runPipeline(
     // not tried against OCR first. That sends the image off the host, which only the operator's switch allows.
     const isPhoto = sourceFile.mime_type?.startsWith('image/') ?? false;
     const byModel = readsByModel(sourceFile); // a photo, or photos bundled into a PDF
-    if (byModel && !aiReadingAllowed()) {
+    // A visit a clinic sent with its record is read from the record (`clinic-record.ts`): its file is kept as the original and its text, where it has
+    // a layer, is taken for search, but no model is asked about its pages or where one document ends; it is one document, the visit.
+    const given = !!sourceFile.clinic_record;
+    if (byModel && !given && !aiReadingAllowed()) {
       throw new Error('a photo can only be read by the model, and image reading is switched off on this server');
     }
 
     const pageImages = await drawPages(userId, sourceFile, isPhoto, job, options);
-    const parsed = await parsePages(sourceFile, pageImages, byModel, job);
-    const continuations = await findBoundaries(parsed, job);
+    const parsed = given && byModel ? emptyPages(sourceFile, pageImages) : await parsePages(sourceFile, pageImages, given ? getTextParser() : byModel ? getModelParser() : getParser(), job);
+    const continuations = given ? parsed.slice(1).map(() => ({ is_continuation: true, confidence: 1, reasoning: 'one visit, as the clinic sent it' })) : await findBoundaries(parsed, job);
     const { pages, ranges } = await storeUpload(userId, sourceFileId, parsed, continuations, job, options);
 
     modelAnswered(`upload:${sourceFileId}`);
@@ -172,10 +176,9 @@ async function drawPages(userId: string, sourceFile: Upload, isPhoto: boolean, j
  * Step 2: Parse. Which parser runs — the local sidecar, a vision model, or the sidecar with the model for the pages it is bad at — is
  * configuration. Either way: one entry per page image, boxes in that image's pixel space, each with its picture and its text.
  */
-async function parsePages(sourceFile: Upload, pageImages: PageImage[], byModel: boolean, job: JobStatus): Promise<ParsedPage[]> {
+async function parsePages(sourceFile: Upload, pageImages: PageImage[], parser: Parser, job: JobStatus): Promise<ParsedPage[]> {
   job.step = 'parsing';
   job.progress = 20;
-  const parser = byModel ? getModelParser() : getParser();
   const parseResult = await parser.parse({
     sourceFileId: sourceFile.id,
     filePath: sourceFile.file_path,
@@ -187,6 +190,15 @@ async function parsePages(sourceFile: Upload, pageImages: PageImage[], byModel: 
     const imageInfo = imageOf.get(p.page_number);
     if (!imageInfo) throw new Error(`the parser returned page ${p.page_number}, which has no image`);
     return { ...p, image_path: imageInfo.image_path, raw_text: rawTextOf(p.elements) };
+  });
+}
+
+/** A picture's pages for a file whose reading is given: no text to find locally, and no model is asked for it, so they are kept empty. */
+function emptyPages(sourceFile: Upload, pageImages: PageImage[]): ParsedPage[] {
+  void fileStops.ended(sourceFile.id);
+  return pageImages.map(image => {
+    const { width, height } = getPageImageDimensions(image.image_path);
+    return { page_number: image.page_number, elements: [], extraction_source: 'native_text' as const, image_width: width, image_height: height, image_path: image.image_path, raw_text: '' };
   });
 }
 

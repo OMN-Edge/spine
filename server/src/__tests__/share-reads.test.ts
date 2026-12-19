@@ -52,11 +52,11 @@ describe('how much of a share one source may read in an hour', () => {
     expect((await read(b, '10.0.8.1')).statusCode).toBe(200);
   });
 
-  it('forgets a read when its hour has passed', () => {
+  it('forgets a read when its hour has passed', async () => {
     const key = 'bundle:x:10.0.9.1';
     const at = Date.now() + 10_000_000; // after every window the other tests opened, which the walk goes through in the order they began
-    expect(readBudget.take(key, 600, 1000, 1000, at)).toBe(true);
-    expect(readBudget.take(key, 600, 1000, 1000, at + 500)).toBe(false);
-    expect(readBudget.take(key, 600, 1000, 1000, at + 1001)).toBe(true);
+    expect(await readBudget.take(key, 600, 1000, 1000, at)).toBe(true);
+    expect(await readBudget.take(key, 600, 1000, 1000, at + 500)).toBe(false);
+    expect(await readBudget.take(key, 600, 1000, 1000, at + 1001)).toBe(true);
   });
 });

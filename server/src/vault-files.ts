@@ -1,4 +1,5 @@
 import { objects } from './objects/index.js';
+import type { ByteRange } from './objects/types.js';
 
 /**
  * The ciphertext of the vault's objects, one object each under `vault/<user>/<id>` in the object store (`objects/`: files, or a bucket).
@@ -17,7 +18,7 @@ export const writeObject = (userId: string, id: string, bytes: Buffer): Promise<
 export const readObject = (userId: string, id: string): Promise<Buffer | null> => objects().get(keyOf(userId, id));
 
 /** The object as a stream with its size, for a read that does not hold it whole (S-58). */
-export const streamObject = (userId: string, id: string) => objects().stream(keyOf(userId, id));
+export const streamObject = (userId: string, id: string, range?: ByteRange) => objects().stream(keyOf(userId, id), range);
 
 export const removeObject = (userId: string, id: string): Promise<void> => objects().remove(keyOf(userId, id));
 

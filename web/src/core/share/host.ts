@@ -107,7 +107,7 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
       const sendRecords = async () => {
         arrived = true;
         await call('PUT', at, {
-          headers: { 'content-type': 'application/octet-stream', 'x-spine-expires': new Date(link.expires_at).toISOString(), 'x-spine-approval': link.require_approval ? '1' : '0', ...(deps.profileId ? { 'x-spine-profile': deps.profileId } : {}), 'x-spine-keep-images': '1', 'x-spine-pass-check': passCheck, ...(newKey ? { 'x-spine-new-key': '1' } : {}) },
+          headers: { 'content-type': 'application/octet-stream', 'x-spine-expires': new Date(link.expires_at).toISOString(), ...(link.opens_at ? { 'x-spine-opens': new Date(link.opens_at).toISOString() } : {}), 'x-spine-approval': link.require_approval ? '1' : '0', ...(deps.profileId ? { 'x-spine-profile': deps.profileId } : {}), 'x-spine-keep-images': '1', 'x-spine-pass-check': passCheck, ...(newKey ? { 'x-spine-new-key': '1' } : {}) },
           body: sealed as BodyInit,
         }).catch(err => { arrived = !(err.status < 500); throw err; });
       };

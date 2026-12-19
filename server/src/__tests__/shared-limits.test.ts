@@ -3,7 +3,8 @@ import Fastify from 'fastify';
 import fastifyRateLimit from '@fastify/rate-limit';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { windowLimiter } from '../rate-limit.js';
+import { windowCounter, windowLimiter } from '../rate-limit.js';
+import { makeReadBudget } from '../read-budget.js';
 import { limitsWhere, SharedRateLimitStore } from '../limits.js';
 import { buildTestApp } from './helpers/app.js';
 
@@ -38,6 +39,33 @@ describe('limits that are counted in the database (SPINE_LIMITS=store)', () => {
     expect(await codes(first, 'source', 2)).toEqual([0, 0]);
     expect(await codes(second, 'source', 2)).toEqual([0, 429]); // the third request of the window, whichever instance it reaches
     expect(await codes(first, 'source', 1)).toEqual([429]);
+  });
+
+  it('count what a route counts itself (an inbox, a session, an upload) for every instance, which in the process each instance would count alone', async () => {
+    const first = windowCounter('shared-route');
+    const second = windowCounter('shared-route');
+    const limit = { max: 3, windowMs: 60_000 };
+    expect([await first.over('inbox-1', limit), await first.over('inbox-1', limit)]).toEqual([false, false]);
+    expect([await second.over('inbox-1', limit), await second.over('inbox-1', limit)]).toEqual([false, true]); // the third of the window, whichever instance it reaches
+    expect(await second.over('inbox-2', limit)).toBe(false); // another key
+    // In the process, which is where a single machine keeps its limits, two instances' counts are their own.
+    process.env.SPINE_LIMITS = 'memory';
+    try {
+      const a = windowCounter('shared-route-m');
+      const b = windowCounter('shared-route-m');
+      expect([await a.over('k', limit), await a.over('k', limit), await b.over('k', limit), await b.over('k', limit)]).toEqual([false, false, false, false]);
+    } finally { process.env.SPINE_LIMITS = 'store'; }
+  });
+
+  it('count a budget of bytes for every instance, in kilobytes', async () => {
+    const first = makeReadBudget('shared-bytes');
+    const second = makeReadBudget('shared-bytes');
+    const limit = 1_000_000;
+    expect(await first.take('backbone:x', 600_000, limit, 60_000)).toBe(true);
+    expect(await second.take('backbone:x', 600_000, limit, 60_000)).toBe(false); // the instance that has not read it counts what the other did
+    expect(await second.take('backbone:y', 600_000, limit, 60_000)).toBe(true);
+    // The window's row is in the database, in kilobytes.
+    expect(await getAccountsStore().maintenance.hitWindow('shared-bytes', 'backbone:y', 60_000, Date.now(), 0)).toBe(Math.ceil(600_000 / 1024));
   });
 
   it('keep a limiter, and a source, apart from the others', async () => {

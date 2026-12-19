@@ -1,16 +1,20 @@
 import type { UserRepository, InvitationRepository, EnrolmentRepository, CookieSessionRepository, SessionRepository, UsageRepository } from './types/identity.js';
-import type { BillingRepository, MetricsRepository, OperatorSettingsRepository, CatalogRepository, WaitlistRepository } from './types/billing.js';
+import type { BillingRepository, MetricsRepository, OperatorSettingsRepository, CatalogRepository, WaitlistRepository, SignupAllowanceRepository } from './types/billing.js';
 import type { FamilyRepository, ReminderDateRepository, DelegationRepository } from './types/people.js';
 import type { StaffRepository, SupportRepository } from './types/operator.js';
 import type { PlanStateRepository } from './types/plans.js';
+import type { AppRepository, InboxRepository, PracticeRepository } from './types/practices.js';
+import type { BackboneRepository } from './types/backbone.js';
 import type { VaultRepository, SharedRepository } from './types/sealed.js';
-import type { SourceFileRepository, PageRepository, DocumentRepository, ExtractedFieldRepository, MeasurementRepository, DoctorRepository, MatchDecisionRepository, Change, ChangeLog, FileRegistryRepository, TagRepository, ShareLinkRepository, TermTranslationRepository, TranslationRepository, EmbeddingRepository, RegroupPlanRepository, ReminderRepository, EmergencyRepository, GuideRepository, ConversationRepository, EpisodeRepository, LinkRepository } from './types/records.js';
+import type { SourceFileRepository, PageRepository, DocumentRepository, ExtractedFieldRepository, MeasurementRepository, DoctorRepository, MatchDecisionRepository, Change, ChangeLog, FileRegistryRepository, TagRepository, ShareLinkRepository, TermTranslationRepository, TranslationRepository, EmbeddingRepository, RegroupPlanRepository, ExportRestoreRepository, ReminderRepository, EmergencyRepository, GuideRepository, ImportReportRepository, KeptFileRepository, ConversationRepository, EpisodeRepository, LinkRepository } from './types/records.js';
 
 export * from './types/identity.js';
 export * from './types/billing.js';
 export * from './types/people.js';
 export * from './types/operator.js';
 export * from './types/plans.js';
+export * from './types/practices.js';
+export * from './types/backbone.js';
 export * from './types/sealed.js';
 export * from './types/records.js';
 
@@ -37,7 +41,7 @@ export * from './types/records.js';
  * interface would weld it to `better-sqlite3`. The SQLite adapter returns
  * already-resolved values, which costs a microtask per call.
  *
- * Ten exceptions to the user-scoping rule, each named here so that an eleventh
+ * Thirteen exceptions to the user-scoping rule, each named here so that a fourteenth
  * has to be argued for:
  *
  *  1. `shareLinks.findLive`, `shareLinks.createRequest` and `documents.listForShare` — scoped by the *link's* owner, resolved from
@@ -61,11 +65,21 @@ export * from './types/records.js';
  *     a webhook names the provider's own ids, which the server recorded when it first heard of them, and the count of founding prices is of
  *     all accounts. Nothing here answers more than a plan. Spine's own copy of the plans likewise: `plans.list`/`count`/`foundingTaken` (the hourly
  *     mails, the founding places left) are across all accounts, and answer a plan, never a record.
- *  9. `metrics.*`, `waitlist.*`, `settings.*` and `catalog.*` — counts a day under a name, addresses of people who are not accounts, the few settings
+ *  9. `metrics.*`, `waitlist.*`, `allowances.*`, `settings.*` and `catalog.*` — counts a day under a name, addresses of people who are not accounts (or not yet), the few settings
  *     the operator changes from the admin page (targets, budgets), and the products and prices the operator sells: none of them belongs to a user.
  * 10. `staff.*` and the desk's side of `support.*` (`request`, `deskList`, `deskOf`, `addFromSupport`, `close`, `reopen`, `counts`, `withAccess`, `prune`) — the operator's side
  *     (SECURITY.md **M-57**, **M-58**): who holds which job, the operator's log, the support key, and the requests the people who answer see. The routes
- *     reach them only after the job is checked on the server, and what they answer of a request is its sealed bytes and its times.
+ *     reach them only after the job is checked on the server, and what they answer of a request is its sealed bytes and its times. The review of doctors'
+ *     practices is the same side (SECURITY.md **M-60**): `practices.waiting`, `decide`, `declineAsFraud`, `frauds`, `forgetFraud`, `trail` and
+ *     `certificateHeld`, reached only after the support job is checked.
+ * 11. `practices.bySlug` and `ofUsers` — a practice's profile is public on purpose (docs/doctors.md), read by its random address or by the accounts a
+ *     caller is connected with; `seenBefore(callerId, …)` is scoped by the caller and answers other accounts' register entries to the support job only.
+ * 12. `apps.byId`, `apps.takeCode` and `apps.grantById` — an app sends a person to Spine by its public id, exchanges a one-time code it holds, and asks
+ *     who signed in with a token that names the grant, before there is an acting user; `apps.waiting`, `opened`, `decide` and `close` are the operator's
+ *     side (support), as in 10.
+ * 13. `backbone.session` (a session's token, before there is an acting user) and the backbone's methods that name only a clinic (`keysOf`, `members`,
+ *     `invite`, `giveKey`, `remove`, `rotate`, `putRecord`, `files`, `records`, `record`, `log`, `logOf`, `deleteClinic`): the routes reach them only after
+ *     `memberOf(acting account, clinic)` found an active member with the role the step needs (`server/src/routes/backbone.ts`).
  */
 /**
  * What the server keeps: accounts, sessions, the vault's sealed objects and the sealed copies of shares (SECURITY.md **M-37**). It is a
@@ -87,6 +101,8 @@ export interface AccountsStore {
   plans: PlanStateRepository;
   metrics: MetricsRepository;
   waitlist: WaitlistRepository;
+  /** Addresses let in before they ask, under `approval` (**M-44**). */
+  allowances: SignupAllowanceRepository;
   settings: OperatorSettingsRepository;
   catalog: CatalogRepository;
   delegations: DelegationRepository;
@@ -94,6 +110,14 @@ export interface AccountsStore {
   reminderDates: ReminderDateRepository;
   staff: StaffRepository;
   support: SupportRepository;
+  /** Doctors on Spine: practices, the patients connected with them, the shares addressed to them and the sealed conversations (`types/practices.ts`). */
+  practices: PracticeRepository;
+  /** A clinic's software a patient connected: inboxes, sealed deliveries and replies (`types/practices.ts`). */
+  inboxes: InboxRepository;
+  /** Clinic apps registered with Spine, what people allowed them, and the codes of "Sign in with Spine" (`types/practices.ts`). */
+  apps: AppRepository;
+  /** The clinic backbone: clinics, members and their sealed keys, sealed records and the access log (`types/backbone.ts`). */
+  backbone: BackboneRepository;
 
   /**
    * Ingestion writes a document, its tags and its fields together; a partial
@@ -158,6 +182,9 @@ export interface RecordsStore {
   conversations: ConversationRepository;
   regroupPlans: RegroupPlanRepository;
   guide: GuideRepository;
+  importReports: ImportReportRepository;
+  exportRestores: ExportRestoreRepository;
+  keptFiles: KeptFileRepository;
   emergency: EmergencyRepository;
   reminders: ReminderRepository;
   matchDecisions: MatchDecisionRepository;
@@ -174,6 +201,9 @@ export interface RecordsStore {
 export interface Store extends AccountsStore, RecordsStore {
   transaction<T>(fn: (tx: Store) => Promise<T>): Promise<T>;
 }
+
+/** What `claimRequest` found of a key: new (go on), its first answer, still being made, or made with something else. */
+export type RequestClaim = { state: 'new' } | { state: 'done'; status: number; answer: string } | { state: 'busy' } | { state: 'mismatch' };
 
 export interface MaintenanceRepository {
   /**
@@ -200,11 +230,25 @@ export interface MaintenanceRepository {
   /**
    * One more request in a limiter's fixed window, as the count in that window, which starts at the first and ends `windowMs` later (a request after the end
    * starts the next at 1). One statement, so any number of instances count into the same window and none lose a request to another: the limits of the
-   * server hold across instances, not per instance (`SPINE_LIMITS=store`). `name` is the limiter's, `subject` what it counts (an address, an account).
+   * server hold across instances, not per instance (`SPINE_LIMITS=store`). `name` is the limiter's, `subject` what it counts (an address, an account). `by` is how
+   * much one call adds (one request; for a budget, so many kilobytes).
    */
-  hitWindow(name: string, subject: string, windowMs: number, now: number): Promise<number>;
+  hitWindow(name: string, subject: string, windowMs: number, now: number, by?: number): Promise<number>;
   /** Removes the windows that have ended, so a limiter's rows do not outlast the hour they count; returns how many. */
   pruneWindows(now: number): Promise<number>;
+  /**
+   * A request an app may send again with the same key (`Idempotency-Key`): taken for this caller (`scope`) when the key is new, or when its earlier
+   * request ended without an answer before `abandonedBefore`, or was made before `expiredBefore` (a day); otherwise what the first made of it: its
+   * answer, `busy` while it is still being made, or `mismatch` when it was made with something else (another body). One statement takes it, so two
+   * instances never both make it.
+   */
+  claimRequest(scope: string, key: string, bodyHash: string, now: string, abandonedBefore: string, expiredBefore: string): Promise<RequestClaim>;
+  /** Keeps the answer to a request taken with `claimRequest`, for the same key sent again. */
+  answerRequest(scope: string, key: string, status: number, answer: string): Promise<void>;
+  /** Lets go of a request taken with `claimRequest` that gave no answer to keep (it failed), so the same key can be sent again. */
+  releaseRequest(scope: string, key: string): Promise<void>;
+  /** Removes the requests made before `before` (a day ago), answered or not; returns how many. */
+  pruneRequests(before: string): Promise<number>;
   /** Removes, for every account, the ids kept so a question, a translation or a page is counted once (`usage.see`) that were written before `before`: the two days the privacy notice gives them, also for an account that never asks again. Returns how many. */
   pruneSeen(before: string): Promise<number>;
   /** Removes, for every account, the invitations to a person's records that were used (the grant made from one holds what it carried) or whose week ended before `now`. Returns how many. */

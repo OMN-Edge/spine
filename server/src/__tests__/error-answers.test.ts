@@ -44,11 +44,11 @@ describe('what a request that threw answers', () => {
     expect(res.json().code).toMatch(/^FST_/);
   });
 
-  it('a route past its rate limit answers 429 with { error }, as the per-key limiters do', async () => {
+  it('a route past its rate limit answers 429 with { error, code: rate_limited }, which a clinic’s app tells from a full inbox', async () => {
     expect((await app.inject({ method: 'GET', url: '/limited' })).statusCode).toBe(200);
     const res = await app.inject({ method: 'GET', url: '/limited' });
     expect(res.statusCode).toBe(429);
-    expect(res.json()).toEqual({ error: 'too many requests, try again later' });
+    expect(res.json()).toEqual({ error: 'too many requests, try again later', code: 'rate_limited' });
     expect(res.headers['retry-after']).toBeDefined();
   });
 });

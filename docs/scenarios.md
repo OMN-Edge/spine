@@ -119,6 +119,7 @@ Only where the operator has opened registration (it needs a mail provider). A pe
 - Under `SPINE_REGISTRATION=approval` (a self-hosted instance open to the public, or a sandbox) the same screens say Ask for an account, the third names the step in between (the request is approved and the person is written to), and the link's page says the request waits for approval and offers no sign-in. No screen says how long approval takes. With no mailer nothing is sent, and the third screen says only that the request is in and can be used once the administrator has approved it.
 
 - Until the link is used the account cannot sign in, and it gets no session.
+- An address the operator allowed before it asked (`allow-signup`, with a mailer) is answered as any other on the sign-up page; when its link is used the account is ready and the page offers the sign-in, with no approval step in between.
 - The link works once, expires, and is carried in the part of the address the server never sees. Asking for another link replaces the old one.
 - A taken address, an unknown one and a verified one all get the same answer, so the form cannot be used to find out who has an account, and nothing is mailed for an address that already has an account.
 - A weak password (under 12 characters, or a common word or pattern) is refused on the device, before anything is sent; a bad address creates nothing.
@@ -128,7 +129,7 @@ Only where the operator has opened registration (it needs a mail provider). A pe
 - With registration closed there is no sign-up route at all.
 - Requests are rate limited per address and per source, so the form cannot flood an inbox.
 
-Status: auto (`accounts`, `approval`, `vault`, `web/src/crypto`, `web/src/e2e/vault.e2e.test.ts`, `web/src/pages/getting-in.test.tsx`, `auth-errors`).
+Status: auto (`accounts`, `approval`, `signup-allowances`, `vault`, `web/src/crypto`, `web/src/e2e/vault.e2e.test.ts`, `web/src/pages/getting-in.test.tsx`, `auth-errors`).
 
 ### 1.5 Change my password
 On the Account page, with the current password and the new one twice.
@@ -241,13 +242,14 @@ When a drop or a zip becomes two files or more, one block above the rows says wh
 A zip goes in the same Upload box. What it is, is told by what is inside, not by its name.
 
 - A zip with a Spine `manifest.json` (an export, see 9.5) is **restored**: the files come back with their pages, grouping, hidden pages, details, results, doctors, tags and notes, **without the AI** and without sending anything anywhere. Page images are made again, so a big archive takes a while and each file shows as reading until done.
-- Any other zip is a folder of files: each PDF, Word document and text file in it (and each photo, where image reading is switched on) is added as if sent alone and read the usual way, up to 500 files. Hidden files and `__MACOSX` are left out without a word; any other kind of file is skipped and named. A Word document sent on its own is added as one document (converted to a PDF); an Excel or PowerPoint file, which is also a zip, is refused and named.
+- Any other zip is a folder of files, its names as they were typed (Romanian letters too, from a zip made on a Mac): each PDF, Word document and text file in it (and each photo, where image reading is switched on) is added as if sent alone and read the usual way, up to 500 files. Hidden files and `__MACOSX` are left out without a word; any other kind of file is skipped and named. A Word document sent on its own is added as one document (converted to a PDF); an Excel or PowerPoint file, which is also a zip, is refused and named.
 - Any other zip's files are all kept and saved, encrypted, to the vault first, and only then read. While they are being kept and sent, a bar says "Keep Spine open: your 56 files are being saved, encrypted, to your vault", and the screen is held awake; switching to another app or closing the page then stops it. Once saved it says so, and the page can be closed: the files are read the next time Spine is open, on any of the person's devices, each picked up where it stopped. With Spine open on two devices one reads a waiting upload and the other leaves it ("being read on another device"), so it is read and paid for once.
-- The page says what the zip was and how many files were added, restored, already there or skipped.
+- The page says what the zip was and how many files were added, restored, already there or skipped, a success too, and keeps saying it (after a reload, and on another device) until the owner ticks "Seen: take this away". Where files or documents were left out or need a look, it opens to the list: each file already in the archive, each skipped with why, each whose restore failed, and each file or document the zip holds twice, which is left out and marked for the owner to check ("Check that nothing is missing"). A zip refused as a whole (not a zip, empty, a damaged or newer export) is kept the same way.
 - Duplicates are recognised: a file already held (same checksum) is skipped, and so is a document whose text matches one already held, even if its file was cut differently (a single exported document). If one file holds both documents already there and new ones, the new ones are restored and the others are kept out of sight (their pages hidden) rather than appearing twice.
 - A manifest that is damaged, or from a newer version, is refused with that reason; one that does not fit its file leaves nothing behind and the upload shows as failed.
+- A file whose restore failed (the plan's pages full, the app closed while it ran, a file that does not fit what the export says) keeps what the export said of it until it is restored. Its row says "Could not be restored" and offers **Restore again**, which restores it from that, without the AI and without the zip, with its notes, tags, links and episode; the report's line for it says so and turns to restored once it is. Adding the same zip again restores it too, into the same upload, instead of calling it already in the archive.
 
-Status: auto (`archive`, `work-claims`; `batch` for the counts of the block, `KeepOpen` for when the bar says the files are saved).
+Status: auto (`archive`, `work-claims`; `batch` for the counts of the block, `KeepOpen` for when the bar says the files are saved, `ImportReports` for the report kept until it is ticked; `archive`'s "a restore that fails, run again" and `UploadRow` for Restore again).
 
 ### 2.3 A photo of a paper report
 The owner photographs a letter and uploads the picture.
@@ -783,8 +785,11 @@ Status: stated in [ARCHITECTURE.md](../ARCHITECTURE.md#egress-what-leaves-the-ho
 
 ### 9.5 Take a copy of everything, or of one document
 - **Export one document** ("Export for Spine (ZIP)", under the document on its page): a zip with only that document's pages (cut out of the file it was scanned with, so the others do not come along; pages the owner hid are left out) and a manifest of what was read from it.
-- **Export everything** (Account page, under "Take everything with you"): every finished upload as it is, with grouping, hidden pages, details, results, doctors, tags, notes and what was reviewed.
-- Neither holds share links (a link is access someone was given, and its key is not kept), translations (they are made again), the owner's id, server paths or page images.
+- **Export everything** (Account page, under "Take everything with you"): every upload of the person whose records are open, as it is, with its name and the day it was uploaded, grouping, hidden pages, details, results, doctors, tags, notes, what was reviewed, how documents are linked and the episodes in each state (confirmed, suggested, turned down). An upload whose grouping waits for a check is restored still waiting, nothing read from it until the check; one not read yet (waiting for the reading service, or failed) is carried as its file and read again when restored. An export asked for while an import is still being restored waits for it, so what was restored goes with its pages.
+- The whole archive also carries its translations, so a restored document is not translated again, and says whose records it is: restored into another person's records, the Upload page says whose it is and whose are open, and adds nothing until the person presses "Add it to … records anyway".
+- Into records that already hold some of it, what is there is kept as it is ("Your copies of those were kept as they are"): a document already there takes the place of the exported one, so its links to the new documents come along; an episode of the export that meets one of yours comes back as a suggestion with its title, and yours are not changed; the new documents are then compared with yours to find how they connect, which uses AI, and the page says so.
+- Restored, the uploads are listed in the same order with the same names and dates. A suggested episode may be suggested again differently once more documents are read (the app's suggestions follow the links); a confirmed or turned-down one stays as it was.
+- Neither holds share links (a link is access someone was given, and its key is not kept), conversations with the assistant, follow-up reminders, the emergency card, the large scans a clinic sent that are kept beside a visit, the other people of the account (each is exported from their own records), the owner's id, server paths or page images.
 - Restoring is 2.2b; the same zip restored twice adds nothing the second time.
 - It is the owner's own data on their own session; another account cannot export it (404).
 
@@ -1362,6 +1367,233 @@ Status: auto (`staff`: two-step sign-in required, a job's pages to that job alon
 The one who answers can ask from the desk (which asks them first); the person gets a card from them by name and, on "Allow for 24 hours", their device makes a day's share of the open person's records sealed to that one person, who opens it from the desk in a new tab. It ends at the hour, on Stop, when the request is closed or deleted, and when that person no longer has the support job.
 
 Status: auto (`support`: only the person's own share recorded, ended at once when the request is closed).
+
+## 20. Doctors on Spine
+
+### 20.1 Opening a practice
+A dentist opens `/practice`, writes who they are, gives a photo of their membership certificate and their CMSR number, writes their profile, and waits for a person; once open, they print the sign for the desk. A physician gives the certificate and the address the QR code on it opens.
+
+- No register entry without the certificate; the certificate is a PDF or a photo by its bytes, never shown to patients, and opened by the support job only as a file.
+- Every practice waits, a dentist whose number the register answers under their name too; the register is asked once and its answer, and whether the name is the same, is shown on Practices. Someone with the support job opens, declines with a reason, or declines as a fraud; the doctor is mailed, and each is in the operator's log.
+- Another account with the same number or certificate is flagged on Practices, whether it is open, waiting, declined, deleted or a fraud.
+- A fraud's connections end (and cannot be reopened by the patient), and its certificate, email and profile are kept after its account is deleted, until someone with the support job deletes them.
+- A new name or certificate sends an open practice back to a person.
+- The profile is public only while the practice is open, and shows the number as stated by the doctor with a link to the register.
+- The doctor ticks the languages they speak from a list and picks when they answer from ready sentences (or writes it in their own words); a patient reads both in the language of their own screens, and a profile written before, or the doctor's own words, as written.
+- On the patients' page and on the sign, "Show the code" puts the code alone on the whole screen, white in both themes with the screen kept on, for a doctor who holds a phone out; the profile's address is copied or, on a phone, shared.
+- A conversation between a patient and a doctor is drawn from the same parts as the one with support (the other side's card, the bubble, the field), and the panel names the open page ("Looking at") only where the assistant is, never under a doctor's name.
+
+Status: auto (`server/src/__tests__/practices.test.ts` on SQLite, Postgres, the accounts-only store and the browser's SQLite; `core/src/__tests__/practice-store.test.ts`; `server/src/__tests__/practice-register.test.ts` reads the register's answer). Screens: `web/src/practice-words.test.ts` (languages and answering in the reader's language), `components/practice/CodeScreen.test.tsx` (the code on the whole screen), `components/chats.test.tsx` (the conversations' shared parts, chat-kit's), `components/ChatPanel.test.ts` (where the open page is named), `pages/public-pages.test.tsx` (the pages for doctors and for developers show the sign, the choices, a conversation and what a patient ticks).
+
+### 20.2 Connecting with a doctor
+A patient scans the code on the doctor's sign, checks the profile and chooses what the doctor may see: nothing, today's visit, or documents they choose.
+
+- A practice cannot connect with itself, and no doctor can connect with a patient.
+- A code whose key characters are not the practice's key says not to connect, and the button does not work.
+- Today's visit is a link of everything for two hours, addressed to the doctor alone and said in the conversation; it lets the doctor ask Spine's assistant about it unless the patient takes that tick off.
+
+Status: auto for the server's part (`practices.test.ts`) and the sealing (`web/src/crypto/practice.test.ts`).
+
+### 20.3 A doctor asks to connect after a link
+A doctor signed in to an open practice opens a link a patient sent, and the page offers to ask the patient to connect, with a note.
+
+- One ask for each link; the patient is mailed with no name in the mail; the doctor sees it waiting whatever the answer.
+- "Do not let them ask again" keeps that practice's later asks from being shown.
+
+Status: auto for the server's part (`practices.test.ts`).
+
+### 20.4 Writing to each other, and sharing what was asked
+Patient and doctor write in a conversation sealed between their accounts. The doctor asks to see something; the patient's device offers documents whose words match, the patient ticks them and chooses how long, and the doctor opens them from the conversation or the list of patients.
+
+- Each side pins the other's key, and a different key later opens nothing and is said.
+- Fifty messages a day for each side; ending the connection stops writing and the links listed to the doctor.
+
+Status: auto for the server's part and the sealing (`practices.test.ts`, `practice.test.ts`).
+
+### 20.5 A clinic's app, signed in to with Spine, sends a visit
+Someone registers a clinic's app at `/clinic-apps`; a person with the support job opens it under Support, Clinic apps. A patient presses "Sign in with Spine" in the app, ticks on the consent page what it may have, and goes back to it; after a visit the app sends the documents.
+
+- An app waits for a person before anyone can sign in to it, and a change sends it back; the consent page shows it only for a return address it registered, and sends the person back only there.
+- PKCE is needed of every app, and the secret of one that has it; a code is good once, for two minutes, and not for a person who ended what they allowed. The ID token checks with the published key; each app has its own identifier for the person.
+- What the device seals (name and date of birth, the health summary, the inbox) opens only with the app's key; the app's signing key is pinned when the person allows it, so a delivery signed by any other is refused from the first.
+- Ending it under Account ends the app's inbox; deleting the account that registered the app ends every inbox made for it.
+
+Status: auto for the server's part, played from docs/integrations.md (`server/src/__tests__/apps.test.ts`, `inboxes.test.ts`; the store on SQLite and Postgres in `core/src/__tests__/practice-store.test.ts`), for both sides of the sealing (`web/src/crypto/inbox.test.ts`) and for reading the app's request (`web/src/app-requests.test.ts`).
+
+### 20.5b A clinic's app sends a visit's record with its files, or alone
+The app knows what the visit was (the diagnosis, the treatment, the doctor, a result) and sends it as a `record` beside a file, or a record with no file (docs/integrations.md, step 4).
+
+- A file with a record is one document, read from the record: its title, date, clinic, doctors, fields, results, follow-ups and tags are the ones sent; the file is kept as the original and its text layer for search, and no model reads its pages or looks for where a document ends, even where the operator has not allowed pictures to be read.
+- The record's free text (`text`) is the one part a model reads; what it finds is added where the record said nothing, and never over a value the record gave. A model that cannot use it leaves the record as it is, which is a reading already; a record with no text costs no model call.
+- A record alone is written out as text pages on the patient's device, so the visit has an original to look at, share and print, and is then read the same way. "Read again" reads such a document from its record again.
+- A record with a key not in the guide, or a value not in its form (a date that is not a day, a type Spine does not know, a list too long), keeps the whole visit out, and the patient is told it was not taken in. Every value is kept and shown as text.
+- A file sent with no record is read as any upload is (20.5). The guide asks an app to attach a record only to a file its own software made from the same data, and to send anything else (a report from elsewhere, a referral) without one.
+- The document says "Sent by" with the app's reviewed name, on the owner's page and in a share's copy, and a summary the clinic wrote carries no AI label. The visit's clinic, where a record names none, is that name, never what the envelope calls itself.
+- A file already in the records is left as it was, and the notice says so; a file the device's core refused is counted in the notice; a visit of more than twenty files and records takes the first twenty and says how many more were not taken in. A refusal of the whole request (no room on the plan) leaves the delivery for the next round.
+- The owner splitting such a document: the part holding the file's first page keeps the record; a part split off is read from its pages. No stamp of such a file is sent to a model.
+- An export and a restore keep the record, who sent it and whose summary it is.
+
+Status: auto (`core/src/__tests__/clinic-record.test.ts`: the record checked, its strings made safe, written out as text, the clinic's values standing over the model's; `server/src/__tests__/visit-record.test.ts`: a record read with no model call, its text alone read and added, the record kept when the model fails, a record alone made into pages, a record that does not check refused, a picture with a record taken where pictures are not read, the ordinary upload keeping no record; `web/src/crypto/inbox.test.ts`: a visit with records opened, the visit's title, date and clinic filling what a record leaves out, a record not in the guide's form keeping the visit out).
+
+### 20.5c A clinic's app sends a large file with a visit
+A cabinet keeps a CBCT or another file too large for a delivery and sends it as a study (docs/integrations.md, "A large file in a visit").
+
+- The app starts a study with the inbox's token, seals the file in chunks of 4 MiB, sends the sealed bytes in pieces (from the staff's browser straight to Spine on a disk, to the bucket's own session on a bucket), finishes it, and names it in a visit's `studies` with the key that opens it. Spine sees the size, never the content.
+- The patient's device records the offer, sealed in the vault, and takes the visit out of the inbox. On the Upload page the person sees the file's name, its size, who sent it and that it will use their storage; they take it in or decline it. A study not taken in thirty days, one not finished in a day, one whose inbox the patient ended and all of an account's when it is deleted are removed, bytes and rows.
+- Taking it in reads the sealed study a chunk at a time, opens each chunk in its place, and saves the file to the vault in pieces of 16 MiB without holding more than a piece and a chunk or two; a reload goes on from the pieces saved. A study that is not what the visit said (another inbox's or study's, a size, a chunk that does not open, a hash that is not the one named) is not kept.
+- A kept file is downloaded from the same page: through the save dialog where the browser has one, in any size; elsewhere gathered into one download up to 256 MiB, and above that the page says a computer's Chrome or Edge is needed. No model reads a kept file, and nothing sends it anywhere or puts it in a share; it is not part of an export.
+- A scan sent in scan-kit's packed form can also be looked at there ("Look at the scan"): it opens over the page at its middle image, drawn as the clinic saved it, and the slider, the two buttons or the arrow keys move through the images; only the pieces that hold the image shown and the few after it are read from the vault. Its slices may be stored uncompressed or compressed (deflated, JPEG Lossless, JPEG 2000, JPEG-LS, RLE Lossless, 8-bit JPEG baseline: check:clinic-app sends one in RLE Lossless). It shows and does nothing else, and says it is not a tool for diagnosis. A scan it cannot open says so and can still be downloaded; a file in any other form has no such button.
+- An inbox holds at most five studies waiting, a patient's inboxes 8 GiB together, and a study at most 2 GiB of content; past them the app is told `full` or `too_big`.
+
+Status: auto (`server/src/__tests__/inbox-studies.test.ts`: the pieces, resume, the limits, a retried start, expiry and the sweep, the ending of an inbox and the deletion of an account; `kept-files.test.ts`: the device's pieces, the offer and its acceptance; `web/src/study-take.test.ts`: a chunk at a time, the memory held, resume, every refusal; `kept-download.test.ts`; `kept-scan.test.ts`: which files open, the pieces read for an image; `kept-files-card.test.tsx`: the button and the dialog; `check:clinic-app`: a 40 MB scan through a real Chrome, byte for byte, then looked at and moved through with the keys).
+
+### 20.6 A link for an appointment, made when it is booked
+The patient books in the clinic's app; the app sends them to Spine with the appointment's time and the clinic it is at; they give the link and go back.
+
+- The page names the clinic as Spine has it and says when it will be able to open the records.
+- The link opens two hours before the appointment and ends two hours after; before then every reader route gives nothing and the reader's page says when it opens.
+- Its address is sealed to the clinic's drop box, so the app's server stores it sealed and the people who may review the clinic's deposits open it; that goes back to the app sealed from the app's inbox, after the `#`; a no goes back the same way.
+- A clinic that is not the app's, or whose drop box takes nothing now, is refused before the page asks anything, and the app is told which.
+- Only for an app the person allowed to ask for links, and only with the records its visits go to open.
+
+Status: auto for the server's part (`server/src/__tests__/shared.test.ts`, `share.test.ts`, the clinic's key in `patient-deposits.test.ts`), the window and the answer's address (`web/src/app-requests.test.ts`), the sealing (`web/src/crypto/inbox.test.ts`), and the whole of it in a browser (`check:clinic-app`: the reviewer's key opens the address, the app's does not).
+
+### 20.6b The app learns what happened, and the patient sees what it did
+The patient's device takes in a visit the app sent; later the patient stops its visits, then ends what they allowed; another patient deletes their account. The app asks Spine every few minutes what happened; the patient opens "What it did" under the app on Account.
+
+- The app reads, by the patient's `sub`, that the visit was taken in (by the id it was given when it sent it), that the inbox was disconnected, that it was ended, and that the other account is gone; nothing it did not need, and never what was sent.
+- Spine answers and never calls the app. The app proves itself with an assertion signed by its own key, each good once; another key, another route, a long one or one used before gets nothing, and so does a closed app.
+- The patient reads when the app was allowed, signed them in and sent them something, and when they stopped or ended it; nobody else reads it.
+- A deleted account leaves only an "ended" for each app, without the account, for thirty days; everything goes after a year.
+
+Status: auto (`server/src/__tests__/app-events.test.ts`).
+
+### 20.6c The patient lets an app send their history after the first day
+A cabinet the patient starts visiting later wants to send their file. Under Account, at the app, the patient presses "Allow it to send my history now".
+
+- It opens the larger limits for the same hours as an inbox's first day, once: not while one is open, and not within a day of one beginning (the card says when it may be allowed again); only the patient's own session on their own connection opens it, and an ended connection has none.
+- The app's feed says when it was opened and until when (`history_window`); the patient's list under "What it did" says they allowed it.
+- While it is open the inbox takes the operator's history limits and after it the usual ones; an inbox from before the column has only its first hours.
+
+Status: auto (`server/src/__tests__/history-window.test.ts`, `web/src/components/history-line.test.tsx`, `core/src/__tests__/delivery-columns.test.ts`).
+
+### 20.6d A patient sends the clinic a file from its app, and a person of the clinic decides
+A patient of a dental clinic's app has a scan on their phone and sends it to the clinic from the app. They signed in to the app with an email code and have no Spine account. It waits for a person of the clinic, who accepts it into the patient's file or rejects it.
+
+- The app's server opens a drop-box session for the clinic, proving itself with its own key, and hands it to the patient's browser; Spine is told no patient and no account. The browser sends the file sealed under a key of its own, and the key, name and type (and the app's id for the patient) sealed to the clinic's drop box, so Spine reads nothing of it. It goes in resumable pieces like a large record and waits, not in any file.
+- A reviewer (the owner, and by default admins and doctors) lists what waits with its size, opens the header with the drop box's key (and learns whose it is from it), and may read the file on purpose. **Accept** files it into a care file as a small record the reviewer's device sealed (no bytes are read or moved, so a gigabyte file is as light as a small one), and above the clinic's limit (100 MB unless set) needs the size said back; **reject** deletes the bytes. One deposit at a time; of two decisions at once one has it; the care file's write rules apply.
+- A reviewer who leaves, or a role taken off, takes its keys of the drop box and it takes no new deposit until a new version is made. What nobody reviews in 30 days is removed with its bytes, as is an upload not finished in its day.
+- The clinic's log says who made (`patient`), read, accepted, rejected or let expire each deposit, never what was in it; nothing of it is in a patient's Spine or the app's feed: the app tells its patient.
+- A drop-box session does nothing but this, for its one clinic: none of a clinic's people's routes open to it, and the people's sessions open none of its own; another clinic answers it `404`; only the clinic's own app's server opens one, each proof once. An app that is no longer open stops new deposits and ends the uploads on their way.
+
+Status: auto (`server/src/__tests__/patient-deposits.test.ts` on every engine, `server/src/__tests__/silent-signin.test.ts` and `web/src/app-requests.test.ts` for the scope that is gone, `check:clinic-app`).
+
+### 20.6d1 A person of the clinic signs in from their own page, and is told when a key changes
+A dentist signs in to the clinic's app with Spine at the start of the day, and the clinic's records open in their browser. The app's server never holds what opens the clinic, and when someone makes a new key for the clinic's drop box, the owner hears of it from Spine.
+
+- The app's page makes a key in the browser that script cannot read out, sends the person to Spine with `openid clinic`, and gets the code back in the address's fragment, which never reaches the app's server. The page redeems it with a proof by its key and no secret, and opens a session bound to that key; every call to the clinic's records carries a fresh proof. A code redeemed with the app's secret is refused, and so is a token or a session sent without a proof by its key, with another key's, for another call, or a second time.
+- A sign-in that asks `clinic` cannot also ask for a patient's scope. Sessions made before calls were proved open nothing: everyone signs in again once.
+- When an owner or admin makes a new drop-box key, the owner and everyone it was sealed to get a mail naming who made it, and see it beside the app under Account for a month; when a clinic is made, its owner does. The app does not show these and cannot stop them.
+
+Status: auto (`server/src/__tests__/backbone-proof.test.ts` on every engine, `server/src/__tests__/mail-i18n.test.ts` for the mails in each language, `server/src/__tests__/spine-client.test.ts` with the package's page side, `check:clinic-app`: the code in the fragment, the app's secret refused, the page's key not exportable, the mails in the outbox and the Account's list).
+
+### 20.6d1b The app knows who works at its clinics, and a role changes without starting over
+A dental clinic's app shows its calendar and its patients' phone numbers to the clinic's people. A receptionist is promoted to doctor; later a doctor leaves.
+
+- When someone signs in to the app as a person of the clinic, Spine's signed ID token names their clinics in that app and their role in each; someone in none gets an empty list, and a patient's sign-in has no such list. The app gives access to its own data by that, not by what the page says.
+- The app's feed tells it when someone joins, changes role or leaves (removed, or their Spine account deleted), with the person's identifier for that app; when the owner's account is deleted, it tells that the next member owns the clinic. With its own key, the app can read a clinic's whole list again, and nothing of another app's clinics.
+- The owner (or an admin, for doctors and the front desk) changes a role in place: the person stays the same member, with their history and care teams. Moving to the front desk takes them off every care team; an admin who moves down stops opening the files the clinic opens to admins; what they held keys of waits for a new version. Nobody makes or unmakes an owner, or changes their own role. The person gets a mail from Spine naming who changed it.
+- Each record keeps the role its writer held when it was stored, and the clinic's log the role before and after each change: the app follows the pointer to a patient's care file by the role it was written with, so the doctor moved to the front desk keeps their patients' charts whole, and the receptionist made a doctor does not make their old pointers trusted.
+
+Status: auto (`server/src/__tests__/backbone-members.test.ts` on every engine, `core/src/__tests__/record-roles.test.ts` for the roles kept and filled in on both engines, `server/src/__tests__/mail-i18n.test.ts` for the mail in each language).
+
+### 20.6d2 A patient reads their chart in the clinic's app
+A patient signed in to a dental clinic's app with Spine opens their chart: what the clinic chose to show them of their care file, the latest version and the earlier ones.
+
+- The patient's dentist (on the care file's care team, or the owner and admins where the clinic opens care files to them) saves the chart; their browser also seals a copy to the patient's own public key and keeps it on Spine as a new version. The front desk, and anyone who only reads the file for some hours after an ask, cannot write one.
+- The key is made on the patient's device from their Spine account, one for each app, and never on the app's server. The app's page makes a key of its own for the sign-in and sends it signed by the app's server for this patient; the patient's device checks the signature against the app's keys it pinned when the patient first allowed the app, tells the app the public half of the patient's key, and seals the key's seed to the page's key. The app's server passes it to the page unopened and cannot open it; the page keeps the key in memory for the visit.
+- A page key the app's pinned key did not sign for this patient gets nothing, and when Spine shows the app with keys other than those pinned, the permission window says the app's keys changed. The key goes only to an app with a secret, and never in a silent sign-in.
+- When the patient comes back and the page has no key, the app sends them to Spine with `prompt=unlock`: their records open on their device, no window is shown, nothing they allowed changes, and the page gets the key again.
+- The patient's browser reads the copy by its id alone, with no session, and opens it; each read is in the clinic's log as read by `patient`. An id that is no copy is `404`, and too many from one address `429`.
+- Spine knows neither who the patient is nor whose copy is whose, and cannot open a copy. A patient who signs in to the app another way (an email code) has no copy, and asks the clinic. A copy ended by the care team reads nothing again; when the patient ends what they allowed the app and allows it again, the key moves to a new version, and the clinic's next save seals the copy to it.
+
+Status: auto (`server/src/__tests__/patient-copies.test.ts` on every engine; `server/src/__tests__/copy-key.test.ts` for the key's version, the pin kept with the approval, the unlock and the refusals; `web/src/copy-key.test.ts` for the key made on the device, the page key signed for this patient and the pinned app keys; `check:clinic-app`).
+
+### 20.6e The app learns what became of what it sent
+The patient's device takes a visit in, takes part of one in, or refuses one (not in the form, not signed by the key pinned for the app, or a certificate that does not hold); it takes a large file in, or the patient declines it, or its time passes. The app reads each in its feed.
+
+- A visit the device took in is `taken` (with how many files were left out when part was); one it refused is `refused` with a coarse reason (form, signature, certificate or other) and is never also told as `taken`; a device from before these reports tells `taken` as it did.
+- A large file is `study_taken`, `study_declined` or `study_expired`, with its id and, where the device knew it, the delivery of the visit that named it; none holds any content.
+- The patient reads that something was not accepted, took in or declined a large file, or one was not taken in time, under "What it did"; nobody else reads it.
+
+Status: auto (`server/src/__tests__/delivery-outcomes.test.ts`, `web/src/clinic-visit.test.ts`, `web/src/crypto/inbox.test.ts`, `check:clinic-app`).
+
+### 20.6f A returning patient signs in to the clinic's app without the permission window
+
+**Who:** a patient who allowed the clinic's app before. **What happens:** the app sends them to Spine asking only who they are, with `prompt=none`: if they are signed in to Spine they go straight back with a code and the app signs them in; if they are not, the app sends the same request without it, they sign in to Spine and see "Continuing to the app" with a Cancel, and go back; a request for anything the device must seal, a changed request, a first approval, an ended one, or an app that asked for the window (`prompt=login`, `prompt=consent`) shows the window as always; if Spine cannot be asked (its limit, the network) the patient gets the window, never a dead end. Their inbox and what waits in it stay as they are; before a full approval ends the inbox, their device takes in what waits. **Status:** covered by `server/src/__tests__/silent-signin.test.ts`, `web/src/remembered.test.ts`, `web/src/inbox-intake.test.ts` and the `check:clinic-app` browser check.
+
+### 20.6g A clinic corrects a visit it sent
+The app sends a visit that names an earlier one of its own (`visit.replaces`). The patient's timeline shows the corrected visit and keeps the earlier one as an earlier version.
+
+- The earlier visit's documents leave the lists, search, shares and trends while the corrected visit has a document that is shown (readable, confirmed, not set aside); until then, or if the correction is deleted, the earlier version stays. They open from "Earlier versions of this visit" on the corrected document's page, and a replaced document names the first shown document of the visit that replaced it.
+- Only a delivery of the inbox the correction came to counts: another inbox's, an unknown one, the patient's own upload, one not in the form, or the visit's own names nothing, and the visit is taken in as a new one; a file already held replaces nothing.
+- A chain of corrections leaves one version standing; a correction made from a stale copy replaces the latest, and one that names an earlier visit when the visit that replaced it is gone replaces that. An exported archive restores the same latest versions, and a mark naming no visit of the archive or the account is dropped.
+- A correction none of whose files was kept (each already held, byte for byte) is told to the app as taken with a count, so it knows the correction did not land. A link made for chosen documents that held the replaced one shows nothing of it and is not widened to the replacing visit; a link for everything shows the latest.
+
+Status: auto (`server/src/__tests__/visit-record.test.ts`, `core/src/__tests__/contract/store-contract.test.ts`, `server/src/__tests__/archive.test.ts`, `web/src/components/document-parts.test.tsx`).
+
+### 20.7 A clinic keeps its records on the backbone
+The owner of a clinic signs in to its app with Spine (with the clinic scope), sets the clinic up and prints the recovery key; staff join by invitation; the app keeps each patient's file as sealed records; the owner reads the log.
+
+- A session only from an open app's token with the clinic scope; a clinic is reached only through the app it was set up with, by its active members, with the role each step needs.
+- Records come back exactly as sealed, each read and write logged; the clinic's bytes are bounded.
+- A member reads once the key is sealed to them; removed, they reach nothing, and the key moves on for exactly those left; the recovery key opens every version on the owner's new device.
+- The owner's account deleted passes the clinic to the next member; a clinic with nobody else goes, with its records.
+
+Status: auto (`server/src/__tests__/backbone.test.ts`, `core/src/__tests__/backbone-store.test.ts` on SQLite and Postgres, the keys from the guide in `web/src/crypto/backbone.test.ts`).
+
+### 20.7b A clinic keeps a scan of any size
+A doctor's app keeps a CBCT scan of several hundred megabytes in a patient's care file: it seals it as a stream, sends it in pieces, picks up after a dropped connection, and reads it back.
+
+- The upload is started with its size, for one file and one key version, by someone who writes the file, with room in the clinic for it beside what is kept and what is on its way.
+- On a disk, Spine takes the pieces with a token in a header; on a bucket, the app sends them to the bucket's own session. A gap is not taken, a piece held already is not written twice, and how far it got can be asked of either.
+- It becomes a record only when every byte is there and the store holds exactly the size declared; it is read back streamed. One not finished in a day is removed and counts no more.
+- Each person's calls are limited for their session, not for the address the clinic's staff share.
+
+Status: auto (`server/src/__tests__/large-records.test.ts`: on a disk end to end, and on a stand-in bucket; the bucket's session requests against a stand-in of Google's API).
+
+### 20.8 Whoever builds a clinic's app reads the documentation, and sees what the app used
+A developer opens `/developers`, reads the guides there, points their coding assistant at Spine's documentation MCP server, and later sees what their app used each month on `/clinic-apps`; Spine's support job sees the same beside the app.
+
+- Registering the app makes its keys in the browser, offers the key file and waits until it is saved; a sealed copy is kept only for an account with a second step, and opens only for it. A change never touches the keys; replacing them sends the app back and tells the support job.
+- Every route an app calls is in the description (`/api/openapi.json`), and none it does not serve; each names a section of a guide that exists.
+- The MCP server lists the routes, gives one with its guide section, reads and searches the guides, from any origin and with no key; it calls no route.
+- Sign-ins, people (once a month each), deliveries and backbone records with their bytes are counted for the app, and its clinics and stored bytes shown; nobody is named, and only the app's owner and the support job read them.
+
+Status: auto (`server/src/__tests__/developers.test.ts`, the keys in `apps.test.ts` and `web/src/crypto/app-keys.test.ts`, the counts in `server/src/__tests__/apps.test.ts` and `backbone.test.ts`, `core/src/__tests__/practice-store.test.ts` on SQLite and Postgres, the page in `web/src/pages/public-pages.test.tsx`, the guides' Markdown in `web/src/components/LegalText.test.tsx`).
+
+### 20.9 Whoever builds a clinic's app tries it on a test copy of Spine
+A developer runs Spine on their own machine with no AI service, makes invented people with one command, registers their app there, opens it with another, signs a patient in to it and sends a visit, and reads the mail the copy would have sent in a file.
+
+- `sandbox-people` makes a developer, two patients, a dentist with an open practice and a front-desk account, each password printed once; run again, it changes nothing; on a real address it refuses.
+- `open-app` opens a waiting app, logged as done from the command line; a declined app stays declined.
+- `SPINE_MAILER=outbox` writes each mail as a line in a file only its owner reads, and a server with a real address refuses to start with it.
+- The app registered on the copy signs a patient in, opens what the patient's device sealed to it with its key file, and delivers a visit the patient's device takes in.
+
+Status: auto (`server/src/__tests__/sandbox.test.ts`; the whole of it in a browser by `web/browser-check/clinic-app.mjs`, `npm run check:clinic-app`).
+
+### 20.10 A clinic chooses who opens each patient's file
+The owner chooses that a patient's care file opens to the doctors treating them and to the admins; the front desk makes a new patient's care file for a dentist, keeps the shared desk file (name, phone, appointments), and asks to open the care file when the patient is at the counter.
+
+- The roles are owner, admin, doctor and front desk; the owner chooses `care_team_and_admins` or `care_team`, and every patient has a care file.
+- A care file has its own key, sealed to exactly those who open it and to the recovery key; anyone else (a doctor not on its care team, the desk) gets `403 ask` from its records, and does not see it in the list.
+- The desk is never on a care team; it asks, and someone who opens the file gives it 1 to 12 hours of reading, after which Spine refuses it again.
+- Someone taken off a care team, removed from the clinic, or deleted, and the admins when the owner closes care files to them, leave the file stale: no record is taken until a new version of its key names exactly those who open it.
+- The owner keeps the printed recovery key's way back to every care file; every step is in the log.
+- The owner or an admin deletes a care file the clinic no longer keeps (one whose records were copied into a new one, after its key's 200 versions); its records, copies and the deposits filed into it go with their bytes, and the log says who deleted it.
+- The dentist's app keeps what it knows of the patient now as the file's state: it reads it in one call and saves it whole; when the desk or another doctor saved a newer one in between, Spine refuses the save until the app has read that one, and every state replaced stays in the file's history.
+
+Status: auto (`server/src/__tests__/backbone.test.ts`, `core/src/__tests__/backbone-store.test.ts` on SQLite and Postgres, the keys in `web/src/crypto/backbone.test.ts`; deleting a file in `server/src/__tests__/patient-copies.test.ts` and `patient-deposits.test.ts`).
 
 ## Gaps found while writing this
 

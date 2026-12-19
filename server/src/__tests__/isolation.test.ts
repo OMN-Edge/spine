@@ -166,6 +166,29 @@ describe('P1 — deny by default', () => {
     'GET /api/share/:link/meta',
     // Public on purpose, and carrying no session: ANAF's redirect back from the certificate sign-in (the cookie is SameSite=strict) is trusted by the one-time state someone with the billing job asked for (billing-efactura.test.ts).
     'GET /api/admin/efactura/callback',
+    // Public on purpose: a doctor's practice profile, which is written to be read by anyone with its address, and answers only an open one (practices.test.ts, SECURITY.md M-60).
+    'GET /api/dr/:slug',
+    // A clinic's software writing to an inbox a patient connected: no session, the inbox's token is the proof, and without it every route is one 404 (inboxes.test.ts, docs/integrations.md).
+    'GET /api/inbox/:id', 'POST /api/inbox/:id/deliveries', 'GET /api/inbox/:id/replies', 'OPTIONS /api/inbox/:id', 'OPTIONS /api/inbox/:id/deliveries', 'OPTIONS /api/inbox/:id/replies',
+    // A large file in a visit (docs/integrations.md, "A large file in a visit"): the same, with the study's token for the pieces on a disk (inbox-studies.test.ts).
+    'POST /api/inbox/:id/studies', 'GET /api/inbox/:id/studies/:sid', 'POST /api/inbox/:id/studies/:sid/finish', 'DELETE /api/inbox/:id/studies/:sid', 'PUT /api/inbox/studies/:uid',
+    'OPTIONS /api/inbox/:id/studies', 'OPTIONS /api/inbox/:id/studies/:sid', 'OPTIONS /api/inbox/:id/studies/:sid/finish', 'OPTIONS /api/inbox/studies/:uid',
+    // "Sign in with Spine" (M-61): what an app reads to sign people in, an app's public name for the consent page, the code's exchange (PKCE, the
+    // app's secret) and who signed in (the token): none takes a session.
+    // The clinic backbone's preflight (M-62): every other backbone route answers 401 without a session.
+    'OPTIONS /api/backbone/*',
+    // A large record's pieces on a disk (M-62, clinic-backbone.md "Large records"): the upload's token in X-Upload-Token is the proof, as a bucket's session address is; without it, one 404 (large-records.test.ts).
+    'PUT /api/backbone/uploads/:uid',
+    // A patient's deposit on a disk, the same: the upload's token proves it; without it, one 404 (patient-deposits.test.ts).
+    'PUT /api/backbone/deposit-uploads/:uid',
+    // A patient's copy of a care file (M-62, clinic-backbone.md "A patient's copy"): read by its id alone (32 random bytes), sealed to the patient's own key,
+    // since a patient may have no Spine account; an id that is none is one 404, and too many from one address a 429 (patient-copies.test.ts).
+    'GET /api/backbone/copies/:copy', 'GET /api/backbone/copies/:copy/versions', 'GET /api/backbone/copies/:copy/versions/:version',
+    // Answers nobody signed in as an answer, not a 401: `login_required`, the same as for a person who never allowed the app, so an app cannot tell whether a visitor has a Spine session (M-61, "Signing in again without the window"; silent-signin.test.ts).
+    'POST /api/oauth/silent',
+    // Public on purpose: what whoever builds an app reads; they describe routes and call none (developers.test.ts).
+    'GET /api/openapi.json', 'GET /api/developer-guides/:name', 'GET /api/mcp', 'POST /api/mcp', 'OPTIONS /api/mcp',
+    'GET /.well-known/openid-configuration', 'GET /api/oauth/jwks', 'GET /api/oauth/apps/:id', 'POST /api/oauth/token', 'OPTIONS /api/oauth/token', 'GET /api/oauth/userinfo', 'OPTIONS /api/oauth/userinfo',
     // Public on purpose: the privacy notice, the terms and the intended purpose are read before an account exists (own-account.test.ts).
     'GET /api/legal/:doc',
     // Public on purpose: they are how a passkey signs in (passkeys.test.ts); each is rate limited and single use.

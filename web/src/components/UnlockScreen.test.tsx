@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import UnlockScreen from './UnlockScreen';
+import UnlockScreen, { signOutOrSay } from './UnlockScreen';
 import { vaultState } from '../crypto/vault-state';
 import { device } from '../core/client';
 
@@ -14,6 +14,13 @@ const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;|&#3
 const draw = () => text(renderToStaticMarkup(<MemoryRouter><UnlockScreen opened={() => undefined} signOut={() => undefined} /></MemoryRouter>));
 
 describe('the unlock screen', () => {
+  it('says a sign-out failed, and does not leave a link that seems to do nothing', async () => {
+    const said: string[] = [];
+    await signOutOrSay(() => Promise.reject(new Error('the vault did not answer')), () => said.push('signed out'), () => said.push('could not'));
+    await signOutOrSay(() => Promise.resolve(), () => said.push('signed out'), () => said.push('could not'));
+    expect(said).toEqual(['could not', 'signed out']);
+  });
+
   it('asks for the password when nothing failed', () => {
     vaultState.forgetOpenFailure();
     expect(draw()).toContain('Type your password');

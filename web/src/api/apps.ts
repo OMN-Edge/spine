@@ -1,0 +1,70 @@
+/** Clinic apps and "Sign in with Spine" (the server's `routes/apps.ts`, docs/integrations.md, SECURITY.md M-61). */
+import { path, req, post, put } from './http';
+
+export const APP_SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links', 'practice', 'clinic'] as const;
+export type AppScope = typeof APP_SCOPES[number];
+
+/** An app as the consent page shows it: open, and only for a return address it registered. */
+export interface AppForConsent { id: string; name: string; box_key: string; sign_key: string; /** Which version of the app this is: an approval names it, so a change made while the window is open is not approved unseen. */ version: number }
+/** What an app did, and what the person did about it: the kind and the time, never what was sent (docs/integrations.md, "What happened"). */
+export interface AppLogEntry { kind: 'allowed' | 'signed_in' | 'sent' | 'refused' | 'study_taken' | 'study_declined' | 'study_expired' | 'history_window' | 'inbox_ended' | 'ended' | 'dropbox_keyed' | 'clinic_created'; at: string; clinic?: string | null; by?: string | null }
+/** A key of one of the person's clinics that changed in the last month (SECURITY.md M-62): a new drop-box key, or a clinic made under their account; who made it. */
+export interface AppAlert { kind: 'dropbox_keyed' | 'clinic_created'; at: string; clinic: string | null; by: string | null }
+
+export interface AppGrant {
+  id: string; app: AppForConsent | null; scopes: AppScope[]; profile_id: string | null; inbox_id: string | null;
+  state: 'open' | 'ended'; created_at: string; updated_at: string; ended_at: string | null;
+  /** Where the window for the app to send the patient's whole history stands (an inbox's first hours, or one the patient opened): when it ends, whether one may be opened now, and when it may be. */
+  history?: { open_until: string | null; may_open: boolean; next_at: string | null; hours: number } | null;
+  alerts?: AppAlert[];
+}
+export interface ClinicApp {
+  id: string; name: string; contact: string; redirect_uris: string[]; sign_key: string; box_key: string; confidential: boolean;
+  state: 'review' | 'open' | 'declined'; review_note: string | null; created_at: string; updated_at: string;
+  /** When its keys were last replaced, and when a person last looked at it; whether a sealed copy of its key file is kept. */
+  keys_changed_at: string | null; reviewed_at: string | null; has_sealed_keys: boolean;
+}
+export type ClinicAppFields = Pick<ClinicApp, 'name' | 'contact' | 'redirect_uris' | 'sign_key' | 'box_key'>;
+export type ClinicAppDetails = Pick<ClinicApp, 'name' | 'contact' | 'redirect_uris'>;
+/** What an app used, month by month, and holds now (the server's `apps/usage.ts`), for billing it later. */
+export const APP_METRICS = ['sign_ins', 'people', 'deliveries', 'delivery_bytes', 'records_written', 'bytes_written', 'records_read', 'bytes_read'] as const;
+export type AppMetric = typeof APP_METRICS[number];
+export interface AppUsage { months: Array<{ month: string; amounts: Partial<Record<AppMetric, number>> }>; now: { connected: number; clinics: number; stored_bytes: number; patients: number; treated: number } }
+export type GuideName = 'integrations' | 'clinic-backbone';
+export interface ConsentInbox { id: string; profile_id: string; public_key: string; sealed_private_key: string; token_hash: string; clinic_pin: string }
+
+export const appsApi = {
+  apps: {
+    /** An open app, by its id, for a return address it registered; 404 otherwise. */
+    forConsent: (id: string, redirectUri: string) => req<{ app: AppForConsent }>(`${path`/api/oauth/apps/${id}`}?${new URLSearchParams({ redirect_uri: redirectUri })}`),
+    consent: (body: { client_id: string; version: number; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; code_challenge_method: 'S256'; sealed: string | null; inbox?: ConsentInbox; practice?: string; page_sealed?: string; copy_key_version?: number; app_pin?: string }) =>
+      post<{ redirect: string }>('/api/oauth/consent', body),
+    /** Which key for this app's copies of the chart the device makes now (the server counts the versions), and the app's signing key as the device pinned it with the approval (`crypto/app-pin.ts`). */
+    copyKey: (id: string) => req<{ version: number; pin: string | null }>(path`/api/oauth/apps/${id}/copy-key`),
+    /** The app's clinic an appointment link is for, and its drop box's key (null when it has none, or waits for a new one): 404 for a clinic not of this app. */
+    clinic: (id: string, clinic: string) => req<{ clinic: { id: string; name: string }; dropbox: { version: number; public_key: string } | null }>(path`/api/oauth/apps/${id}/clinics/${clinic}`),
+    /** The key for the app's copies alone, within an approval that stands: where to go back to, with a code or an error (`prompt=unlock`, or a returning person whose app's page asked for it). */
+    unlock: (body: { client_id: string; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; code_challenge_method: 'S256'; sealed: string; page_sealed: string; copy_key_version: number }) =>
+      post<{ redirect: string }>('/api/oauth/unlock', body),
+    /** The same request the app sent, asked to be answered with no window (`prompt=none`): where to go back to, with a code or an error. 404 when the app or the address is not one Spine knows. */
+    silent: (body: Record<string, string>) => post<{ redirect: string }>('/api/oauth/silent', body),
+    grants: () => req<{ grants: AppGrant[] }>('/api/app-grants'),
+    endGrant: (id: string) => post<{ ok: boolean }>(path`/api/app-grants/${id}/end`, {}),
+    /** The patient lets the app send their history now: a window of the larger limits for a few hours, once a day at most. */
+    openHistory: (id: string) => post<{ ok: boolean; open_until: string }>(path`/api/app-grants/${id}/history`, {}),
+    grantLog: (id: string) => req<{ entries: AppLogEntry[] }>(path`/api/app-grants/${id}/log`),
+    mine: () => req<{ apps: ClinicApp[] }>('/api/clinic-apps'),
+    register: (fields: ClinicAppFields & { confidential: boolean }) => post<{ app: ClinicApp; client_secret: string | null }>('/api/clinic-apps', fields),
+    change: (id: string, fields: ClinicAppDetails) => put<{ app: ClinicApp }>(path`/api/clinic-apps/${id}`, fields),
+    replaceKeys: (id: string, keys: Pick<ClinicApp, 'sign_key' | 'box_key'>) => put<{ app: ClinicApp }>(path`/api/clinic-apps/${id}/keys`, keys),
+    keepSealedKeys: (id: string, sealed: string | null) => put<{ ok: boolean }>(path`/api/clinic-apps/${id}/sealed-keys`, { sealed }),
+    sealedKeys: (id: string) => req<{ sealed: string }>(path`/api/clinic-apps/${id}/sealed-keys`),
+    newSecret: (id: string) => post<{ client_secret: string }>(path`/api/clinic-apps/${id}/secret`, {}),
+    waiting: () => req<{ apps: Array<ClinicApp & { owner_email: string | null }> }>('/api/admin/clinic-apps'),
+    usage: (id: string) => req<AppUsage>(path`/api/clinic-apps/${id}/usage`),
+    usageForDesk: (id: string) => req<AppUsage>(path`/api/admin/clinic-apps/${id}/usage`),
+    /** A guide for whoever builds an app, as Markdown (public). */
+    guide: (name: GuideName) => req<{ name: GuideName; title: string; markdown: string }>(path`/api/developer-guides/${name}`),
+    decide: (id: string, decision: 'open' | 'declined', note: string) => post<{ ok: boolean }>(path`/api/admin/clinic-apps/${id}/decision`, { decision, note }),
+  },
+};

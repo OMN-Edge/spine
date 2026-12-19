@@ -44,6 +44,9 @@ export default function YourData() {
   // What the covering screen says while the request runs (the password may be asked for first, and the answer takes a moment).
   const [erasing, setErasing] = useState<'records' | 'account'>('records');
   const [error, setError] = useState('');
+  // The archive is made on this device, which for a large one takes minutes: the screen is covered meanwhile, and a failure is said under the button.
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
   useEffect(() => { api.sourceFiles.capabilities().then(setCaps).catch(() => undefined); }, []);
 
   const exportEverything = async () => {
@@ -51,7 +54,11 @@ export default function YourData() {
       const { fresh } = await api.auth.reauthStatus();
       if (!fresh && !(await askForPassword())) return;
     } catch { return; }
-    await downloadFromDevice('/api/export', 'spine-export.zip');
+    setExportError('');
+    setExporting(true);
+    try { await downloadFromDevice('/api/export', 'spine-export.zip'); }
+    catch { setExportError(t('The export could not be made. Try again; if it fails again, ask for help from the Help page.')); }
+    finally { setExporting(false); }
   };
 
   /** The password, if it has not been typed lately, asked for before anything covers the screen: the erase routes ask for it, and its dialog must be seen. */
@@ -111,7 +118,9 @@ export default function YourData() {
 
       <h3 className="text-sm font-medium text-gray-900 mb-1">{t('Take everything with you')}</h3>
       <p className="text-xs text-gray-600 mb-2">{t('Every document with what was read from it, in one ZIP that Spine can read back.')}</p>
-      <button type="button" onClick={exportEverything} className="text-sm text-brand-600 hover:underline mb-5">{t('Export everything')}</button>
+      <button type="button" onClick={exportEverything} disabled={exporting} className={`text-sm text-brand-600 hover:underline ${exportError ? 'mb-2' : 'mb-5'}`}>{t('Export everything')}</button>
+      {exportError && <p role="alert" className="text-sm text-red-700 mb-5">{exportError}</p>}
+      {exporting && <Working text={t('Making your export…')} note={t('A large archive can take a few minutes. Keep this page open: the file is saved when it is ready.')} />}
 
       <h3 className="text-sm font-medium text-gray-900 mb-1">{t('Start over')}</h3>
       <p className="text-xs text-gray-600 mb-2">{t('This erases every record, file and share link of {email}; their copies in the backups are gone within seven days. The account stays as it is: its address, password, recovery kit, two-factor sign-in, passkeys and plan. Every device is signed out, and you sign in again with the same password to an empty archive. An emergency card you printed stops opening. Type your address to confirm.', { email })}</p>

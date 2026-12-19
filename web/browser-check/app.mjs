@@ -9,6 +9,7 @@ import path from 'node:path';
 import { generateKeyPairSync } from 'node:crypto';
 import puppeteer from 'puppeteer-core';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { answerWhenServerGone } from './proxy-error.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 // The sample's X-ray is on the screen in the Romanian it was written in, and in English once its kept translation is shown (the screens are English): the same document.
@@ -127,6 +128,7 @@ const proxy = http.createServer((req, res) => {
     res.writeHead(r.statusCode, { ...r.headers, 'content-security-policy': CSP });
     r.pipe(res);
   });
+  answerWhenServerGone(up, res);
   req.pipe(up);
 }).listen(front);
 const serverLogPath = path.join(data, 'server.log');
@@ -1529,7 +1531,7 @@ try {
       const titles = manifest.files.flatMap(f => f.documents.filter(d => shownInTimeline(f, d)).map(d => d.title)).filter(Boolean);
       const everyDocument = manifest.files.reduce((n, f) => n + f.documents.length, 0);
       const count = manifest.files.reduce((n, f) => n + f.documents.filter(d => shownInTimeline(f, d)).length, 0);
-      check(manifest.format === 'spine-export' && manifest.version === 3 && count > 0, `the export is a Spine export (version ${manifest.version}) of ${everyDocument} document(s), ${count} of them not set aside`);
+      check(manifest.format === 'spine-export' && manifest.version === 4 && count > 0, `the export is a Spine export (version ${manifest.version}) of ${everyDocument} document(s), ${count} of them not set aside`);
 
       const second = execFileSync('node', ['dist/cli.js', 'create-user', 'second@example.com'], { cwd: path.join(root, 'server'), env, encoding: 'utf8' });
       const secondPassword = second.match(/password \(shown once\): (\S+)/)[1];
@@ -1561,10 +1563,14 @@ try {
       let said = '';
       for (let t = 0; t < 240000; t += 3000) {
         await wait(3000);
-        said = (await seen2()).replace(/\s+/g, ' ').match(/is a Spine export: (\d+) restored, (\d+) already/)?.slice(1).map(Number) ?? '';
+        // The headline names only the counts that are not zero ("N documents restored", then ", N already in your archive"); a file that failed is a sentence after it.
+        const page = (await seen2()).replace(/\s+/g, ' ');
+        const m = page.match(/is a Spine export: (\d+|one) documents? restored(?:, (\d+|one) already in your archive)?\./);
+        const num = v => (v === undefined ? 0 : v === 'one' ? 1 : Number(v));
+        said = m ? [num(m[1]), num(m[2]), /(One file|\d+ files) could not be restored\./.test(page) ? 1 : 0] : '';
         if (said) break;
       }
-      check(said && said[0] === everyDocument && said[1] === 0, `the import restores every document of the export (${said ? `${said[0]} restored, ${said[1]} already held` : 'no report'} of ${everyDocument})`);
+      check(said && said[0] === everyDocument && said[1] === 0 && said[2] === 0, `the import restores every document of the export (${said ? `${said[0]} restored, ${said[1]} already held${said[2] ? ', a file failed' : ''}` : 'no report'} of ${everyDocument})`);
       const filesIn = n => execFileSync('unzip', ['-Z1', n]).toString().split('\n').filter(Boolean).filter(f => f !== 'manifest.json').length;
       const exportAgain = async label => {
       const cdp2 = await browser.target().createCDPSession(); // downloads are set per browser context, from the browser itself
@@ -1580,10 +1586,9 @@ try {
         for (let t = 0; t < 60000 && !got; t += 500) { await wait(500); const done = fs.readdirSync(folder).filter(f => f.endsWith('.zip')); if (done.length) got = path.join(folder, done[0]); }
         return got;
       };
-      // The report of an import appears when the zip is accepted; a large file is still being restored after it. The export only holds
-      // finished uploads, so it is taken again until it holds every file the first one did.
-      let zip2 = await takeZip();
-      for (let attempt = 0; attempt < 12 && zip2 && filesIn(zip2) < filesIn(zipPath); attempt++) { await wait(15000); zip2 = await takeZip(); }
+      // The report of an import appears when the zip is accepted, while its files are still being restored: the export is asked for at once,
+      // and waits for them itself (an export carrying a file being restored as its file alone was the bug of 2026-12-13).
+      const zip2 = await takeZip();
       const downloads2 = zip2 ? path.dirname(zip2) : '';
       check(!!zip2, `the second account can export what it was given (${label})`);
       if (zip2) {
@@ -1592,8 +1597,10 @@ try {
         // Uploads are listed in the order they were made, which a restore does not keep; what each holds is what is compared.
         // A link or an episode names a document by the place of its file in the manifest, so it is written with the file's name to be comparable.
         const named = (m, end) => end && typeof end === 'object' && typeof end.file === 'number' ? { ...end, file: m.files[end.file]?.original_filename } : end;
+        // `person` is whose records they are, as each account's profile names them: the second account's is its own.
         const ordered = m => ({
           ...m,
+          person: undefined,
           files: [...m.files].sort((a, b) => String(a.original_filename).localeCompare(String(b.original_filename))),
           // An episode the app only proposed is worked out again from the documents after a restore, and with a stand-in that dates every document alike the grouping it proposes is arbitrary; the owner's decisions are what must survive.
           episodes: (m.episodes ?? []).filter(e => e.state !== 'proposed').map(e => ({ ...e, documents: (e.documents ?? []).map(d => named(m, d)) })).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
@@ -1605,10 +1612,16 @@ try {
           if (x && y && typeof x === 'object' && typeof y === 'object' && Array.isArray(x) === Array.isArray(y)) {
             for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) { const d = differ(x[k], y[k], `${at}/${k}`); if (d) return d; }
           }
-          return `${at || '/'} (${typeof x}/${typeof y})`;
+          return `${at || '/'} (${JSON.stringify(x)?.slice(0, 80)} in the first, ${JSON.stringify(y)?.slice(0, 80)} in the second)`;
         };
         if (process.env.SPINE_CHECK_DEBUG) console.log(`     second export per file: ${JSON.stringify(again.files.map(f => [f.original_filename, f.documents.length, f.pages.filter(p => p.hidden).length, f.pages.length]))}\n     first export per file: ${JSON.stringify(first.files.map(f => [f.original_filename, f.documents.length, f.pages.filter(p => p.hidden).length, f.pages.length]))}`);
         const where = differ(first, again);
+        if (where) {
+          const brief = f => f && [f.original_filename, f.page_count, f.documents.length, f.grouping_confirmed];
+          for (let i = 0; i < Math.max(first.files.length, again.files.length); i++) {
+            if (JSON.stringify(first.files[i]) !== JSON.stringify(again.files[i])) console.log(`     file ${i}: first ${JSON.stringify(brief(first.files[i]))}, second ${JSON.stringify(brief(again.files[i]))}`);
+          }
+        }
         check(where === null, `import then export gives the same manifest (${label})${where ? `: first difference at ${where}` : ' (apart from ids and times)'}`);
         check(filesIn(zipPath) === filesIn(zip2), `and the same number of files (${filesIn(zipPath)}, ${label})`);
       }
@@ -1634,7 +1647,14 @@ try {
         console.log(`     not drawn: ${JSON.stringify(rows.filter(r => r.titled && !r.shownRaw))}`);
         console.log(`     all docs by year: ${JSON.stringify(rows.reduce((a, r) => ({ ...a, [r.year || 'none']: (a[r.year || 'none'] ?? 0) + 1 }), {}))}`);
       }
-      const missing = titles.filter(t => !text2.includes(t));
+      // A title is shown as written or, where the export kept a translation of it into the language the screens are in (English here), as translated: what the
+      // export carried is shown, not translated again.
+      const keptTitle = d => [
+        ...(d.translations ?? []).filter(t => t.language === 'en').map(t => { try { return JSON.parse(t.content).title ?? null; } catch { return null; } }),
+        ...(manifest.term_translations ?? []).filter(t => t.kind === 'title' && t.language === 'en' && t.source_text === d.title).map(t => t.translated),
+      ].filter(Boolean);
+      const shownTitles = manifest.files.flatMap(f => f.documents.filter(d => shownInTimeline(f, d) && d.title).map(d => [d.title, ...keptTitle(d)]));
+      const missing = shownTitles.filter(ways => !ways.some(t => text2.includes(t))).map(ways => ways[0]);
       check(missing.length === 0, `every title in the export is on the second account's timeline${missing.length ? ` (missing ${missing.length} of ${titles.length})` : ` (${titles.length})`}`);
       await exportAgain('after a reload and an unlock');
       await context2.close();

@@ -17,9 +17,10 @@ describe('whether a process keeps files on the machine', () => {
 
   // A file written by some other module would be a file an instance of the cloud deployment keeps, and so a state that a replaced or added instance does
   // not have. The modules that write are these, and each of them is reached only by a process that keeps files here (the database file, the filesystem
-  // objects, the backup and the country file's download, which a cloud deployment replaces by the image's own file).
+  // objects, the backup and the country file's download, which a cloud deployment replaces by the image's own file), and the outbox mailer, which starts
+  // only on a test copy (`sandbox-host.ts`), never on a deployment with an address.
   it('is written only by the modules that are off when nothing is kept here', () => {
-    const WRITERS = new Set(['driver-native.ts', 'permissions.ts', 'backup.ts', 'geoip-update.ts', 'objects/filesystem.ts']);
+    const WRITERS = new Set(['driver-native.ts', 'permissions.ts', 'backup.ts', 'geoip-update.ts', 'objects/filesystem.ts', 'mail/adapters/outbox.ts']);
     const walk = (dir: string): string[] => readdirSync(dir).flatMap(name => {
       const file = path.join(dir, name);
       return statSync(file).isDirectory() ? (['__tests__', 'testing', 'native', '__integration__'].includes(name) ? [] : walk(file)) : file.endsWith('.ts') ? [file] : [];

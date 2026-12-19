@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { DocumentHead, TranslationLine } from './DocumentHead';
+import { DocumentVersions } from './DocumentVersions';
 import { FieldRow, FieldsSection } from './FieldRow';
 import PageTabs from './PageTabs';
 import ChainList from './ChainList';
@@ -49,6 +50,10 @@ describe('the details’ part', () => {
     expect(text(part)).toMatch(/Details a b c/);
   });
 
+  it('lists them on the owner’s page while nothing is being edited, where the page passes `false` for its form', () => {
+    expect(text(html(<FieldsSection fields={fields} title="Extracted fields" heading="h2" empty="No fields extracted" row={f => <i key={f.id}>{f.id}</i>}>{false}</FieldsSection>))).toMatch(/Extracted fields a b c/);
+  });
+
   it('says there are none where the page asks it to (the owner’s), and is left out where it does not (a link’s)', () => {
     expect(text(html(<FieldsSection fields={[]} title="Extracted fields" heading="h2" empty="No fields extracted" row={() => null} />))).toContain('No fields extracted');
     expect(html(<FieldsSection fields={[]} title="Details" heading="h3" row={() => null} />)).toBe('');
@@ -76,6 +81,15 @@ describe('the head of a document', () => {
     const head = text(html(<DocumentHead heading="h1" title="Blood count" byline="12 Mar 2026" tags={['Lab']} summary="Normal values." notes="Ask about iron." original={{ summary: 'Valori normale.', notes: 'De întrebat de fier.' }} />));
     expect(head).toContain('Original text Valori normale.');
     expect(head).toContain('Original text De întrebat de fier.');
+  });
+
+  it('says who sent it, and carries no AI label on a summary the clinic wrote, though its translation does', () => {
+    const own = html(<DocumentHead heading="h1" title="Control" byline="20 Nov 2026" sentBy="Exemplu Dent" tags={[]} summary="Carie simplă pe 36." summaryBy="clinic" notes={null} />);
+    expect(text(own)).toContain('Sent by Exemplu Dent');
+    expect(own).not.toContain('Written by an AI model');
+    const translated = html(<DocumentHead heading="h2" title="Control" byline="" tags={[]} summary="Simple caries on 36." summaryBy="clinic" notes={null} original={{ summary: 'Carie simplă pe 36.', notes: null }} />);
+    expect(translated).toContain('Written by an AI model');
+    expect(html(<DocumentHead heading="h1" title="Blood count" byline="" tags={[]} summary="Normal values." notes={null} />)).toContain('Written by an AI model');
   });
 
   it('is a first heading on the owner’s page and a second on a link’s, whose page has its own first', () => {
@@ -144,5 +158,35 @@ describe('the two views of a document on a phone', () => {
 
   it('are no tabs where there is no paper to show', () => {
     expect(html(<DocumentViews view="read" onView={() => undefined} read={<p>read</p>} paper={null} title="" byline="" />)).not.toContain('tabpanel');
+  });
+});
+
+describe('a visit a clinic corrected', () => {
+  const older = { id: 'doc-v1', title: 'Control, dinte 36 (prima versiune)', doc_date: '2026-11-20' };
+  const latest = { id: 'doc-v2', title: 'Control, dinte 36', doc_date: '2026-11-20' };
+
+  it('shows the latest version its earlier ones, each a link to open it', () => {
+    const shown = html(<DocumentVersions earlier={[older]} later={null} />);
+    expect(text(shown)).toContain('Earlier versions of this visit');
+    expect(text(shown)).toContain('Control, dinte 36 (prima versiune)');
+    expect(shown).toContain('href="/documents/doc-v1"');
+    expect(text(shown)).not.toContain('Replaced by a later version');
+  });
+
+  it('says on a replaced version that a later one replaced it, and where it is', () => {
+    const shown = html(<DocumentVersions earlier={[]} later={latest} />);
+    expect(text(shown)).toContain('Replaced by a later version of this visit.');
+    expect(shown).toContain('href="/documents/doc-v2"');
+    // A link made before it was replaced no longer shows it: said, since the owner may have one.
+    expect(text(shown)).toContain('A link made before it was replaced no longer shows it');
+    // Spine's own notice (a sky panel), not an amber callout.
+    expect(shown).toContain('bg-sky-50');
+    expect(shown).not.toContain('amber');
+    expect(text(shown)).not.toContain('Earlier versions');
+  });
+
+  it('shows nothing for a document nobody corrected', () => {
+    expect(html(<DocumentVersions earlier={[]} later={null} />)).toBe('');
+    expect(html(<DocumentVersions />)).toBe('');
   });
 });

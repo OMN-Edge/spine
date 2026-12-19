@@ -7,6 +7,8 @@
  * Idempotent `CREATE TABLE IF NOT EXISTS`, applied at every start under an advisory lock (two instances starting together must not both
  * run it). It cannot alter a table: a column added later is added with `ADD COLUMN IF NOT EXISTS` in `postgres/store.ts`, before this runs.
  */
+import { fillRecordRoles } from '../backbone-schema.js';
+import { practiceSchema } from '../practice-schema.js';
 export const accountsSchema = `
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
@@ -182,6 +184,8 @@ ALTER TABLE shared_bundles ADD COLUMN IF NOT EXISTS reminded_at TEXT;
 ALTER TABLE shared_bundles ADD COLUMN IF NOT EXISTS pass_check TEXT;
 -- Which person's records a share is of (a random id): their owner may end it, and it ends with its maker's access (T-101).
 ALTER TABLE shared_bundles ADD COLUMN IF NOT EXISTS profile_id TEXT;
+-- When the copy starts to open (a link for an appointment); null: at once.
+ALTER TABLE shared_bundles ADD COLUMN IF NOT EXISTS opens_at TEXT;
 
 -- The addresses of shares and cards that ended and whose rows are gone: random ids, of nobody, so that none is ever published under again (SECURITY.md S-90).
 CREATE TABLE IF NOT EXISTS ended_shares (id TEXT PRIMARY KEY);
@@ -541,6 +545,18 @@ CREATE TABLE IF NOT EXISTS rate_windows (
   PRIMARY KEY (limiter, subject)
 );
 
+-- The first answer to a request an app may send again (its Idempotency-Key): see sqlite/schema-accounts.ts.
+CREATE TABLE IF NOT EXISTS request_keys (
+  scope TEXT NOT NULL,
+  request_key TEXT NOT NULL,
+  body_hash TEXT NOT NULL,
+  status INTEGER,
+  answer TEXT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (scope, request_key)
+);
+CREATE INDEX IF NOT EXISTS idx_request_keys_created ON request_keys(created_at);
+
 -- People who asked to be told when Spine opens: an address and a time, not accounts.
 CREATE TABLE IF NOT EXISTS waitlist (
   email TEXT NOT NULL ,
@@ -548,6 +564,15 @@ CREATE TABLE IF NOT EXISTS waitlist (
   source TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_waitlist_email ON waitlist (lower(email));
+
+-- Addresses the operator let in before they asked, under SPINE_REGISTRATION=approval (SECURITY.md M-44): not accounts. Spent when an account at the
+-- address is confirmed by its link; removed by the hourly work when until has passed.
+CREATE TABLE IF NOT EXISTS signup_allowances (
+  email TEXT NOT NULL ,
+  created_at TEXT NOT NULL,
+  until TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_signup_allowances_email ON signup_allowances (lower(email));
 
 -- Another account's access to one profile of an owner's vault (SECURITY.md M-49). An invitation holds the profile key sealed under a key that
 -- only the code makes (the server holds an id and a hash of a proof it cannot reverse); a grant holds it sealed to the delegate's public key.
@@ -612,4 +637,36 @@ CREATE TABLE IF NOT EXISTS family_left (
   organizer_id TEXT NOT NULL,
   left_at TEXT NOT NULL
 );
-`;
+${practiceSchema}
+ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS pending BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS dropbox_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS dropbox_stale INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS deposit_roles TEXT NOT NULL DEFAULT 'owner,admin,doctor';
+ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS deposit_confirm_mb INTEGER NOT NULL DEFAULT 100;
+ALTER TABLE backbone_sessions ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'clinic';
+ALTER TABLE backbone_sessions ADD COLUMN IF NOT EXISTS jkt TEXT NOT NULL DEFAULT '';
+ALTER TABLE backbone_records ADD COLUMN IF NOT EXISTS copy_id TEXT;
+ALTER TABLE backbone_records ADD COLUMN IF NOT EXISTS created_by_role TEXT;
+ALTER TABLE backbone_log ADD COLUMN IF NOT EXISTS role_before TEXT;
+ALTER TABLE backbone_log ADD COLUMN IF NOT EXISTS role_after TEXT;
+ALTER TABLE backbone_deposits ADD COLUMN IF NOT EXISTS opened_by TEXT;
+ALTER TABLE backbone_deposits DROP COLUMN IF EXISTS user_id;
+ALTER TABLE backbone_deposits DROP COLUMN IF EXISTS grant_id;
+ALTER TABLE backbone_deposits DROP COLUMN IF EXISTS sub;
+-- No clinic opens every file to every member any more: one that had chosen it keeps the default, and makes its patients' care files from now on.
+UPDATE backbone_clinics SET access = 'care_team_and_admins' WHERE access = 'everyone';
+-- The role each record's writer held, for the records kept before roles were, where the log can tell it (\`fillRecordRoles\`).
+${fillRecordRoles};
+-- A patient's copy's versions, found by the copy (its id is read with no session): after the column, which an older database gains in place.
+CREATE INDEX IF NOT EXISTS idx_backbone_records_copy ON backbone_records(copy_id);
+ALTER TABLE app_events ADD COLUMN IF NOT EXISTS detail TEXT;
+ALTER TABLE clinic_inboxes ADD COLUMN IF NOT EXISTS history_until TEXT;
+ALTER TABLE clinic_apps ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE app_grants ADD COLUMN IF NOT EXISTS approved_version INTEGER;
+ALTER TABLE app_grants ADD COLUMN IF NOT EXISTS copy_key_version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE oauth_codes ADD COLUMN IF NOT EXISTS page_sealed TEXT;
+ALTER TABLE app_grants ADD COLUMN IF NOT EXISTS app_pin TEXT;
+-- Patients' keys are no longer made on an app's server from a half Spine kept: the halves, the addresses an app asked for them from and their count go.
+ALTER TABLE clinic_apps DROP COLUMN IF EXISTS share_from;
+DROP TABLE IF EXISTS backbone_key_shares;
+DELETE FROM app_usage WHERE metric = 'key_shares';`;

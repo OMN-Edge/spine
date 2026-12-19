@@ -77,7 +77,7 @@ A page is read from its headings, its pictures and its buttons, since most visit
 
 ## Drawings
 
-The public pages' pictures are drawn in code (`components/PublicDrawings.tsx`), not image files, so they follow the theme and the language.
+The public pages' pictures are drawn in code (`components/PublicDrawings.tsx`, and `components/PracticeDrawings.tsx` for the doctors' and developers' pages), not image files, so they follow the theme and the language.
 
 - A drawing shows the product doing its work on a document: a report read, a value over the years, a link's slip, the page a doctor opens.
 - Every record in a drawing is invented: the names, the clinics, the values, the dates. No real document is ever copied into one.

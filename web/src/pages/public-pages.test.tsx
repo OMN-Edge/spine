@@ -8,6 +8,7 @@ import HowItWorks from './HowItWorks';
 import Protection from './Protection';
 import Families, { FamiliesPage } from './Families';
 import ForDoctors from './ForDoctors';
+import Developers from './Developers';
 import Encryption from './Encryption';
 import SecurityChecks from './SecurityChecks';
 import Trust from './Trust';
@@ -310,6 +311,42 @@ describe('the page for doctors', () => {
     expect(html.indexOf('What Spine is')).toBeGreaterThan(html.lastIndexOf('</dl>'));
     expect(html).toContain('href="/?ref=doctors"');
   });
+
+  it('shows a practice instead of describing it: the sign for the desk, what a patient chooses, a conversation with an ask (the review of 2026-12-11: six sections of text and one drawing)', () => {
+    const drawings = [...html.matchAll(/<div role="img" aria-label="([^"]+)"/g)].map(m => m[1]);
+    expect(drawings).toHaveLength(4);
+    expect(drawings[1]).toContain('The sign a doctor prints for the desk');
+    expect(drawings[2]).toContain('What a patient chooses when they connect');
+    expect(drawings[3]).toContain('A conversation between a patient and a doctor');
+    const page = text(html);
+    // The drawings carry the screens' own words, so the page and the app cannot say two things.
+    for (const words of ['Scan with Spine to connect', 'What can they see?', 'Nothing for now', 'Today’s visit', 'Documents I choose', 'You asked to see', 'Open records']) expect(page, words).toContain(words);
+    expect(page).toContain('The certificate is never shown to patients.');
+    expect(page).toContain('Spine does not vouch for anyone.');
+    expect(page).toContain('It is not for emergencies, and Spine’s assistant is not in it.');
+    expect(html).toContain('href="/practice"');
+    expect(html).toContain('href="/developers"');
+  });
+});
+
+describe('the page for whoever builds a clinic’s app', () => {
+  const html = main(render(<Developers />, '/developers'));
+
+  it('opens on what a patient ticks, in the consent screen’s own words, with the way to register beside it', () => {
+    const page = text(html);
+    expect(html).toMatch(/<div role="img" aria-label="What a patient sees when a clinic’s app asks to connect/);
+    for (const words of ['Clinica Aurora wants to connect to your Spine', 'Sign you in', 'Know your name and date of birth', 'Send each visit’s documents to these records', 'Allow', 'Not now']) expect(page, words).toContain(words);
+    expect(html.indexOf('href="/clinic-apps"')).toBeLessThan(html.indexOf('What goes where'));
+  });
+
+  it('says who can read what passes, and leaves the commands of the test copy to the guide', () => {
+    const page = text(html);
+    expect(page).toContain('It cannot open a visit.');
+    expect(page).toContain('with a key Spine never holds');
+    expect(page).not.toContain('docker compose');
+    expect(html).toContain('href="/developers/integrations#testing-an-app"');
+    expect(html).toContain('id="guides"');
+  });
 });
 
 /**
@@ -515,5 +552,19 @@ describe('the plans page', () => {
     const pricing = { enabled: true, prices, essential: true, family: true, founding_left: 10 };
     expect(render(<PricingPage pricing={pricing} authenticated options={options} />, '/pricing')).toContain('href="/account"');
     expect(render(<PricingPage pricing={pricing} authenticated={false} options={options} />, '/pricing')).toContain('href="/register"');
+  });
+});
+
+describe('the page for whoever builds a clinic app', () => {
+  it('names the steps, links both guides and the clinic apps page, and gives the description and the MCP server’s address', () => {
+    Object.assign(globalThis.window, { location: { search: '', origin: 'https://spine.example' } });
+    const html = render(<Developers />, '/developers');
+    expect(html.match(/<h1[\s>]/g)).toHaveLength(1);
+    expect(text(html)).toContain('Build a clinic app on Spine');
+    for (const to of ['/developers/integrations', '/developers/clinic-backbone', '/clinic-apps', '/api/openapi.json']) expect(html).toContain(`href="${to}"`);
+    expect(text(html)).toContain('claude mcp add --transport http spine-docs https://spine.example/api/mcp');
+    const ro = text(renderIn('ro', <Developers />, '/developers'));
+    expect(ro).toContain('Construiește o aplicație de clinică pe Spine');
+    expect(ro).not.toContain('How to start');
   });
 });

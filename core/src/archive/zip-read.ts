@@ -24,6 +24,22 @@ export interface ZipReader {
   close(): void;
 }
 
+/**
+ * An entry's name as the person who made the zip saw it. A zip says its names are UTF-8 with a flag, and a Mac's Finder writes UTF-8 without setting it (and in
+ * decomposed form, "s" then a comma below), so a reader that takes an unflagged name as single bytes shows "iesÌ¦ire" for "ieșire". Both readers hand the name over as
+ * one character a byte when the flag is not set (`bytesAsText`); a name whose bytes are valid UTF-8 is read as UTF-8, any other stays as it is, and every name is put
+ * in composed form (NFC), the form text typed on a keyboard has, so it compares, sorts and shows like the same name typed.
+ */
+export function entryName(name: string, bytesAsText: boolean): string {
+  let decoded = name;
+  if (bytesAsText && /[\u0080-\u00ff]/.test(name) && !/[^\u0000-\u00ff]/.test(name)) {
+    try {
+      decoded = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(name, c => c.charCodeAt(0)));
+    } catch { /* not UTF-8: the bytes are the name */ }
+  }
+  return decoded.normalize('NFC');
+}
+
 export const ZipReader = {
   /** Opens a zip with the host's tool (`native-tools.ts`). */
   open: (filePath: string, maxEntries?: number): Promise<ZipReader> => nativeTools().openZip(filePath, maxEntries),

@@ -53,6 +53,14 @@ export async function seedSourceFile(
     photoSet?: boolean;
     fromExport?: boolean;
     sample?: boolean;
+    /** A visit a clinic's app sent: its record (JSON) and who sent it. */
+    clinicRecord?: string;
+    sentBy?: string;
+    /** The visit it came in ('<inbox id>/<delivery id>'), and the visit that replaced it. */
+    deliveryId?: string;
+    replacedBy?: string;
+    uploadedAt?: string;
+    originalFilename?: string;
   } = {},
 ) {
   const store = getStore();
@@ -61,14 +69,18 @@ export async function seedSourceFile(
 
   await store.sourceFiles.create(userId, {
     id,
-    uploadedAt: new Date().toISOString(),
-    originalFilename: 'scan.pdf',
+    uploadedAt: overrides.uploadedAt ?? new Date().toISOString(),
+    originalFilename: overrides.originalFilename ?? 'scan.pdf',
     filePath: overrides.filePath ?? '/tmp/x.pdf',
     mimeType: overrides.mimeType ?? 'application/pdf',
     checksum: overrides.checksum ?? uuidv4(),
     photoSet: overrides.photoSet,
     fromExport: overrides.fromExport,
     sample: overrides.sample,
+    clinicRecord: overrides.clinicRecord,
+    sentBy: overrides.sentBy,
+    deliveryId: overrides.deliveryId,
+    replacedBy: overrides.replacedBy,
   });
 
   if (overrides.status && overrides.status !== 'pending') {

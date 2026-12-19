@@ -18,9 +18,12 @@ export default function PickList({ title, options, values, several = false, done
 }) {
   const { t } = useI18n();
   const box = useRef<HTMLDivElement>(null);
+  // Set up once, whatever the holder passes at each of its draws: a list of several is drawn again at every tick, and starting over moved the keys' place back to the first ticked line.
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
-    const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) onClose(); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close.current(); } };
+    const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) close.current(); };
     document.addEventListener('keydown', key);
     document.addEventListener('mousedown', away);
     // With keys the list starts at what is chosen. Not on a phone: there the line would stay tinted as if it were, ticked or not.
@@ -30,7 +33,7 @@ export default function PickList({ title, options, values, several = false, done
     const was = root.style.overflow;
     if (onPhone()) root.style.overflow = 'hidden';
     return () => { document.removeEventListener('keydown', key); document.removeEventListener('mousedown', away); root.style.overflow = was; };
-  }, [onClose]);
+  }, []);
   return (
     <>
       <div aria-hidden className="fixed inset-0 z-40 touch-none bg-black/50 sm:hidden" />

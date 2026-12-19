@@ -1,6 +1,8 @@
 export interface SourceFile {
   id: string;
   uploaded_at: string;
+  /** When a file restored from an export arrived in this archive (`uploaded_at` is when it was first uploaded); null for any other. What "new to this archive" is measured from: `arrivedAt`. */
+  received_at?: string | null;
   original_filename: string | null;
   file_path: string;
   mime_type: string | null;
@@ -20,6 +22,14 @@ export interface SourceFile {
   raw_count: number;
   /** Made by restoring an export: no model reads it, and it is not started again after an interruption. */
   from_export: boolean;
+  /** A visit's record a clinic sent with the file (JSON, `clinic-record.ts`): its values are kept as sent, and the model reads only its free text. Null for any other upload. */
+  clinic_record?: string | null;
+  /** Who sent it, for a file a clinic's app sent: the name of the inbox it came to (an app's reviewed name). Null for the owner's own uploads. */
+  sent_by?: string | null;
+  /** The visit a clinic's app sent it in, as '<inbox id>/<delivery id>'. Null for any other upload. */
+  delivery_id?: string | null;
+  /** The visit that replaced this one, in the same form: its documents are not shown, and stand as an earlier version of the replacing document's. */
+  replaced_by?: string | null;
 }
 
 export interface Page {
@@ -65,6 +75,8 @@ export interface Document {
   provider: string | null;
   doc_type: DocType | null;
   ai_summary: string | null;
+  /** `clinic`: the summary is the one a clinic's record gave, not a model's (`clinic-record.ts`); null otherwise. */
+  summary_by?: 'clinic' | null;
   user_notes: string | null;
   reviewed: boolean;
   /** What it is written in (a two-letter code), as extraction found it; null if unknown. */
@@ -132,6 +144,8 @@ export interface ShareLink {
   allow_download: boolean;
   /** What the owner tells the doctor about the link, as JSON (`share-overview.ts`); null where nothing. */
   overview: string | null;
+  /** When the link starts to open (a link for an appointment, made when it is booked); null: at once. The server refuses a reader before then. */
+  opens_at: string | null;
 }
 
 export interface UnstructuredElement {
@@ -169,6 +183,8 @@ export interface ExtractionResult {
   provider: string | null;
   doc_type: DocType;
   ai_summary: string;
+  /** `clinic` where the summary is a clinic's record's, not the model's. */
+  summary_by?: 'clinic' | null;
   suggested_tags: string[];
   /** Everyone named on the document in a clinical role, without titles. */
   doctors: Array<{ name: string; specialty: string | null; code?: string | null; role: DoctorRole }>;

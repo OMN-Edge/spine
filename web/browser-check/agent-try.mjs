@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { answerWhenServerGone } from './proxy-error.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'spine-app-check-'));
@@ -102,6 +103,7 @@ const proxy = http.createServer((req, res) => {
     res.writeHead(r.statusCode, { ...r.headers, 'content-security-policy': CSP });
     r.pipe(res);
   });
+  answerWhenServerGone(up, res);
   req.pipe(up);
 }).listen(front);
 const serverLogPath = path.join(data, 'server.log');

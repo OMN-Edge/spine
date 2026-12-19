@@ -85,6 +85,17 @@ describe('the texts a person agrees to', () => {
     expect(refunds).toMatch(/Example SRL sells the plans and the top-up, through Stripe/);
     expect(refunds).toMatch(/Do not send us any document/);
   });
+
+  it('names the DSA point of contact with its languages, how to report illegal content, the SAL route for complaints and free switching (CR-DSA-01, CR-ADR-01, CR-DATA-01)', () => {
+    const terms = legalText('terms', example, { SPINE_OPERATOR_CONTACT: 'help@example.test' })!.markdown;
+    expect(terms).toContain('Our single point of contact, for people who use Spine and for authorities, is help@example.test (Regulation (EU) 2022/2065');
+    expect(terms).toMatch(/write to it in English or Romanian, and a person answers/);
+    expect(terms).toMatch(/believe is illegal, for example through a share link that reached you, tell us at help@example\.test: where it is/);
+    expect(terms).toMatch(/what we did, why, on what facts and rules, and how they can contest it/);
+    expect(terms).toContain('[reclamatiisal.anpc.ro](https://reclamatiisal.anpc.ro)');
+    expect(terms).toMatch(/there is no charge for leaving, for switching or for the export, and no notice to give/);
+    expect(terms).toMatch(/at least two months before, and you can export your records until the end and for thirty days after it/);
+  });
 });
 
 describe('an account that has not agreed', () => {

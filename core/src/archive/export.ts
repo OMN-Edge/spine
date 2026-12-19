@@ -1,15 +1,20 @@
+import { storedClinicRecord } from '../clinic-record.js';
+import { buildStamp } from '../build-stamp.js';
 import { fileSystem } from '../files.js';
 import { newZip } from './zip-write.js';
 import { sha256, sha256Hex } from '../digest.js';
 import path from 'path';
 import { getStore } from '../store/index.js';
 import type { Store } from '../store/index.js';
-import { EDITABLE_COLUMNS, EXPORT_FORMAT, EXPORT_VERSION, MANIFEST_NAME, type Manifest, type ManifestDocument, type ManifestFile, type ManifestPage } from './manifest.js';
+import { personIdentity } from '../identity.js';
+import { SUPPORTED_LANGUAGES } from '../languages.js';
+import { EDITABLE_COLUMNS, EXPORTED_TERM_KINDS, EXPORT_FORMAT, EXPORT_VERSION, MANIFEST_NAME, type Manifest, type ManifestDocument, type ManifestFile, type ManifestPage } from './manifest.js';
 import { extractPdfPages } from './pdf-pages.js';
 import { exportDirectory } from './directory.js';
 import type { Document, SourceFile } from '../types.js';
 import { oneOf } from '../one-of.js';
 import { documentsOfUpload } from '../ingestion/upload-documents.js';
+import { restoresEnded } from './import-file.js';
 
 /**
  * Export: a zip holding the files and a manifest of what was read from them (see `manifest.ts`). Two sizes of the
@@ -17,8 +22,8 @@ import { documentsOfUpload } from '../ingestion/upload-documents.js';
  * was scanned with; the whole archive carries every upload as it was, with the grouping, the hidden pages and
  * your edits (what the owner changed and removed, so a new reading still keeps it). The whole archive also carries how the documents are linked (the care chain, with the owner's decisions),
  * the doctors' directory (those no document names, and two people of one name as two), every tag, merged test names and the answers to "are these the same?"; one
- * document carries the doctors it names, and no links, because a link needs both its ends. Neither carries share links (a link is an access someone was given, and its token is not kept),
- * translations (they are made again) or page images (made again from the file).
+ * document carries the doctors it names, and no links, because a link needs both its ends. Neither carries share links (a link is an access someone was given, and its token is not kept)
+ * or page images (made again from the file); the whole archive carries the kept translations and whose records they are, a single document neither.
  */
 export interface ExportZip {
   stream: AsyncIterable<Uint8Array>;
@@ -52,6 +57,8 @@ async function documentEntry(
   end: number,
   /** Where each doctor of the directory is in the manifest's `people`. */
   personOf: Map<string, number>,
+  /** Its kept translations too: the whole archive's (a restore then translates nothing twice), not a document handed to someone. */
+  withTranslations = false,
 ): Promise<ManifestDocument> {
   const fallback = start;
   const pageOf = (pageId: string) => pageNumberOf.get(pageId) ?? fallback;
@@ -79,6 +86,7 @@ async function documentEntry(
     provider: doc.provider,
     doc_type: doc.doc_type,
     ai_summary: doc.ai_summary,
+    summary_by: doc.summary_by ?? null,
     user_notes: doc.user_notes,
     language: doc.language,
     reviewed: !!doc.reviewed,
@@ -103,10 +111,39 @@ async function documentEntry(
     owner_edited: editedColumns.filter(isEditable),
     removed_fields: [...removedFields],
     removed_measurements: [...removedMeasurements],
+    translations: withTranslations ? await translationsOf(store, userId, doc.id) : [],
   };
 }
 
-async function pageEntry(store: Store, userId: string, page: { id: string; hidden: boolean; rotation: number; raw_text: string | null; extraction_source: ManifestPage['extraction_source'] }, number: number, sourcePage: number): Promise<ManifestPage> {
+/** A document's kept translations, as stored. */
+async function translationsOf(store: Store, userId: string, documentId: string): Promise<ManifestDocument['translations']> {
+  const out: ManifestDocument['translations'] = [];
+  for (const language of await store.translations.languagesFor(userId, documentId)) {
+    if (!(SUPPORTED_LANGUAGES as readonly string[]).includes(language)) continue;
+    const kept = await store.translations.get(userId, documentId, language);
+    if (kept) out.push({ language: language as ManifestDocument['translations'][number]['language'], source_hash: kept.sourceHash, content: kept.content });
+  }
+  return out;
+}
+
+/** The kept wording of terms in every language, of the kinds an export carries. */
+async function termTranslationsOf(store: Store, userId: string): Promise<Manifest['term_translations']> {
+  const kinds = new Set<string>(EXPORTED_TERM_KINDS);
+  const out: Manifest['term_translations'] = [];
+  for (const language of SUPPORTED_LANGUAGES) {
+    for (const t of await store.termTranslations.forLanguage(userId, language)) {
+      if (kinds.has(t.kind)) out.push({ kind: t.kind as Manifest['term_translations'][number]['kind'], language, source_text: t.sourceText, translated: t.translated });
+    }
+  }
+  return out;
+}
+
+type ExportedPage = {
+  id: string; hidden: boolean; rotation: number; raw_text: string | null; extraction_source: ManifestPage['extraction_source'];
+  is_continuation: boolean | null; continuation_confidence: number | null;
+};
+
+async function pageEntry(store: Store, userId: string, page: ExportedPage, number: number, sourcePage: number, withContinuation = true): Promise<ManifestPage> {
   const context = await store.pages.findGroundingContext(userId, page.id);
   return {
     number,
@@ -116,6 +153,9 @@ async function pageEntry(store: Store, userId: string, page: { id: string; hidde
     extraction_source: page.extraction_source,
     raw_text: page.raw_text,
     elements: context?.elements ?? [],
+    continuation: withContinuation && page.is_continuation !== null
+      ? { is: !!page.is_continuation, confidence: page.continuation_confidence }
+      : null,
   };
 }
 
@@ -177,13 +217,22 @@ export async function exportDocument(userId: string, documentId: string): Promis
     path: entryName,
     original_filename: upload.original_filename,
     photo_set: upload.photo_set,
+    sent_by: upload.sent_by ?? null,
+    delivery_id: upload.delivery_id ?? null,
+    replaced_by: upload.replaced_by ?? null,
+    clinic_record: storedClinicRecord(upload.clinic_record),
     sha256: sha256Hex(content),
     page_count: pages.length,
-    pages: await Promise.all(pages.map(async (p, i) => pageEntry(store, userId, { ...p, hidden: false }, i + 1, i + 1))),
+    // Handed to someone: when it was uploaded to Spine is not theirs to know.
+    uploaded_at: null,
+    grouping_confirmed: true,
+    // Trimmed to its own pages, whose neighbours are not the ones the reading compared: what it said of them is left out.
+    pages: await Promise.all(pages.map(async (p, i) => pageEntry(store, userId, { ...p, hidden: false }, i + 1, i + 1, false))),
     documents: [read],
   };
-  const manifest: Manifest = { format: EXPORT_FORMAT, version: EXPORT_VERSION, exported_at: new Date().toISOString(), kind: 'document', files: [entry], links: [], episodes: [],
+  const manifest: Manifest = { format: EXPORT_FORMAT, version: EXPORT_VERSION, exported_at: new Date().toISOString(), made_by: buildStamp(), kind: 'document', files: [entry], links: [], episodes: [],
     people: (read.doctors.length > 0 ? named : []).map(d => ({ name: d.name, specialty: d.specialty, clinic: d.clinic, license_code: d.license_code })), tags: [], test_aliases: [], decisions: [],
+    term_translations: [], person: null,
   };
   return {
     stream: zipOf(manifest, [{ path: entryName, from: content }]),
@@ -207,10 +256,15 @@ export async function exportDocumentPdf(userId: string, documentId: string): Pro
   }
 }
 
-/** Everything the person has: each finished upload with its pages, documents and edits. */
+/**
+ * Everything the person has: every upload with its pages, documents and edits, oldest first. One whose grouping waits for the owner goes as it is, still waiting; one not read
+ * yet (waiting for the reading service, or failed) goes as its file alone, to be read when it is restored, so no original is left behind.
+ */
 export async function exportArchive(userId: string): Promise<ExportZip | 'empty'> {
+  // An upload being restored from an import has its pages only once the restore ends; asked for meanwhile, the export waits for it rather than carry the file alone.
+  await restoresEnded(userId);
   const store = getStore();
-  const uploads = (await store.sourceFiles.listFor(userId)).filter(u => u.status === 'done');
+  const uploads = (await store.sourceFiles.listFor(userId)).reverse();
   const entries: ManifestFile[] = [];
   const files: Array<{ path: string; from: string }> = [];
   // Where each exported document sits in the manifest, which is how a link names it (ids are made again on import).
@@ -220,9 +274,9 @@ export async function exportArchive(userId: string): Promise<ExportZip | 'empty'
   for (const summary of uploads) {
     const upload: SourceFile | null = await store.sourceFiles.findFor(userId, summary.id);
     if (!upload || !fileSystem().existsSync(upload.file_path)) continue;
-    const pages = await store.pages.listForSourceFile(userId, upload.id);
-    if (pages.length === 0) continue;
-    const documents = await documentsOfUpload(getStore(), userId, upload.id, { includeHidden: true });
+    // Pages are written in one transaction with the upload's documents (`pipeline.ts`), so an upload has all of them or none: none until it has been read.
+    const pages = upload.status === 'done' ? await store.pages.listForSourceFile(userId, upload.id) : [];
+    const documents = pages.length > 0 ? await documentsOfUpload(getStore(), userId, upload.id, { includeHidden: true }) : [];
 
     const ext = path.extname(upload.file_path).toLowerCase() || '.bin';
     const entryName = `files/${entries.length + 1}${ext}`;
@@ -230,11 +284,17 @@ export async function exportArchive(userId: string): Promise<ExportZip | 'empty'
     entries.push({
       path: entryName,
       original_filename: upload.original_filename,
+      uploaded_at: upload.uploaded_at,
+      grouping_confirmed: pages.length === 0 || upload.grouping_confirmed,
       photo_set: upload.photo_set,
+      sent_by: upload.sent_by ?? null,
+      delivery_id: upload.delivery_id ?? null,
+      replaced_by: upload.replaced_by ?? null,
+      clinic_record: storedClinicRecord(upload.clinic_record),
       sha256: /^[0-9a-f]{64}$/.test(upload.checksum ?? '') ? upload.checksum! : await sha256OfFile(upload.file_path),
       page_count: pages.length,
       pages: await Promise.all(pages.map(p => pageEntry(store, userId, p, p.page_number, p.source_page))),
-      documents: await Promise.all(documents.map(d => documentEntry(store, userId, d, numbered, d.page_start, d.page_end, directory.personOf))),
+      documents: await Promise.all(documents.map(d => documentEntry(store, userId, d, numbered, d.page_start, d.page_end, directory.personOf, true))),
     });
     documents.forEach((d, document) => placed.set(d.id, { file: entries.length - 1, document }));
     files.push({ path: entryName, from: upload.file_path });
@@ -254,8 +314,11 @@ export async function exportArchive(userId: string): Promise<ExportZip | 'empty'
     const documents = e.document_ids.flatMap(id => (placed.get(id) ? [placed.get(id)!] : []));
     return documents.length > 0 ? [{ title: e.title, state: e.state, source: e.source, documents }] : [];
   });
-  const manifest: Manifest = { format: EXPORT_FORMAT, version: EXPORT_VERSION, exported_at: new Date().toISOString(), kind: 'archive', files: entries, links, episodes,
+  const manifest: Manifest = { format: EXPORT_FORMAT, version: EXPORT_VERSION, exported_at: new Date().toISOString(), made_by: buildStamp(), kind: 'archive', files: entries, links, episodes,
     people: directory.people, tags: directory.tags, test_aliases: directory.test_aliases, decisions: directory.decisions,
+    term_translations: await termTranslationsOf(store, userId),
+    // Whose records these are, so a restore into another person's records is asked about first; none where the profile has no name.
+    person: personIdentity().name ? { name: personIdentity().name, born: personIdentity().born } : null,
   };
   return { stream: zipOf(manifest, files), filename: `spine-archive-${stamp()}.zip` };
 }

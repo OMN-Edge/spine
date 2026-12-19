@@ -4,6 +4,8 @@ import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { api, demoLanguageOf, type AuthOptions } from '../api';
 import { frontPage, useAuth } from '../auth';
 import CompanyLine from './CompanyLine';
+import { SalBadge } from './SalBadge';
+import { useOperator } from '../operator';
 import { LogoMark } from './Logo';
 import { useI18n } from '../i18n';
 import { LanguageSwitcher } from './LanguageSwitcher';
@@ -31,6 +33,7 @@ export function usePublicOptions(): PublicOptions {
 export function PublicPage({ options, children, rail = true }: { options: PublicOptions; children: ReactNode; rail?: boolean }) {
   const { t } = useI18n();
   const { authenticated } = useAuth();
+  const operator = useOperator();
   const [menuOpen, setMenuOpen] = useState(false);
   const links = [
     { to: '/how-it-works', label: t('How it works') },
@@ -98,6 +101,7 @@ export function PublicPage({ options, children, rail = true }: { options: Public
             {links.map(l => <Link key={l.to} to={l.to} className="hover:text-ink hover:underline">{l.label}</Link>)}
             <Link to="/encryption" className="hover:text-ink hover:underline">{t('Encryption, in detail')}</Link>
             <Link to="/security-checks" className="hover:text-ink hover:underline">{t('Security checks, for specialists')}</Link>
+            <Link to="/developers" className="hover:text-ink hover:underline">{t('For clinic app developers')}</Link>
           </nav>
           <nav aria-label={t('The rules')} className="flex flex-col gap-2">
             <Link to="/privacy" className="hover:text-ink hover:underline">{t('Privacy notice')}</Link>
@@ -108,7 +112,13 @@ export function PublicPage({ options, children, rail = true }: { options: Public
             <span className="font-mono text-xs text-ink/50" title={BUILD_COMMIT}>{BUILD_COMMIT.slice(0, 7)}{BUILD_COMMIT.endsWith('-dirty') ? '-dirty' : ''}</span>
           </nav>
         </div>
-        <CompanyLine className="mx-auto max-w-6xl px-4 pb-8 text-ink/50 sm:px-6" />
+        {/* Who sells, and where a consumer can take a dispute: both only where a seller is named, so no empty strip otherwise. */}
+        {operator && (
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 pb-8 sm:px-6">
+            <CompanyLine className="text-ink/50" />
+            <SalBadge operator={operator} />
+          </div>
+        )}
       </footer>
     </div>
   );

@@ -97,6 +97,8 @@ export interface SharedBundle {
    * it was kept): the owner of that person may end it, and it ends with the access of whoever made it (T-101).
    */
   profileId: string | null;
+  /** When the copy starts to open (a link for an appointment); null: at once. A reader before then is refused. */
+  opensAt: string | null;
 }
 
 /** A card the server will remind its owner about: the account and the card's id. Nothing of what is on it is known here. */
@@ -129,7 +131,7 @@ export interface SharedRepository {
   /** Public: by the id in the link. Revoked and expired ones are returned as they are; the caller decides. */
   get(id: string): Promise<SharedBundle | null>;
   /** The owner's: makes the row, or replaces its metadata when the same owner publishes again; 'taken' if the id is someone else's or is of the other kind (a share never becomes a card, which has no end), 'revoked' for one that ended, however long ago. */
-  put(userId: string, bundle: { id: string; expiresAt: string; requireApproval: boolean; size: number; blobs: number; blobBytes: number; kind?: 'share' | 'card'; passCheck?: string | null; profileId?: string | null }, now: string): Promise<'ok' | 'taken' | 'revoked' | 'too_many_cards'>;
+  put(userId: string, bundle: { id: string; expiresAt: string; requireApproval: boolean; size: number; blobs: number; blobBytes: number; kind?: 'share' | 'card'; passCheck?: string | null; profileId?: string | null; opensAt?: string | null }, now: string): Promise<'ok' | 'taken' | 'revoked' | 'too_many_cards'>;
   /** The owner says the card is still right (or sends it again): the year for the yearly reminder starts over. False if it is not theirs, not a card, or off. */
   touchCard(userId: string, id: string, now: string): Promise<boolean>;
   /** Live cards last reviewed before one date and not reminded since another: whom to remind. */

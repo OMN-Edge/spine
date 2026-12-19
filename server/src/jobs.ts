@@ -8,6 +8,7 @@ import { noticeStaff } from './staff/notices.js';
 import { dropStaleHolders } from './staff/jobs.js';
 import { endAccessWithoutJob } from './staff/records-access.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
+import { IDEMPOTENCY_MS } from './idempotency.js';
 import { watchBudget } from './plans/budget.js';
 import { sendLifecycleMail } from './lifecycle.js';
 import { sendPlanEndMail } from './plans/plan-mail.js';
@@ -16,6 +17,9 @@ import { watchPricesDaily } from './plans/price-watch.js';
 import { rewardDue } from './plans/invitations.js';
 import { mailWaitingAlerts } from './plans/watch.js';
 import { reasonOf } from './failure.js';
+import { sweepDeposits, sweepUploads } from './backbone/erase.js';
+import { sweepStudies } from './inbox-studies.js';
+import { monthOf } from './apps/usage.js';
 
 /**
  * The work that is done on a clock and not on a request: ended shares are deleted, a card nobody has looked at for a year is reminded, due follow-up
@@ -38,8 +42,11 @@ export const JOBS: Job[] = [
   { name: 'removing ended sign-ins', run: () => sweepSessions() },
   { name: 'removing unconfirmed accounts', run: () => sweepUnverified() },
   { name: 'removing ended limit windows', run: () => getAccountsStore().maintenance.pruneWindows(Date.now()) },
+  // The first answer to a request an app may send again (its Idempotency-Key) is kept a day.
+  { name: 'forgetting the answers kept for retries', run: () => getAccountsStore().maintenance.pruneRequests(new Date(Date.now() - IDEMPOTENCY_MS).toISOString()) },
   // The ids that let a question, a translation or a page be counted once are kept two days (the privacy notice); an account that asks again forgets its own, this forgets the rest.
   // An invitation to a person's records is good for a week and used once: what it carried is in the grant made from it, so neither a used nor a lapsed one is kept.
+  { name: 'removing ended sign-up allowances', run: () => getAccountsStore().allowances.prune(new Date().toISOString()) },
   { name: 'removing used and lapsed invitations', run: () => getAccountsStore().maintenance.pruneInvites(new Date().toISOString()) },
   { name: 'forgetting the ids counted once', run: () => getAccountsStore().maintenance.pruneSeen(new Date(Date.now() - 2 * 24 * 3600e3).toISOString()) },
   // The reminder to add an appointment's documents (SPINE_NUDGE_DAYS) and the mail two weeks before a trial ends; no medical content in either.
@@ -64,6 +71,15 @@ export const JOBS: Job[] = [
   { name: 'telling the people who answer what waits', run: () => noticeStaff() },
   // Requests closed a year ago, and the operator's log's lines older than a year (D11, D21).
   { name: 'removing old requests and log lines', run: async () => { const s = getAccountsStore(); const yearAgo = new Date(Date.now() - 365 * 86_400_000).toISOString(); return (await s.support.prune(yearAgo)) + (await s.staff.pruneLog(yearAgo)); } },
+  // What clinic apps did, after a year; an account's "ended" kept for its apps after thirty days (docs/integrations.md, "What happened").
+  { name: 'removing old app events', run: () => getAccountsStore().apps.pruneEvents(new Date(Date.now() - 365 * 86_400_000).toISOString(), new Date(Date.now() - 30 * 86_400_000).toISOString()) },
+  // Who signed in to an app in a month that has ended: the random ids that count each person once are kept for their month only (the privacy notice).
+  { name: 'forgetting who counted in past months', run: () => getAccountsStore().apps.prunePeople(monthOf()) },
+  // A clinic's large records not finished within their day (docs/clinic-backbone.md, "Large records").
+  { name: 'removing unfinished clinic uploads', run: () => sweepUploads() },
+  // Large files in a visit that were not finished, or that the patient's device did not take in by their time (docs/integrations.md, "A large file in a visit").
+  { name: 'removing large files nobody took in', run: () => sweepStudies() },
+  { name: 'removing files patients sent that nobody reviewed', run: () => sweepDeposits() },
   // Where the country file is kept in the bucket, once a day; nothing anywhere else.
   { name: 'refreshing the country file', run: () => refreshCountryFile() },
 ];

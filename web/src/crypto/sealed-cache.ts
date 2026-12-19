@@ -18,6 +18,8 @@ export interface SealedCache {
   forget(id: string): Promise<void>;
   /** Drops what the vault no longer lists (objects another device removed, or this one). */
   keepOnly(ids: Set<string>): Promise<void>;
+  /** Lets go of the browser's storage, so a sign-out can remove it: Safari waits, without a word, for every holder to let go. */
+  close(): void;
 }
 
 const DATABASE = 'spine-sealed';
@@ -25,6 +27,10 @@ const OBJECTS = 'objects';
 const META = 'meta';
 /** About how much one account keeps; the least recently used go first. */
 const MAX_BYTES = 300 * 1024 * 1024;
+/** How long the browser is given to open or remove the copy. Safari answers neither while another holder has it open; past this, the app goes on without it. */
+export const STORAGE_WAIT_MS = 5000;
+/** Set in `localStorage` while a removal the browser did not finish waits to be tried again (`clearLeftoverSealedCache`). */
+const LEFTOVER = 'spine-sealed-leftover';
 /** What a stored object costs besides its body (key, wrapped key, bookkeeping), for the count. */
 const OVERHEAD = 256;
 
@@ -41,6 +47,8 @@ class IdbSealedCache implements SealedCache {
   private flushing: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly db: IDBDatabase, private readonly scope: string, private readonly max: number) {}
+
+  close(): void { try { this.db.close(); } catch { /* already closed */ } }
 
   private key(id: string) { return `${this.scope}\u0000${id}`; }
   private range() { return IDBKeyRange.bound(`${this.scope}\u0000`, `${this.scope}\u0000￿`); }
@@ -187,17 +195,24 @@ export async function openSealedCache(scope: string, max = MAX_BYTES): Promise<S
     const quota = (await navigator.storage?.estimate?.().catch(() => undefined))?.quota;
     if (quota) max = Math.min(max, Math.floor(quota / 10));
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      let settled = false;
+      const settle = (then: () => void) => { if (!settled) { settled = true; clearTimeout(timer); then(); } };
       const open = indexedDB.open(DATABASE, 1);
       open.onupgradeneeded = () => {
         open.result.createObjectStore(OBJECTS);
         open.result.createObjectStore(META).createIndex('used', 'used');
       };
-      open.onsuccess = () => resolve(open.result);
-      open.onerror = () => reject(open.error);
-      open.onblocked = () => reject(new Error('the storage is in use by an older version of the page'));
+      // Opened after this gave up on it: closed at once, since a connection nobody holds would keep a later sign-out's removal waiting.
+      open.onsuccess = () => { if (settled) open.result.close(); else settle(() => resolve(open.result)); };
+      open.onerror = () => settle(() => reject(open.error));
+      open.onblocked = () => settle(() => reject(new Error('the storage is in use by an older version of the page')));
+      // A removal still waiting (a sign-out in another tab) holds the open back; the records open without the copy rather than wait.
+      const timer = setTimeout(() => settle(() => reject(new Error('the browser did not open the storage in time'))), STORAGE_WAIT_MS);
     });
+    // Asked to remove or change the database (a sign-out, here or in another tab): let go at once, or Safari waits for this connection forever.
+    db.onversionchange = () => db.close();
     const cache = new IdbSealedCache(db, scope, max);
-    await cache.init();
+    try { await cache.init(); } catch (err) { db.close(); throw err; }
     return cache;
   } catch (err) {
     console.debug('[core] no local copy of sealed objects:', (err as Error)?.message ?? String(err));
@@ -205,15 +220,33 @@ export async function openSealedCache(scope: string, max = MAX_BYTES): Promise<S
   }
 }
 
-/** Removes every account's copy from this browser: what signing out does. Never fails; a copy that cannot be removed is ciphertext. */
+/**
+ * Removes every account's copy from this browser: what signing out does. Never fails and never hangs: a browser that does not answer in
+ * `STORAGE_WAIT_MS` (Safari, while something still holds the database open) is left to it, and the removal is tried again at the next
+ * unlock (`clearLeftoverSealedCache`). A copy that is not removed yet is ciphertext.
+ */
 export async function clearSealedCache(): Promise<void> {
   if (typeof indexedDB === 'undefined') return;
-  await new Promise<void>(resolve => {
+  const done = await new Promise<boolean>(resolve => {
     try {
       const request = indexedDB.deleteDatabase(DATABASE);
-      request.onsuccess = () => resolve();
-      request.onerror = () => resolve();
-      request.onblocked = () => resolve();
-    } catch { resolve(); }
+      request.onsuccess = () => resolve(true);
+      request.onerror = () => resolve(false);
+      request.onblocked = () => resolve(false);
+      const timer = setTimeout(() => resolve(false), STORAGE_WAIT_MS);
+      request.onsuccess = () => { clearTimeout(timer); resolve(true); };
+    } catch { resolve(false); }
   });
+  try {
+    if (done) localStorage.removeItem(LEFTOVER);
+    else localStorage.setItem(LEFTOVER, '1');
+  } catch { /* no storage to note it in: the next sign-out removes it */ }
+  if (!done) console.debug('[sign out] the browser did not remove the local copy of sealed objects yet; it is tried again at the next unlock');
+}
+
+/** A removal a sign-out could not finish, tried again before the records open, when nothing on the page holds the database. */
+export async function clearLeftoverSealedCache(): Promise<void> {
+  let left = false;
+  try { left = localStorage.getItem(LEFTOVER) === '1'; } catch { return; }
+  if (left) await clearSealedCache();
 }

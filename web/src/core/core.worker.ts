@@ -332,6 +332,8 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
       // Refuses (code `unsaved`) rather than dropping what could not be saved; the page asks the person, and may say `force`.
       await core?.close(m.force);
       await session?.close();
+      // The records of others this account may open hold a copy of their own: each lets go too.
+      for (const g of grants.values()) await g.session.close().catch(() => undefined);
       core = null; session = null; currentProfile = ''; knownProfiles = []; grants.clear();
       post({ id: m.id, ok: true });
     } else if (m.type === 'save') {

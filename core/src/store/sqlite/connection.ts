@@ -1,3 +1,4 @@
+import { fillRecordRoles } from '../backbone-schema.js';
 import type { Database, OpenDatabase } from './driver.js';
 import { accountsSchema } from './schema-accounts.js';
 import { recordsSchema } from './schema-records.js';
@@ -60,6 +61,38 @@ type InPlace = [table: string, column: string, definition: string];
 const textColumns = (table: string, columns: string[]): InPlace[] => columns.map(column => [table, column, 'TEXT']);
 
 const IN_PLACE: InPlace[] = [
+  // When a file restored from an export arrived in this archive (its `uploaded_at` is when it was first uploaded, elsewhere): none for any other upload.
+  ['source_files', 'received_at', 'TEXT'],
+  // How many times an app changed what a person approves, and which of those each person approved (SECURITY.md M-61): none before.
+  ['clinic_apps', 'version', 'INTEGER NOT NULL DEFAULT 0'],
+  ['app_grants', 'approved_version', 'INTEGER'],
+  // A person's key for an app's copies of their chart, made on their device (docs/clinic-backbone.md, step 10): every approval before is at the first.
+  ['app_grants', 'copy_key_version', 'INTEGER NOT NULL DEFAULT 1'],
+  ['oauth_codes', 'page_sealed', 'TEXT'],
+  // The app's signing key, pinned by the person's device with the approval (SECURITY.md M-62): none before.
+  ['app_grants', 'app_pin', 'TEXT'],
+  // What an app's event adds to its kind (a study, a reason, a count; docs/integrations.md, "What happened"): events from before have none.
+  ['app_events', 'detail', 'TEXT'],
+  // When a window for sending the whole of a patient's history, which the patient opened under Account, ends (docs/integrations.md, "Sending a history"): none opened before.
+  ['clinic_inboxes', 'history_until', 'TEXT'],
+  // The room a clinic keeps for its large records on their way (docs/clinic-backbone.md, "Large records").
+  ['backbone_clinics', 'pending', 'BIGINT NOT NULL DEFAULT 0'],
+  // The drop box patients send files to for review, and the sessions that may only do that (docs/clinic-backbone.md, "Deposits from patients").
+  ['backbone_clinics', 'dropbox_version', 'INTEGER NOT NULL DEFAULT 0'],
+  ['backbone_clinics', 'dropbox_stale', 'INTEGER NOT NULL DEFAULT 0'],
+  ['backbone_clinics', 'deposit_roles', "TEXT NOT NULL DEFAULT 'owner,admin,doctor'"],
+  ['backbone_clinics', 'deposit_confirm_mb', 'INTEGER NOT NULL DEFAULT 100'],
+  ['backbone_sessions', 'kind', "TEXT NOT NULL DEFAULT 'clinic'"],
+  ['backbone_sessions', 'jkt', "TEXT NOT NULL DEFAULT ''"],
+  // A patient's copy's versions are records that name it (docs/clinic-backbone.md, "A patient's copy"), and a deposit names the drop-box session it was
+  // started in, not an account (docs/clinic-backbone.md, "Deposits from patients").
+  ['backbone_records', 'copy_id', 'TEXT'],
+  // The role a record's writer held when it was stored, and the roles a log entry gives or changes (docs/clinic-backbone.md, step 4): `fillRecordRoles`
+  // gives the records from before theirs where the log can tell it.
+  ['backbone_records', 'created_by_role', 'TEXT'],
+  ['backbone_log', 'role_before', 'TEXT'],
+  ['backbone_log', 'role_after', 'TEXT'],
+  ['backbone_deposits', 'opened_by', 'TEXT'],
   // A passkey that opens the vault holds the account key sealed under a key its PRF output makes; the server cannot open it.
   ['user_passkeys', 'wrapped_key', 'TEXT'],
   // The sign-up a confirmation link is for (S-98): links from before are for the account's own.
@@ -80,6 +113,8 @@ const IN_PLACE: InPlace[] = [
   ['share_links', 'overview', 'TEXT'],
   // Whether a link's reader may download the pages (T-68): every earlier link may not.
   ['share_links', 'allow_download', 'INTEGER NOT NULL DEFAULT 0'],
+  // When a link starts to open (a link for an appointment): every earlier link opens at once.
+  ['share_links', 'opens_at', 'TEXT'],
   ['share_links', 'include_scans', 'INTEGER NOT NULL DEFAULT 0'],
   ['share_links', 'language', 'TEXT'],
   ['share_links', 'allow_chat', 'INTEGER NOT NULL DEFAULT 0'],
@@ -105,7 +140,7 @@ const IN_PLACE: InPlace[] = [
   // The emergency card is a sealed bundle of its own kind; every earlier bundle is a share.
   ['shared_bundles', 'kind', "TEXT NOT NULL DEFAULT 'share'"],
   // When a card was last reviewed and last reminded about (the yearly reminder). Null for every earlier bundle.
-  ...textColumns('shared_bundles', ['reviewed_at', 'reminded_at', 'pass_check', 'profile_id']),
+  ...textColumns('shared_bundles', ['reviewed_at', 'reminded_at', 'pass_check', 'profile_id', 'opens_at']),
   // What a subscription is to (Premium, or the family plan). Every earlier one is Premium.
   ['subscriptions', 'plan', "TEXT NOT NULL DEFAULT 'premium'"],
   // When a subscription was bought (the fourteen days to withdraw start there): rows from before have none.
@@ -141,6 +176,16 @@ const IN_PLACE: InPlace[] = [
   // Told apart from an upload read by the pipeline, so one interrupted by a reload is read again and a restore is not. Every earlier upload was read.
   ['source_files', 'from_export', 'INTEGER NOT NULL DEFAULT 0'],
   ['source_files', 'grouping_confirmed', 'INTEGER NOT NULL DEFAULT 1'],
+  // A visit's record a clinic sent with the file. Every earlier upload has none.
+  ['source_files', 'clinic_record', 'TEXT'],
+  // Who sent a clinic's file, and whose words a summary is. Every earlier upload is the owner's, every earlier summary a model's.
+  ['source_files', 'sent_by', 'TEXT'],
+  // The visit a clinic's app sent a file in, and the visit that replaced it ("Correcting a visit"): files from before are in none.
+  // A file taken in whose taking Spine has not been told yet (the call failed), so the device tells it again at its next look: none before.
+  ['kept_files', 'untold', 'TEXT'],
+  ['source_files', 'delivery_id', 'TEXT'],
+  ['source_files', 'replaced_by', 'TEXT'],
+  ['documents', 'summary_by', 'TEXT'],
 ];
 
 function addColumnsInPlace(db: Database): void {
@@ -154,6 +199,25 @@ function addColumnsInPlace(db: Database): void {
     const present = columns(table);
     if (present.length > 0 && !present.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
+
+  // A deposit named its patient's account, their grant and their identifier for the app; it names none of them now, so they go, with the index on the account.
+  const deposits = columns('backbone_deposits');
+  if (deposits.includes('grant_id')) {
+    db.transaction(() => {
+      db.exec('DROP INDEX IF EXISTS idx_backbone_deposits_user');
+      for (const column of ['user_id', 'grant_id', 'sub']) db.exec(`ALTER TABLE backbone_deposits DROP COLUMN ${column}`);
+    })();
+  }
+
+  // Patients' keys are no longer made on an app's server from a half Spine kept: the halves, the addresses an app asked for them from and their count go.
+  if (columns('clinic_apps').includes('share_from')) db.exec('ALTER TABLE clinic_apps DROP COLUMN share_from');
+  db.exec('DROP TABLE IF EXISTS backbone_key_shares');
+  if (columns('app_usage').length > 0) db.exec("DELETE FROM app_usage WHERE metric = 'key_shares'");
+
+  // No clinic opens every file to every member any more: one that had chosen it keeps the default, and makes its patients' care files from now on.
+  if (columns('backbone_clinics').length > 0) db.exec("UPDATE backbone_clinics SET access = 'care_team_and_admins' WHERE access = 'everyone'");
+
+  if (columns('backbone_records').length > 0) db.exec(fillRecordRoles);
 
   // The two that do more than add a column, each in a transaction of its own.
   const pages = columns('pages');

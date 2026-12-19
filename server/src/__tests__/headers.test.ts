@@ -18,6 +18,17 @@ describe('the server’s own log', () => {
     expect(root('server/src/index.ts')).toContain('serializers: { req: loggedRequest }');
     await app.close();
   });
+
+  it('keeps a patient’s copy’s address without its id, which reads it (docs/clinic-backbone.md, step 10)', async () => {
+    const lines: string[] = [];
+    const app = Fastify({ logger: { serializers: { req: loggedRequest }, stream: { write: (line: string) => { lines.push(line); } } } });
+    app.get('/api/backbone/copies/:copy/versions', async () => 'ok');
+    const id = 'Q'.repeat(43);
+    expect((await app.inject({ method: 'GET', url: `/api/backbone/copies/${id}/versions` })).statusCode).toBe(200);
+    expect(lines.join('')).toContain('"url":"/api/backbone/copies/:copy/versions"');
+    expect(lines.join('')).not.toContain(id);
+    await app.close();
+  });
 });
 
 describe('the headers the server sets when no proxy of ours is in front', () => {

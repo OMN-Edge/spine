@@ -23,6 +23,8 @@ const resident = (a: string, e: Entry): Uint8Array => {
   }
   return e.data;
 };
+/** The vault files of a kept file (`kept/<user>/<id>/<n>`, the core's `routes/kept-files.ts`): large, read back one piece at a time, never needed whole in memory. */
+export const KEPT = /(^|\/)kept\//;
 const files = new Map<string, Entry>();
 const dirs = new Set<string>(['/']);
 
@@ -150,7 +152,12 @@ export const browserFiles: Files = {
   async *readStream(p) {
     const entry = files.get(abs(p));
     if (!entry) fail('ENOENT', 'open', p);
-    yield resident(abs(p), entry);
+    try {
+      yield resident(abs(p), entry);
+    } finally {
+      // A piece of a kept file is read once, to be sent on (a download): the vault has it, so it is not left in memory when the reader is done.
+      if (KEPT.test(abs(p))) memory.evict(p);
+    }
   },
   writeStream(p) {
     const chunks: Uint8Array[] = [];

@@ -43,6 +43,22 @@ beforeEach(() => {
 });
 afterEach(async () => { await device.lock(true).catch(() => undefined); vi.unstubAllGlobals(); });
 
+describe('opening the device’s core', () => {
+  it('first removes the local copy a sign-out left behind, whichever way the person came in', async () => {
+    const marks = new Map([['spine-sealed-leftover', '1']]);
+    vi.stubGlobal('localStorage', { getItem: (k: string) => marks.get(k) ?? null, setItem: (k: string, v: string) => marks.set(k, v), removeItem: (k: string) => marks.delete(k) });
+    const deleteDatabase = vi.fn(() => { const r = { onsuccess: null as null | (() => void), onerror: null, onblocked: null }; setTimeout(() => r.onsuccess?.(), 0); return r; });
+    vi.stubGlobal('indexedDB', { deleteDatabase });
+    await device.unlock(new Uint8Array(32));
+    expect(deleteDatabase).toHaveBeenCalledTimes(1);
+    expect(marks.has('spine-sealed-leftover')).toBe(false);
+    await device.lock(true);
+    marks.set('spine-sealed-leftover', '1');
+    await device.unlockWithPasskey({ credentialId: 'c', wrapped: 'w', prf: new Uint8Array(32) } as never);
+    expect(deleteDatabase).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('locking the device’s core from the page', () => {
   it('stops with UnsavedChangesError, and keeps the core open, when the worker holds changes the vault does not have', async () => {
     await device.unlock(new Uint8Array(32));

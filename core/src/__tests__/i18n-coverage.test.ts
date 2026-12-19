@@ -8,12 +8,16 @@ import { INTERFACE_LANGUAGES, READER_LANGUAGES } from '../languages.js';
  * dictionaries (ro, fr, de) must have all of them and nothing else, with the same {placeholders}, so a string
  * added to a screen cannot reach a reader in English by accident, and a dictionary entry cannot go stale.
  * This reads the web source as text: there is no web test runner. `tr` is TrendChart's name for t, which its loops use.
+ * The chat's parts are chat-kit's (its own package, installed from its release): their few words are said through `words()`, which Spine gives its t(), so they are Spine's strings too; they are read from the installed package's built files.
  */
 const WEB = resolve(__dirname, '../../../web/src');
+const KIT = resolve(__dirname, '../../../node_modules/@omn-edge/chat-kit/dist');
+const kitSources = () => readdirSync(KIT).filter(name => name.endsWith('.js')).map(name => join(KIT, name));
 const LANGUAGES = ['ro', 'fr', 'de'] as const;
 
 const STR = String.raw`(?:'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|\`((?:[^\`\\$]|\\.)*)\`)`;
 const SINGLE = new RegExp(String.raw`(?<![\w.])(?:t|tx|tr|msg)\(\s*${STR}`, 'g');
+const KIT_WORDS = new RegExp(String.raw`(?<![\w.])words\(\s*${STR}`, 'g');
 const PLURAL = new RegExp(String.raw`(?<![\w.])tn\(\s*[^,()]*(?:\([^()]*\))?[^,()]*,\s*${STR}\s*,\s*${STR}`, 'g');
 
 const unescape = (s: string) => s.replace(/\\(.)/g, (_, c: string) => (c === 'n' ? '\n' : c));
@@ -22,17 +26,17 @@ const first = (...parts: Array<string | undefined>) => unescape(parts.find(p => 
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap(name => {
     const path = join(dir, name);
-    if (statSync(path).isDirectory()) return sources(path);
+    if (statSync(path).isDirectory()) return name === '__tests__' ? [] : sources(path);
     return /\.(ts|tsx)$/.test(name) && !path.endsWith(join('i18n', 'index.tsx')) ? [path] : [];
   });
 }
 
-function used(files = sources(WEB), withHelp = true): { singles: Set<string>; plurals: Set<string> } {
+function used(files = [...sources(WEB), ...kitSources()], withHelp = true): { singles: Set<string>; plurals: Set<string> } {
   const singles = new Set<string>(['Document', 'Unknown date']);
   const plurals = new Set<string>();
   for (const file of files) {
     const text = readFileSync(file, 'utf8');
-    for (const m of text.matchAll(SINGLE)) singles.add(first(m[1], m[2], m[3]));
+    for (const m of text.matchAll(file.startsWith(KIT) ? KIT_WORDS : SINGLE)) singles.add(first(m[1], m[2], m[3]));
     for (const m of text.matchAll(PLURAL)) plurals.add(`${first(m[1], m[2], m[3])}|${first(m[4], m[5], m[6])}`);
   }
   // The display names in titles.ts are looked up by key at run time, so their values are the strings.
@@ -61,6 +65,8 @@ function readerFiles(): string[] {
   const walk = (file: string) => {
     if (seen.has(file)) return;
     seen.add(file);
+    // The chat's parts a reader's page draws are chat-kit's.
+    if (/from\s+['"]@omn-edge\/chat-kit['"]/.test(readFileSync(file, 'utf8'))) for (const kit of kitSources()) seen.add(kit);
     for (const m of readFileSync(file, 'utf8').matchAll(/(?:import|export)[^'"]*?from\s+['"](\.[^'"]+)['"]|import\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
       const base = resolve(dirname(file), m[1] ?? m[2]!);
       const found = [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts')].find(c => existsSync(c) && statSync(c).isFile());

@@ -232,6 +232,29 @@ describe('S15 — billing is a service of its own that imports nothing of Spine\
   });
 });
 
+describe('S17 — the chat is chat-kit, a package of its own, installed from its release', () => {
+  const RELEASE = /^https:\/\/github\.com\/OMN-Edge\/chat-kit\/releases\/download\/v(\d+\.\d+\.\d+)\/omn-edge-chat-kit-\1\.tgz$/;
+
+  it('is declared by the web app as one release\u2019s file, held by its hash in the lockfile, and has no copy in this repository', () => {
+    const web = JSON.parse(fs.readFileSync(path.join(repo, 'web/package.json'), 'utf8')) as { dependencies: Record<string, string> };
+    expect(web.dependencies['@omn-edge/chat-kit']).toMatch(RELEASE);
+    const lock = JSON.parse(fs.readFileSync(path.join(repo, 'package-lock.json'), 'utf8')) as { packages: Record<string, { resolved?: string; integrity?: string }> };
+    const kit = lock.packages['node_modules/@omn-edge/chat-kit'];
+    expect(kit?.resolved).toBe(web.dependencies['@omn-edge/chat-kit']);
+    expect(kit?.integrity).toMatch(/^sha512-/);
+    const root = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8')) as { workspaces: string[] };
+    expect(root.workspaces.some(w => w.includes('chat'))).toBe(false);
+    expect(fs.existsSync(path.join(repo, 'chat-kit'))).toBe(false);
+  });
+
+  it('is reached by its name alone (the package, /screen, /style.css), never by a path into it', () => {
+    const reaching = walk(path.join(repo, 'web', 'src')).flatMap(file => specifiers(file)
+      .filter(s => /chat-kit/.test(s) && !['@omn-edge/chat-kit', '@omn-edge/chat-kit/screen', '@omn-edge/chat-kit/style.css'].includes(s))
+      .map(s => `${rel(file)} -> ${s}`));
+    expect(reaching).toEqual([]);
+  });
+});
+
 describe('S16 — Spine reaches billing through its client alone', () => {
   /** Where Spine keeps its side of billing: the client, the events it reacts to, its copy of the subscriptions, and (while billing runs in this process) the store billing is given. */
   const SIDE = 'server/src/billing/';

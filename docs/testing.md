@@ -65,6 +65,7 @@ The structural rules (layering, what the shared code may import, what ships in a
 | `npm run check:browser -w spine-web` | Does each native piece of the core work in real Chrome (text, rendering, OCR, photos, zip, stamps, signature chain)? | Chrome, a build |
 | `npm run check:webkit -w spine-web` | The same steps in WebKit, the engine of every browser on an iPhone, where a worker differs from Chrome's (a picture in a PDF could not be drawn there)? | WebKit (`npx playwright-core install webkit`), a build |
 | `cd web && npm run check:app` | The whole app in real browsers, against a real server and relay: sign-up, vault, upload, search, two devices on one account, shares that follow the records, signatures, passkeys, export and import | Chrome, a build |
+| `cd web && npm run check:clinic-app` | The steps of "Testing an app" in integrations.md on a test copy: `sandbox-people`, an app registered with its key file, `open-app`, a patient signing in to it, the code exchanged and what was sealed to the app opened, a visit delivered and taken in by the patient's device, a mail in the outbox. No relay | Chrome, a build |
 | `cd web && npm run check:admin-ai` | The AI page of the admin in a real browser, against a real server and the real relay with the provider of `.env` (one small call per model checked, nothing of a person's): only the provider the relay runs shown, a model the provider does not have refused, a real one checked and saved, "Switching" until the relay runs it within half a minute, the providers' price pages read and a proposal applied, no sideways scroll on a phone, and back to the environment's model. Screenshots to `.workspace/ux/<day>/ai` | Chrome, a build, the model settings in `.env` |
 | `cd web && npm run check:buy-flow` | The buy flow in a real browser against Stripe's sandbox (the `.env`'s test key): an administrator makes a code on `/admin/codes`, the plans, the checkout asking for the billing details and keeping them at Stripe, a wrong code refused and the code applied, "Continue to payment" opening Stripe's page whose session charges what the page showed, the page after paying waiting, the plan card, and the code turned off. Nothing is paid; the customer and coupon made are deleted after. Screenshots to `.workspace/ux/<day>/buy` | Chrome, a build, a Stripe test key in `.env` |
 | `cd web && npm run check:sort` | "Sort automatically" on the grouping screen, stage by stage: a shuffled PDF is uploaded, the suggestion asked for, edited and applied, and the grouping confirmed. `SPINE_CHECK_REAL=1` uses the real model and marks its suggestion. Screenshots to `.workspace/ux/<day>/sort` | Chrome, a build |
@@ -96,7 +97,7 @@ CI runs the parts of `./scripts/check.sh` as separate jobs, and the two scans di
 
 | `./scripts/check.sh` | What it runs |
 |---|---|
-| `server` | The type-checks, the tests of core, the two packages and the server, `test:accounts`, the smoke test and the dependency audit |
+| `server` | The type-checks, the tests of core, the two packages and the server, on each engine (`test:accounts`, `test:shim`, and `test:postgres` for the server), the smoke test and the dependency audit |
 | `web` | The web tests, the web build and the dependency audit |
 | `scan` | The secret scan (gitleaks) and the code scan (semgrep); `scan-semgrep` runs only the second |
 | `all` (or nothing) | `server`, `web` and `scan` |
@@ -105,7 +106,7 @@ CI runs the parts of `./scripts/check.sh` as separate jobs, and the two scans di
 | `browser-app-slow` | `check:app` with every page four times slower (`SPINE_CHECK_SLOW=4`): the bugs of a slow device. CI runs it on every pull request, beside the others |
 | `browser-app-jitter` | `check:app` with the requests held at random (`SPINE_CHECK_JITTER`, a new seed each run): the bugs of two things finishing in another order |
 
-No part runs `test:shim`, `test:postgres` or the coverage report: run those yourself. A change that touches the store, the change log or the vault is not done until `test:accounts`, `test:shim` and `check:app` have run: each has caught a bug the others could not.
+No part runs the coverage report: run it yourself. A change that touches the store, the change log or the vault is not done until `test:accounts`, `test:shim` and `check:app` have run: each has caught a bug the others could not.
 
 ## Where the unit tests are
 
@@ -253,6 +254,23 @@ npm run check:app -w spine-web       # the demo (with files of one's own, kept i
 | `SPINE_CHECK_RESTORE=/path/to/export.zip` | Restores a Spine export through the Upload page and checks that every document of its manifest that is not set aside is on the timeline after a reload and an unlock, and that no model was asked to read or write one. Only counts are printed. |
 
 Every run also exports everything from the first account and imports it into a second one, then exports again and compares the two manifests (apart from ids, times, the order and numbering of the files, and episodes the app only proposed), before and after a reload: what comes out of one device is what another puts back.
+
+## A load test of a test copy
+
+`server/scripts/load-test.mjs` finds what breaks first when many people are signed in and many clinics' apps are at work, and compares a run before and after a change. It is free, and it is not a number to promise: it measures this machine, one process, one address and (unless the copy was started on Postgres) SQLite, with invented people.
+
+```
+# the copy, as "Testing an app" starts one: a name for this machine, open sign-up, the mail written to a file
+cd server && DATA_DIR=/tmp/spine-load PORT=3000 SPINE_DOMAIN=localhost:3000 SPINE_MAILER=outbox SPINE_REGISTRATION=open SESSION_SECRET=<32 characters> node dist/index.js
+# the test, from another shell, with the same DATA_DIR so that it can open its own clinic app
+cd server && DATA_DIR=/tmp/spine-load BASE_URL=http://localhost:3000 OUTBOX=/tmp/spine-load/outbox.jsonl OPEN_APP_CMD="node dist/cli.js open-app" node scripts/load-test.mjs --accounts 20 --seconds 60
+```
+
+What it does: it makes `--accounts` invented people through the real sign-up, confirmation (the link it reads in the outbox) and sign-in routes; registers one clinic app, opens it with `OPEN_APP_CMD` (without it only the account routes run); has every person allow it, which gives each a clinic session and an inbox; then, for `--seconds`, each person at a time does something chosen at random: signs in, lists the vault, asks who they are, lists their inboxes, writes and reads records of their cabinet on the backbone (with an `Idempotency-Key`), or has a visit delivered to their inbox; and the app's events feed is asked about once a minute with an assertion signed by its own key. It prints each route's calls, errors and p50, p95 and p99 in milliseconds. Sign-ins are few on purpose: a person is limited in how often they may sign in, and a refusal is counted as an error.
+
+It **refuses** any `BASE_URL` that is not this machine (`localhost`, `127.0.0.1`, `[::1]`) or a name under `.localhost` or `.test`, whatever it is called, and any name under `spinevault.eu` or `cocinda.net`: it is never to be pointed at the public service, at a Pi's public address or at a server anyone else runs (`server/src/__tests__/load-test-target.test.ts`). A hosted copy (a Cloud Run service of its own) is not measured with it: that needs a plan of its own, and a check that does not widen this one.
+
+What its numbers are not: production's. A second machine, a real database, an instance count and a network between them change every one of them; use the run to see which route grows first as `--accounts` rises, and whether a change made one worse.
 
 ## When one fails
 

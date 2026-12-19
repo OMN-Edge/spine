@@ -6,11 +6,14 @@ import {
   readLlmConfig,
   readParserConfig,
   readStoreConfig,
+  resolveDataDir,
   type EmbeddingEnvConfig,
   type LlmEnvConfig,
   type ParserEnvConfig,
   type StoreEnvConfig,
 } from 'spine-core/config.js';
+import path from 'node:path';
+import { isLocalInstance } from './sandbox-host.js';
 
 /**
  * The settings only the server has: its port and secret, who may register, the mailer, how long a sign-in lasts, and what an account may
@@ -33,6 +36,8 @@ export interface MailEnvConfig {
   adapter: string;
   apiKey?: string;
   sender?: string;
+  /** `outbox` only: the file each message is written to. */
+  outbox?: string;
 }
 
 export interface Config {
@@ -91,6 +96,11 @@ function readMailConfig(
     if (!mail.sender) problems.push('SPINE_MAILER=brevo needs SPINE_MAIL_SENDER (pick a neutral name: it is visible in the recipient\'s inbox)');
     if (!env.SPINE_DOMAIN) problems.push('SPINE_MAILER=brevo needs SPINE_DOMAIN, which the links in mail point at');
   }
+  // Mail written to a file is for a test copy on one's own machine: on a real address it would leave codes and links in a file nobody reads.
+  if (adapter === 'outbox') {
+    if (!isLocalInstance(env)) problems.push(`SPINE_MAILER=outbox writes mail to a file and is for a test copy only: SPINE_DOMAIN must be localhost or a name under .localhost or .test, not "${env.SPINE_DOMAIN}"`);
+    try { mail.outbox = env.SPINE_MAIL_OUTBOX || path.join(resolveDataDir(env), 'outbox.jsonl'); } catch { problems.push('SPINE_MAILER=outbox needs SPINE_MAIL_OUTBOX or DATA_DIR, where the file goes'); }
+  }
   // A second step by mail needs mail: refuse to start rather than lock everyone out at the sign-in.
   const rawEmail2fa = (env.SPINE_EMAIL_2FA ?? 'off').trim().toLowerCase();
   if (rawEmail2fa !== 'off' && rawEmail2fa !== 'required') problems.push(`SPINE_EMAIL_2FA is "${env.SPINE_EMAIL_2FA}"; expected off or required`);
@@ -127,25 +137,40 @@ export function loadMailConfig(env: NodeJS.ProcessEnv = process.env): MailEnvCon
   return mail;
 }
 
+/** A secret that is set: long enough, and not a value published in this repository. */
+function checkSecret(name: string, secret: string, problems: string[]): void {
+  if (secret.length < MIN_SECRET_LENGTH) problems.push(`${name} is ${secret.length} chars; needs at least ${MIN_SECRET_LENGTH}`);
+  else if (PUBLISHED_PLACEHOLDERS.has(secret)) problems.push(`${name} is a placeholder published in this repository`);
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const problems: string[] = [];
 
   const sessionSecret = env.SESSION_SECRET ?? '';
-  if (sessionSecret.length === 0) {
-    problems.push('SESSION_SECRET is not set');
-  } else if (sessionSecret.length < MIN_SECRET_LENGTH) {
-    problems.push(
-      `SESSION_SECRET is ${sessionSecret.length} chars; needs at least ${MIN_SECRET_LENGTH}`,
-    );
-  } else if (PUBLISHED_PLACEHOLDERS.has(sessionSecret)) {
-    problems.push('SESSION_SECRET is a placeholder published in this repository');
-  }
+  if (sessionSecret.length === 0) problems.push('SESSION_SECRET is not set');
+  else checkSecret('SESSION_SECRET', sessionSecret, problems);
+  // Optional, but when set it signs the tokens apps check and makes every person's identifier for each app: held to the same rules.
+  if (env.SPINE_OIDC_SECRET) checkSecret('SPINE_OIDC_SECRET', env.SPINE_OIDC_SECRET, problems);
 
   const rawPort = env.PORT ?? '3000';
   const port = Number(rawPort);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     problems.push(`PORT is "${rawPort}"; needs an integer 1-65535`);
   }
+
+  const stateKb = env.SPINE_BACKBONE_STATE_KB;
+  if (stateKb !== undefined && stateKb.trim() !== '' && !(Number.isInteger(Number(stateKb)) && Number(stateKb) >= 1 && Number(stateKb) <= BACKBONE_STATE_KB_MAX)) {
+    problems.push(`SPINE_BACKBONE_STATE_KB is "${stateKb}"; needs an integer 1-${BACKBONE_STATE_KB_MAX} (kilobytes)`);
+  }
+
+  for (const [name, max] of [['SPINE_BACKBONE_DEPOSIT_SESSION_MB', 1_048_576], ['SPINE_BACKBONE_DEPOSIT_COUNT', 1000], ['SPINE_BACKBONE_DEPOSIT_CLINIC_MB', 10_485_760], ['SPINE_BACKBONE_DEPOSIT_DAYS', 365], ['SPINE_BACKBONE_DEPOSIT_UPLOADING', 20], ['SPINE_BACKBONE_DEPOSIT_UPLOADING_PERCENT', 100], ['SPINE_BACKBONE_DEPOSIT_EMPTY_MINUTES', 1440], ['SPINE_BACKBONE_CLINIC_MB', BACKBONE_CLINIC_MB_MAX]] as const) {
+    const raw = env[name];
+    if (raw !== undefined && raw.trim() !== '' && !(Number.isInteger(Number(raw)) && Number(raw) >= 1 && Number(raw) <= max)) problems.push(`${name} is "${raw}"; needs an integer 1-${max}`);
+  }
+  // What waits in a clinic's drop box is kept in the clinic's own room, and so is what is on its way to it (each bounded by the drop box's bound): the room must be
+  // larger than twice that bound, or deposits could fill the whole of it (S-158).
+  const roomMb = backboneClinicBytes(env) / MB, dropboxMb = backboneDepositLimits(env).clinicBytes / MB;
+  if (roomMb <= 2 * dropboxMb) problems.push(`SPINE_BACKBONE_CLINIC_MB (${roomMb}) must be larger than twice SPINE_BACKBONE_DEPOSIT_CLINIC_MB (${dropboxMb}): deposits waiting and on their way would fill the clinic's whole room`);
 
   const store = readStoreConfig(env, problems);
   // The server calls no model (M-35): it checks the model settings as a device is given them (routes/relay.ts names the provider `relay`),
@@ -189,6 +214,91 @@ export function envNumber(raw: string | undefined, fallback: number, opts: { min
   if (!Number.isFinite(n) || n < min) return fallback;
   if (!Number.isInteger(n) && fraction === 'refuse') return fallback;
   return Math.min(fraction === 'floor' ? Math.floor(n) : n, max);
+}
+
+/** The most one file's current state may be, in kilobytes: a record's own limit. `SPINE_BACKBONE_STATE_KB` sets it below that, 2048 unless set. */
+export const BACKBONE_STATE_KB_MAX = 20 * 1024;
+const BACKBONE_STATE_KB = 2048;
+export const backboneStateBytes = (env: NodeJS.ProcessEnv = process.env): number => envNumber(env.SPINE_BACKBONE_STATE_KB, BACKBONE_STATE_KB, { max: BACKBONE_STATE_KB_MAX }) * 1024;
+
+const MB = 1024 * 1024;
+
+/** How much one clinic on the backbone may keep, until clinics have plans: `SPINE_BACKBONE_CLINIC_MB` megabytes, 51200 (50 GB) unless set. */
+export const BACKBONE_CLINIC_MB_MAX = 104_857_600;
+const BACKBONE_CLINIC_MB = 51_200;
+export const backboneClinicBytes = (env: NodeJS.ProcessEnv = process.env): number => envNumber(env.SPINE_BACKBONE_CLINIC_MB, BACKBONE_CLINIC_MB, { max: BACKBONE_CLINIC_MB_MAX }) * MB;
+
+/**
+ * What patients may leave in a clinic's drop box for its review (docs/clinic-backbone.md, "Deposits from patients"): the bytes and the number of files one
+ * drop-box session (opened by the app for one patient, for two hours) may have waiting or on their way, the bytes waiting in a clinic in all, how long a
+ * deposit waits before it is removed unreviewed, and the most one file may be (the upload limit). Spine does not know who a patient is, so a bound for each
+ * patient over time is the app's. The clinic pays for what waits, so each is bounded. `SPINE_BACKBONE_DEPOSIT_SESSION_MB` (2048),
+ * `SPINE_BACKBONE_DEPOSIT_COUNT` (20), `SPINE_BACKBONE_DEPOSIT_CLINIC_MB` (10240) and `SPINE_BACKBONE_DEPOSIT_DAYS` (30).
+ */
+export interface DepositLimits {
+  sessionBytes: number; sessionCount: number; clinicBytes: number; maxBytes: number; days: number;
+  /** Uploads one session may have open at once, and the share (a fraction) of the clinic's bound that bytes still on their way count for. */
+  sessionUploading: number; uploadingShare: number;
+  /** How long an upload that has received no byte lives (one that has received some lives the day). */
+  emptyMs: number;
+}
+export const DEPOSIT_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+export const backboneDepositLimits = (env: NodeJS.ProcessEnv = process.env): DepositLimits => ({
+  sessionBytes: envNumber(env.SPINE_BACKBONE_DEPOSIT_SESSION_MB, 2048, { max: 1_048_576 }) * 1024 * 1024,
+  sessionCount: envNumber(env.SPINE_BACKBONE_DEPOSIT_COUNT, 20, { max: 1000 }),
+  clinicBytes: envNumber(env.SPINE_BACKBONE_DEPOSIT_CLINIC_MB, 10_240, { max: 10_485_760 }) * 1024 * 1024,
+  maxBytes: DEPOSIT_MAX_BYTES,
+  days: envNumber(env.SPINE_BACKBONE_DEPOSIT_DAYS, 30, { max: 365 }),
+  sessionUploading: envNumber(env.SPINE_BACKBONE_DEPOSIT_UPLOADING, 2, { max: 20 }),
+  uploadingShare: envNumber(env.SPINE_BACKBONE_DEPOSIT_UPLOADING_PERCENT, 25, { max: 100 }) / 100,
+  emptyMs: envNumber(env.SPINE_BACKBONE_DEPOSIT_EMPTY_MINUTES, 60, { max: 1440 }) * 60_000,
+});
+
+/**
+ * What a clinic's app may send to one patient's inbox: how many deliveries and bytes may wait for the patient's device to take them in, in one inbox
+ * and in all of the account's, and how many an hour. For the first hours of an inbox (`SPINE_INBOX_HISTORY_HOURS`, 24; 0 turns it off), when a cabinet
+ * sends a patient who has just connected the whole of their history, the limits are the larger ones; then the usual. The window is the inbox's own
+ * age, which the patient's consent made (allowing the app again makes a new inbox), so no app can ask for it. The bytes wait in the database
+ * (`clinic_deliveries`), so the larger limits are a size the database must bear: `SPINE_INBOX_HISTORY_MB` and `SPINE_INBOX_HISTORY_ACCOUNT_MB`.
+ */
+export interface InboxLimits { waiting: number; bytes: number; accountBytes: number; perHour: number }
+/**
+ * When an inbox's window for the larger limits ends: the first hours of its life, or the end of a window its patient opened under Account (`history_until`), whichever is later.
+ * Nothing in a request sets it, so no app can ask for one; with `SPINE_INBOX_HISTORY_HOURS=0` there is none.
+ */
+export const historyEnds = (inbox: { created_at: string; history_until?: string | null }, historyMs: number): number =>
+  historyMs > 0 ? Math.max(Date.parse(inbox.created_at) + historyMs, inbox.history_until ? Date.parse(inbox.history_until) : 0) : 0;
+export function inboxLimits(env: NodeJS.ProcessEnv = process.env): { normal: InboxLimits; history: InboxLimits; historyMs: number; totalBytes: number; appBytes: number } {
+  const mb = (raw: string | undefined, fallback: number) => envNumber(raw, fallback) * 1_000_000;
+  return {
+    normal: { waiting: 30, bytes: 80_000_000, accountBytes: 120_000_000, perHour: 60 },
+    history: {
+      waiting: envNumber(env.SPINE_INBOX_HISTORY_WAITING, 500),
+      bytes: mb(env.SPINE_INBOX_HISTORY_MB, 400),
+      accountBytes: mb(env.SPINE_INBOX_HISTORY_ACCOUNT_MB, 800),
+      perHour: envNumber(env.SPINE_INBOX_HISTORY_PER_HOUR, 2000),
+    },
+    historyMs: envNumber(env.SPINE_INBOX_HISTORY_HOURS, 24, { min: 0 }) * 3_600_000,
+    // What may wait in every inbox of every account at once, and in the inboxes of one app: the bodies are kept in the database, which is small and is backed up daily.
+    totalBytes: mb(env.SPINE_INBOX_WAITING_TOTAL_MB, 2048),
+    appBytes: mb(env.SPINE_INBOX_APP_WAITING_MB, 1024),
+  };
+}
+
+/**
+ * A large file in a visit (docs/integrations.md, "A large file in a visit"): the most one study may be (its sealed bytes: 2 GiB of content and the
+ * sealing's few megabytes), how many may wait in one inbox, how many bytes in all of an account's inboxes, and how many days the patient's device has to
+ * take one in after the clinic finished it. The bytes are kept in the object store, not the database.
+ */
+export function studyLimits(env: NodeJS.ProcessEnv = process.env): { sealedBytes: number; perInbox: number; accountBytes: number; appBytes: number; readyMs: number } {
+  return {
+    sealedBytes: envNumber(env.SPINE_INBOX_STUDY_MB, 2056) * 1024 * 1024,
+    perInbox: envNumber(env.SPINE_INBOX_STUDIES, 5),
+    accountBytes: envNumber(env.SPINE_INBOX_STUDY_ACCOUNT_MB, 8192) * 1024 * 1024,
+    // All the studies of one app waiting for patients at once: one app cannot fill the object store, whatever the number of its patients.
+    appBytes: envNumber(env.SPINE_INBOX_STUDY_APP_MB, 20480) * 1024 * 1024,
+    readyMs: envNumber(env.SPINE_INBOX_STUDY_DAYS, 30) * 86_400_000,
+  };
 }
 
 /** Any number above nothing: the `min` of a setting that may be a fraction but must be more than zero. */

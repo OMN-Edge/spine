@@ -50,8 +50,11 @@ export default function GuideTip({ tip, topic, className = 'mb-4', children }: {
   );
 }
 
+/** The first upload waiting for its grouping, on the upload page: the page scrolls to it once the uploads are listed (`Upload.tsx`). */
+export const GROUPING_WAITS = '/upload#grouping';
+
 /** Where "Review" leads: an upload waiting for its grouping has nothing in the review queue yet, so to the first such upload on the upload page. */
-export const reviewTarget = (progress: { grouping_waiting: number }): string => (progress.grouping_waiting > 0 ? '/upload#grouping' : '/review');
+export const reviewTarget = (progress: { grouping_waiting: number }): string => (progress.grouping_waiting > 0 ? GROUPING_WAITS : '/review');
 
 /** A step is ticked only once the ones before it are, so a share made from sample records never shows as done above an "Add your first document" that is not. */
 export const stepsDone = (progress: { uploads: number; reviewed: number; shares: number }): boolean[] => {

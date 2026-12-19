@@ -1,8 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { Persistence, type Freshness, type ObjectStore, type ObjectMeta } from './persist';
+import { PIECE_BYTES, Persistence, SWEEP_MAX, piecesOf, type Freshness, type ObjectStore, type ObjectMeta } from './persist';
 import { observeServerClock, resetServerClock } from 'spine-core/store/sync';
-import { memory } from './shims/fs';
+import { memory, browserFiles as fsPort } from './shims/fs';
 import fs from './shims/fs';
+import { takeInStudy, type StudyDeps } from '../study-take';
+import { INBOX, STUDY, sealStudy } from '../testing/study-seal';
 import { openDeviceStore } from './device-store';
 import type { Store } from 'spine-core/store/types';
 
@@ -12,6 +14,8 @@ const PROFILE = 'profile-aaaaaaaa';
 /** The vault as a Map, with the sequence numbers and the conflict rule of the real one. */
 function fakeVault() {
   const objects = new Map<string, { kind: string; profile: string; data: Uint8Array; seq: number; deleted: boolean }>();
+  /** When the vault was given an object, where a test sets it: listed as `created_at`, as the server lists it. */
+  const times = new Map<string, string>();
   let counter = 0;
   const log = { puts: [] as string[], removes: [] as string[], gets: [] as string[], syncs: 0 };
   const store: ObjectStore = {
@@ -41,11 +45,13 @@ function fakeVault() {
       log.removes.push(id);
     },
     async list(since) {
-      const metas: ObjectMeta[] = [...objects.entries()].filter(([, o]) => o.seq > since).map(([id, o]) => ({ id, profile_id: o.profile, kind: o.kind, seq: o.seq, deleted: o.deleted }));
+      const metas: ObjectMeta[] = [...objects.entries()].filter(([, o]) => o.seq > since).map(([id, o]) => ({ id, profile_id: o.profile, kind: o.kind, seq: o.seq, deleted: o.deleted, ...(times.has(id) ? { created_at: times.get(id) } : {}) }));
       return { objects: metas };
     },
   };
-  return { objects, log, store };
+  /** What a new key does on the server (rotateTx): every live object is written again, under a new sequence number. */
+  const renumber = () => { for (const o of objects.values()) if (!o.deleted) o.seq = ++counter; };
+  return { objects, log, store, renumber, times };
 }
 
 let n = 0;
@@ -426,6 +432,253 @@ describe('what the device keeps in the vault', () => {
     expect(fs.existsSync('/data/tmp/scratch')).toBe(false);
   });
 
+  // Cloud Run refuses a request over 32 MiB: a file larger than a piece is saved in pieces, none larger than `PIECE_BYTES`.
+  describe('a file larger than a piece', () => {
+    const big = () => { const b = new Uint8Array(PIECE_BYTES * 2 + 5); for (let i = 0; i < b.length; i += 4093) b[i] = (i / 4093) % 251; b[b.length - 1] = 7; return b; };
+    const blobs = (objects: Map<string, { kind: string; data: Uint8Array }>) => [...objects.values()].filter(o => o.kind === 'blob');
+
+    it('does not keep a kept file’s pieces in memory once they are saved, and gives each back from the vault, while an ordinary file stays', async () => {
+      const { store, objects } = fakeVault();
+      const first = await device(store);
+      await first.p.load();
+      fs.mkdirSync('/data/kept/device/study-0123456789abcdef', { recursive: true });
+      fs.mkdirSync('/data/originals', { recursive: true });
+      const paths = [0, 1, 2].map(n => `/data/kept/device/study-0123456789abcdef/000${n}`);
+      for (const [n, path] of paths.entries()) fs.writeFileSync(path, new Uint8Array(PIECE_BYTES).fill(n + 1));
+      fs.writeFileSync('/data/originals/small.pdf', new Uint8Array([1, 2, 3]));
+      expect(paths.every(p => memory.isResident(p))).toBe(true);
+      await first.p.save();
+      // Three pieces of sixteen megabytes are in the vault, and none is held in memory; the small original is.
+      expect(blobs(objects).map(o => o.data.length)).toEqual([PIECE_BYTES, PIECE_BYTES, PIECE_BYTES, 3]);
+      expect(paths.map(p => memory.isResident(p))).toEqual([false, false, false]);
+      expect(memory.isResident('/data/originals/small.pdf')).toBe(true);
+      // Read back, one piece is fetched from the vault, and let go again when the reader is done.
+      for (const [n, path] of paths.entries()) {
+        const chunks: Uint8Array[] = [];
+        for await (const c of fsPort.readStream(path)) { chunks.push(c); expect(c.length).toBe(PIECE_BYTES); expect(c[0]).toBe(n + 1); }
+        expect(memory.isResident(path)).toBe(false);
+      }
+    });
+
+    it('takes a whole study in over the real file layer and a real save, and no more than one piece is ever in memory', async () => {
+      const { store, objects } = fakeVault();
+      const first = await device(store);
+      await first.p.load();
+      const content = new Uint8Array(2 * PIECE_BYTES + 4 * 1024 * 1024 + 99).map((_, i) => (i * 7 + (i >> 9)) & 0xff);
+      const made = await sealStudy(content);
+      const id = 'study-0123456789abcdef';
+      fs.mkdirSync(`/data/kept/device/${id}`, { recursive: true });
+      const residentPieces = () => [0, 1, 2].filter(n => memory.isResident(`/data/kept/device/${id}/000${n}`)).length;
+      let most = 0;
+      const deps: StudyDeps = {
+        sealedSize: async () => made.sealed.length,
+        range: async (start, end) => made.sealed.slice(start, end + 1),
+        accept: async () => ({ held: [] }),
+        // The core's route: the piece is written as a file of the vault and saved before the next is made.
+        piece: async (n, bytes) => {
+          fs.writeFileSync(`/data/kept/device/${id}/000${n}`, bytes);
+          most = Math.max(most, residentPieces());
+          await first.p.save();
+          expect(residentPieces()).toBe(0);
+        },
+        finish: async () => undefined, discard: async () => undefined, taken: async () => undefined,
+      };
+      await takeInStudy({ id, size: content.length, pieces: 3, offer: { inbox: INBOX, study: STUDY, key: made.key, hash: made.hash, chunks: made.chunks, sealed: made.sealed.length } }, deps);
+      expect(most).toBe(1);
+      expect(blobs(objects).map(o => o.data.length)).toEqual([PIECE_BYTES, PIECE_BYTES, 4 * 1024 * 1024 + 99]);
+    });
+
+    it('holds at most one piece in memory while a whole study is taken in, a piece saved to the vault before the next is made', async () => {
+      const { store, objects } = fakeVault();
+      const first = await device(store);
+      await first.p.load();
+      fs.mkdirSync('/data/kept/device/study-fedcba9876543210', { recursive: true });
+      const residentKept = () => [0, 1, 2].filter(n => memory.isResident(`/data/kept/device/study-fedcba9876543210/000${n}`)).length;
+      let most = 0;
+      for (let n = 0; n < 3; n++) {
+        fs.writeFileSync(`/data/kept/device/study-fedcba9876543210/000${n}`, new Uint8Array(PIECE_BYTES).fill(n + 1));
+        most = Math.max(most, residentKept());
+        await first.p.save();
+      }
+      expect(most).toBe(1);
+      expect(residentKept()).toBe(0);
+      expect(blobs(objects)).toHaveLength(3);
+    });
+
+    it('is saved as several objects, none larger than a piece, and another device reads it back the same', async () => {
+      const { store, objects } = fakeVault();
+      const first = await device(store);
+      await first.p.load();
+      const file = big();
+      fs.mkdirSync('/data/originals', { recursive: true });
+      fs.writeFileSync('/data/originals/scan.pdf', file);
+      await first.p.save();
+      expect(blobs(objects).map(o => o.data.length)).toEqual([PIECE_BYTES, PIECE_BYTES, 5]);
+
+      memory.clear();
+      const other = await device(store);
+      await other.p.load();
+      expect(fs.statSync('/data/originals/scan.pdf').size).toBe(file.length);
+      expect(Buffer.compare(fs.readFileSync('/data/originals/scan.pdf') as Buffer, Buffer.from(file))).toBe(0);
+      // Brought in without the synchronous read too.
+      memory.clear();
+      const third = await device(store);
+      await third.p.load();
+      await third.p.ensure('/data/originals/scan.pdf');
+      expect(memory.isResident('/data/originals/scan.pdf')).toBe(true);
+      expect(Buffer.compare(fs.readFileSync('/data/originals/scan.pdf') as Buffer, Buffer.from(file))).toBe(0);
+    });
+
+    it('keeps a file of a piece or less as the one object it always was, and reads an entry saved before pieces existed', async () => {
+      const { store, objects } = fakeVault();
+      const first = await device(store);
+      await first.p.load();
+      fs.mkdirSync('/data/pages', { recursive: true });
+      fs.writeFileSync('/data/pages/small.png', new Uint8Array(PIECE_BYTES));
+      await first.p.save();
+      const [entry] = await first.db.files.list(USER);
+      expect(entry!.objectId.startsWith('p:')).toBe(false);
+      expect(blobs(objects)).toHaveLength(1);
+      expect(piecesOf('abc_-123', 4)).toEqual([{ id: 'abc_-123', seq: 4 }]);
+    });
+
+    it('takes every piece with it when it is removed or replaced', async () => {
+      const { store, objects } = fakeVault();
+      const first = await device(store);
+      await first.p.load();
+      fs.mkdirSync('/data/originals', { recursive: true });
+      fs.writeFileSync('/data/originals/scan.pdf', big());
+      await first.p.save();
+      fs.writeFileSync('/data/originals/scan.pdf', big());
+      await first.p.save();
+      expect(blobs(objects)).toHaveLength(3);
+      fs.rmSync('/data/originals/scan.pdf');
+      await first.p.save();
+      expect(blobs(objects)).toHaveLength(0);
+    });
+
+    it('is refused when a piece is missing or the pieces are out of order', async () => {
+      const { store, objects } = fakeVault();
+      const first = await device(store);
+      await first.p.load();
+      fs.mkdirSync('/data/originals', { recursive: true });
+      fs.writeFileSync('/data/originals/scan.pdf', big());
+      await first.p.save();
+      const ids = piecesOf((await first.db.files.list(USER))[0]!.objectId, 0).map(p => p.id);
+      expect(ids).toHaveLength(3);
+      // Two pieces swapped: each is whole, but the file is not what was saved.
+      const a = objects.get(ids[0]!)!, b = objects.get(ids[1]!)!;
+      objects.set(ids[0]!, b); objects.set(ids[1]!, a);
+      memory.clear();
+      const swapped = await device(store);
+      await swapped.p.load();
+      expect(() => fs.readFileSync('/data/originals/scan.pdf')).toThrow(/not what was saved/);
+      // One missing.
+      objects.set(ids[0]!, a); objects.set(ids[1]!, b);
+      objects.delete(ids[2]!);
+      memory.clear();
+      const missing = await device(store);
+      await missing.p.load();
+      expect(() => fs.readFileSync('/data/originals/scan.pdf')).toThrow();
+    });
+
+    it('refuses a list of pieces it does not read: a short id, a sequence that is not a number, more pieces than any file has', () => {
+      expect(piecesOf('p:abcdefgh~1,ijklmnop~22', 0)).toEqual([{ id: 'abcdefgh', seq: 1 }, { id: 'ijklmnop', seq: 22 }]);
+      for (const bad of ['p:abc~1', 'p:abcdefgh', 'p:abcdefgh~', 'p:abcdefgh~1~2', 'p:abcdefgh~-1', 'p:abcdefgh~1.5', 'p:abcdefgh~1e3', 'p:abcdefgh~1234567890123456', `p:${'a'.repeat(65)}~1`, 'p:abcdefgh~1,', `p:${Array.from({ length: 161 }, (_, i) => `piece${String(i).padStart(4, '0')}~${i}`).join(',')}`]) {
+        expect(() => piecesOf(bad, 0), bad.slice(0, 40)).toThrow();
+      }
+    });
+
+    it('goes on saving past an entry it cannot read, and leaves that entry\'s objects alone', async () => {
+      const { store, objects } = fakeVault();
+      const first = await device(store);
+      await first.db.files.put(USER, { path: '/data/originals/new.pdf', objectId: 'p:abc~1~2', hash: 'x', size: 5, seq: 1 });
+      await first.db.files.put(USER, { path: '/data/originals/old.pdf', objectId: 'p:abc~1~2', hash: 'x', size: 5, seq: 1 });
+      await first.p.load();
+      fs.mkdirSync('/data/originals', { recursive: true });
+      fs.writeFileSync('/data/originals/new.pdf', new Uint8Array([1, 2, 3]));
+      fs.rmSync('/data/originals/old.pdf');
+      await first.p.save();
+      expect(blobs(objects).map(o => [...o.data])).toEqual([[1, 2, 3]]);
+      expect((await first.db.files.list(USER)).map(f => f.path)).toEqual(['/data/originals/new.pdf']);
+    });
+
+    it('removes a file\'s objects after a new key renumbered every object of the vault, a whole file and one in pieces', async () => {
+      const { store, objects, renumber } = fakeVault();
+      const first = await device(store);
+      await first.p.load();
+      fs.mkdirSync('/data/originals', { recursive: true });
+      fs.writeFileSync('/data/originals/scan.pdf', big());
+      fs.writeFileSync('/data/originals/small.pdf', new Uint8Array([4, 5]));
+      await first.p.save();
+      expect(blobs(objects)).toHaveLength(4);
+      renumber();
+      fs.rmSync('/data/originals/scan.pdf');
+      fs.rmSync('/data/originals/small.pdf');
+      await first.p.save();
+      expect(blobs(objects)).toHaveLength(0);
+    });
+
+    it('takes back what a save put when it fails before the files are settled, so the next save leaves one copy', async () => {
+      const { store, objects } = fakeVault();
+      let fail = true;
+      const flaky: ObjectStore = { ...store, async put(kind, id, data, base) { if (kind === 'log' && fail) { fail = false; throw new Error('the network went'); } return store.put(kind, id, data, base); } };
+      const first = await device(flaky);
+      await first.p.load();
+      fs.mkdirSync('/data/originals', { recursive: true });
+      fs.writeFileSync('/data/originals/scan.pdf', big());
+      await expect(first.p.save()).rejects.toThrow(/network/);
+      expect(blobs(objects)).toHaveLength(0);
+      await first.p.save();
+      expect(blobs(objects)).toHaveLength(3);
+    });
+
+    it('keeps what a save put once a log part naming it was sent, though the save fails after, so another device reads the file', async () => {
+      const { store, objects } = fakeVault();
+      let sent = false;
+      const flaky: ObjectStore = {
+        ...store,
+        async put(kind, id, data, base) { const seq = await store.put(kind, id, data, base); if (kind === 'log') sent = true; return seq; },
+        async list(since) { if (sent) throw new Error('the network went'); return store.list(since); },
+      };
+      const first = await device(flaky);
+      await first.p.load();
+      fs.mkdirSync('/data/originals', { recursive: true });
+      fs.writeFileSync('/data/originals/scan.pdf', big());
+      await expect(first.p.save()).rejects.toThrow(/network/);
+      expect(blobs(objects)).toHaveLength(3);
+
+      memory.clear();
+      const fresh = await device(store);
+      await fresh.p.load();
+      expect((fs.readFileSync('/data/originals/scan.pdf') as Buffer).length).toBe(PIECE_BYTES * 2 + 5);
+    });
+
+    it('removes only files of these records: a row naming another kind of object does not make the device remove it', async () => {
+      const { store, objects } = fakeVault();
+      const seq = await store.put('profile' as never, 'profile-record-01', new Uint8Array([9]), 0);
+      const first = await device(store);
+      await first.db.files.put(USER, { path: '/data/originals/x.pdf', objectId: 'profile-record-01', hash: 'x', size: 1, seq });
+      await first.p.load();
+      fs.mkdirSync('/data/originals', { recursive: true });
+      fs.writeFileSync('/data/originals/x.pdf', new Uint8Array([1]));
+      await first.p.save();
+      expect(objects.has('profile-record-01')).toBe(true);
+    });
+
+    it('leaves no piece behind when the vault does not take one', async () => {
+      const { store, objects } = fakeVault();
+      let puts = 0;
+      const refusing: ObjectStore = { ...store, async put(kind, id, data, base) { if (kind === 'blob' && ++puts === 2) throw new Error('the vault is full'); return store.put(kind, id, data, base); } };
+      const first = await device(refusing);
+      await first.p.load();
+      fs.mkdirSync('/data/originals', { recursive: true });
+      fs.writeFileSync('/data/originals/scan.pdf', big());
+      await expect(first.p.save()).rejects.toThrow(/full/);
+      expect(blobs(objects)).toHaveLength(0);
+    });
+  });
+
   it('brings a file in on request without the synchronous read that holds everything else up', async () => {
     const { store, log } = fakeVault();
     const first = await device(store);
@@ -507,6 +760,186 @@ describe('what the device keeps in the vault', () => {
 });
 
 /** SECURITY.md S-43: a device remembers how far the vault had got, so an earlier state is said, not shown as if it were the latest. */
+// Files the vault holds that nothing names (a save cut off after its pieces went, a tab of an older version that could not remove a split file):
+// removed after a week, only files of these records, only by a device that may write them.
+describe('sweeping the vault of files nothing names', () => {
+  beforeEach(() => memory.clear());
+  const DAY = 86_400_000;
+  const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
+  /** An object put straight into the vault, as a save cut off would leave it. */
+  let extra = 10_000;
+  const leave = (v: ReturnType<typeof fakeVault>, kind: string, days: number, profile = PROFILE) => {
+    const id = `orphan-${++extra}-xxxxxxxx`;
+    v.objects.set(id, { kind, profile, data: new Uint8Array([1, 2, 3]), seq: extra, deleted: false });
+    v.times.set(id, ago(days));
+    return id;
+  };
+
+  it('removes a file nothing names once it is a week old, and keeps a younger one, every named file whole or in pieces, and anything not a file', async () => {
+    const v = fakeVault();
+    const first = await device(v.store);
+    await first.p.load();
+    fs.mkdirSync('/data/originals', { recursive: true });
+    fs.writeFileSync('/data/originals/small.pdf', new Uint8Array([4, 5, 6]));
+    const big = new Uint8Array(PIECE_BYTES + 10);
+    big[PIECE_BYTES + 3] = 9;
+    fs.writeFileSync('/data/originals/big.pdf', big);
+    await first.p.save();
+    // Everything the vault holds is old now, the named files too.
+    for (const id of v.objects.keys()) v.times.set(id, ago(30));
+    const old = leave(v, 'blob', 9);
+    const young = leave(v, 'blob', 2);
+    leave(v, 'embedding', 0); // the vault's newest object is as new as the server's clock
+    const notAFile = leave(v, 'embedding', 30);
+    const someoneElse = leave(v, 'blob', 30, 'profile-bbbbbbbb');
+
+    memory.clear();
+    const later = await device(v.store);
+    await later.p.load();
+    await later.p.sweep();
+    expect(v.objects.has(old)).toBe(false);
+    expect(v.objects.has(young)).toBe(true);
+    expect(v.objects.has(notAFile)).toBe(true);
+    expect(v.objects.has(someoneElse)).toBe(true);
+    expect([...(fs.readFileSync('/data/originals/small.pdf') as Buffer)]).toEqual([4, 5, 6]);
+    expect((fs.readFileSync('/data/originals/big.pdf') as Buffer)[PIECE_BYTES + 3]).toBe(9);
+  });
+
+  it('removes nothing from a device let in to read only, nor where an entry is not one this version reads, nor what the vault gave no time for', async () => {
+    const v = fakeVault();
+    const first = await device(v.store);
+    await first.p.load();
+    const old = leave(v, 'blob', 30);
+    leave(v, 'embedding', 0);
+    const untimed = `orphan-untimed-xxxxxxxx`;
+    v.objects.set(untimed, { kind: 'blob', profile: PROFILE, data: new Uint8Array([1]), seq: 99_999, deleted: false });
+
+    memory.clear();
+    const reader = await device(v.store, null, true);
+    await reader.p.load();
+    expect(await reader.p.sweep()).toBe(0);
+    expect(v.objects.has(old)).toBe(true);
+
+    // An entry of a newer form could name the old object: nothing is removed.
+    memory.clear();
+    const writer = await device(v.store);
+    await writer.db.files.put(USER, { path: '/data/originals/newer.pdf', objectId: 'p:abc~1~2', hash: 'h', size: 1, seq: 1 });
+    await writer.p.load();
+    expect(await writer.p.sweep()).toBe(0);
+    expect(v.objects.has(old)).toBe(true);
+
+    memory.clear();
+    const plain = await device(v.store);
+    await plain.p.load();
+    await plain.p.sweep();
+    expect(v.objects.has(old)).toBe(false);
+    expect(v.objects.has(untimed)).toBe(true);
+  });
+
+  it('counts the week on the server’s clock: a device whose clock is days ahead removes nothing another device put an hour ago', async () => {
+    const v = fakeVault();
+    const first = await device(v.store);
+    await first.p.load();
+    // Another device put these pieces an hour ago (its save names them only when it sends its change).
+    const recent = leave(v, 'blob', 1 / 24);
+    const old = leave(v, 'blob', 30);
+    memory.clear();
+    const fast = await device(v.store);
+    await fast.p.load();
+    await fast.p.sweep(Date.now() + 8 * 86_400_000);
+    expect(v.objects.has(recent)).toBe(true);
+    // What the server held for a month is old by any clock.
+    expect(v.objects.has(old)).toBe(false);
+  });
+
+  it('uses the offset this device has read from the server’s clock, which the newest object alone would not bound to the day', async () => {
+    const v = fakeVault();
+    const first = await device(v.store);
+    await first.p.load();
+    const fast = 8 * 86_400_000;
+    const aWeekLess = leave(v, 'blob', 6.5);
+    leave(v, 'embedding', 0);
+    memory.clear();
+    const later = await device(v.store);
+    await later.p.load();
+    // The device's clock is eight days ahead and has read the server's, which says so.
+    try {
+      const at = Date.now() + fast;
+      observeServerClock(new Date(Date.now()).toUTCString(), at, at);
+      expect(await later.p.sweep(at)).toBe(0);
+      expect(v.objects.has(aWeekLess)).toBe(true);
+    } finally { resetServerClock(); }
+  });
+
+  it('removes nothing where an entry is of a form this version does not know (a later list would name objects it cannot see)', async () => {
+    const v = fakeVault();
+    const first = await device(v.store);
+    await first.p.load();
+    const old = leave(v, 'blob', 30);
+    leave(v, 'embedding', 0);
+    memory.clear();
+    const later = await device(v.store);
+    await later.db.files.put(USER, { path: '/data/originals/future.pdf', objectId: `q:${old}~1`, hash: 'h', size: 1, seq: 1 });
+    await later.p.load();
+    expect(await later.p.sweep()).toBe(0);
+    expect(v.objects.has(old)).toBe(true);
+  });
+
+  it('removes nothing while the vault shows less than this device remembers (S-107)', async () => {
+    const v = fakeVault();
+    let seq = 0, at = '';
+    const freshness: Freshness = { get: async () => seq, set: async x => { seq = x; }, newest: async () => at, setNewest: async x => { at = x; } };
+    const a = await device(v.store, freshness);
+    await a.p.load();
+    await addDoc(a.db, 'd1', 'allergy to penicillin');
+    await a.p.save();
+    await addDoc(a.db, 'd2', 'a new medicine');
+    await a.p.save();
+    const old = leave(v, 'blob', 30);
+    leave(v, 'embedding', 0);
+    // The newest of the saves is gone, as after a restore from an earlier backup.
+    const newest = [...v.objects.entries()].filter(([id]) => !id.startsWith('orphan-')).sort((x, y) => y[1].seq - x[1].seq)[0]!;
+    v.objects.delete(newest[0]);
+    memory.clear();
+    const b = await device(v.store, freshness);
+    await b.p.load();
+    expect(b.p.older).not.toBeNull();
+    expect(await b.p.sweep()).toBe(0);
+    expect(v.objects.has(old)).toBe(true);
+  });
+
+  it('tries at most so many removals in a pass even when the vault takes none of them', async () => {
+    const v = fakeVault();
+    const first = await device(v.store);
+    await first.p.load();
+    for (let i = 0; i < SWEEP_MAX + 100; i++) leave(v, 'blob', 30);
+    leave(v, 'embedding', 0);
+    let calls = 0;
+    const refusing: ObjectStore = { ...v.store, remove: async () => { calls++; throw new Error('the vault refused'); } };
+    memory.clear();
+    const later = await device(refusing);
+    await later.p.load();
+    await later.p.sweep(); // the load's own pass, behind it in the queue
+    calls = 0;
+    expect(await later.p.sweep()).toBe(0);
+    expect(calls).toBe(SWEEP_MAX);
+  });
+
+  it('removes at most so many in one pass, and the rest at the next', async () => {
+    const v = fakeVault();
+    const first = await device(v.store);
+    await first.p.load();
+    for (let i = 0; i < SWEEP_MAX + 5; i++) leave(v, 'blob', 30);
+    leave(v, 'embedding', 0);
+    memory.clear();
+    const later = await device(v.store);
+    // The load sweeps once on its own, after which the pass asked for here takes the five left.
+    await later.p.load();
+    expect(await later.p.sweep()).toBe(5);
+    expect([...v.objects.values()].filter(o => o.kind === 'blob')).toHaveLength(0);
+  });
+});
+
 describe('noticing an earlier state of the vault', () => {
   beforeEach(() => { memory.clear(); n = 0; });
   const mark = () => { let seq = 0; let at = ''; const port: Freshness & { value(): number } = { get: async () => seq, set: async v => { seq = v; }, newest: async () => at, setNewest: async v => { at = v; }, value: () => seq }; return port; };

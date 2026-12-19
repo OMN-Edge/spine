@@ -5,7 +5,7 @@ import { api } from '../api';
 import { useOnDataChanged } from '../dataChanged';
 import { useGuide } from '../guide';
 import { useI18n } from '../i18n';
-import { UserBubble } from './chat-frame';
+import { UserBubble } from '@omn-edge/chat-kit';
 import { action } from './buttons';
 
 // A question is a link, an action a 4px rectangle (docs/design.md): no pill here, which is what a state or a filter looks like.

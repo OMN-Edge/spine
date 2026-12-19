@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { countInStore, limitsWhere } from './limits.js';
-import { reasonOf } from './failure.js';
+import { logFailure, reasonOf } from './failure.js';
 
 /**
  * A fixed-window counter, keyed by whatever the caller chooses.
@@ -44,6 +44,30 @@ export class FixedWindows<T extends object> {
   keep(key: string, window: T & { start: number }): void {
     this.windows.set(key, window);
   }
+}
+
+/**
+ * A count in a window, by a name and a key, kept where the server's limits are kept (`limits.ts`): in the process, or with `SPINE_LIMITS=store` in the
+ * accounts database under `name`, where every instance counts into the same window. For the limits a route counts itself, once it knows whose request
+ * it is (a clinic's inbox or session, an address refused), which the plugin's own limiter cannot key. A count the database cannot make lets the
+ * request through and says so, as `windowLimiter` does: the database is needed for the request itself, so a limiter is not what is down.
+ */
+export function windowCounter(name: string) {
+  const windows = new FixedWindows(() => ({ count: 0 }));
+  return {
+    /** Adds `by` (one request) to the key's window and answers the count in it. */
+    async add(key: string, windowMs: number, by = 1, now = Date.now()): Promise<number> {
+      if (limitsWhere() === 'store') return countInStore(name, key, windowMs, now, by).catch(err => { logFailure('counting a limit', { limiter: name })(err); return 0; });
+      const w = windows.current(key, now, windowMs);
+      w.count += by;
+      windows.keep(key, w);
+      return w.count;
+    },
+    /** Adds one, and says whether that passes `limit`. */
+    async over(key: string, limit: WindowLimit): Promise<boolean> {
+      return (await this.add(key, limit.windowMs)) > limit.max;
+    },
+  };
 }
 
 export function windowLimiter(

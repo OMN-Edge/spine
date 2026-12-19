@@ -24,7 +24,7 @@ const isReadFailure = oneOf(READ_FAILURES);
  * a column name, so there is no path by which a request key reaches the SQL
  * (S-12).
  */
-const UPDATABLE_COLUMNS = ['title', 'doc_date', 'provider', 'doc_type', 'ai_summary', 'user_notes', 'language'] as const;
+const UPDATABLE_COLUMNS = ['title', 'doc_date', 'provider', 'doc_type', 'ai_summary', 'summary_by', 'user_notes', 'language'] as const;
 type UpdatableColumn = (typeof UPDATABLE_COLUMNS)[number];
 
 const ORDER = 'ORDER BY d.doc_date DESC NULLS LAST';
@@ -35,7 +35,7 @@ const ORDER = 'ORDER BY d.doc_date DESC NULLS LAST';
  */
 const COLUMNS =
   'd.id, d.source_file_id, d.page_start, d.page_end, d.title, d.doc_date, d.provider, ' +
-  'd.doc_type, d.ai_summary, d.user_notes, d.reviewed, d.language, d.needs_reading, d.read_failure, ' +
+  'd.doc_type, d.ai_summary, d.summary_by, d.user_notes, d.reviewed, d.language, d.needs_reading, d.read_failure, ' +
   // Values to check: read with low confidence, in a document the owner has not reviewed, and not edited by them (FR-EXT-04).
   `CASE WHEN d.reviewed = 1 THEN 0 ELSE (SELECT COUNT(*) FROM extracted_fields f WHERE f.document_id = d.id AND f.user_id = d.user_id AND f.owner_edited = 0 AND f.confidence < ${LOW_CONFIDENCE}) + ` +
   `(SELECT COUNT(*) FROM measurements m WHERE m.document_id = d.id AND m.user_id = d.user_id AND m.owner_edited = 0 AND m.confidence < ${LOW_CONFIDENCE}) END AS to_check, ` +

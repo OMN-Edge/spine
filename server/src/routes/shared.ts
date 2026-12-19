@@ -19,6 +19,8 @@ import { RECEIPT_TASKS, receiptKeys, receiptMessage, receiptSchema, signedBy } f
 import { readSlots } from '../read-slots.js';
 import { readBudget } from '../read-budget.js';
 import { spaceFor } from '../disk-space.js';
+import { RangeNotSatisfiable } from '../objects/types.js';
+import { bytesSent, rangeAsked, rangeRefused, streamedHeaders } from '../ranges.js';
 import { OBJECT_ID } from '../vault-files.js';
 import { keepsPerson } from './vault.js';
 
@@ -162,19 +164,23 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     const release = readSlots.take(`${what}:${req.ip ?? ''}`);
     if (!release) return reply.status(429).send({ error: 'too many reads are open at once; try again in a moment', code: 'too_many_reads' });
     let opened: Awaited<ReturnType<typeof open>>;
-    try { opened = await open(); } catch (err) { release(); throw err; }
+    try { opened = await open(); } catch (err) {
+      release();
+      if (err instanceof RangeNotSatisfiable) return rangeRefused(reply, err.size);
+      throw err;
+    }
     if (!opened) { release(); return reply.status(404).send({ error: 'not found' }); }
-    // In bytes an hour for this source and share, so a known id does not let one source pull a large copy again and again (S-57).
-    if (!readBudget.take(`${what}:${req.ip ?? ''}`, opened.size)) {
+    // In bytes an hour for this source and share, so a known id does not let one source pull a large copy again and again (S-57): the bytes sent.
+    if (!(await readBudget.take(`${what}:${req.ip ?? ''}`, bytesSent(opened)))) {
       opened.body.destroy();
       release();
       return reply.status(429).send({ error: 'this has been read a great deal from here; try again later', code: 'read_budget' });
     }
     // What a link sends is counted against the owner's plan (`plans/links.ts`), as it starts: a read that is cut short still cost what it sent.
-    if (counted) await chargeLink(counted.userId, opened.size, counted.view).catch(logFailure('counting what a link sent', { account: counted.userId }));
+    if (counted) await chargeLink(counted.userId, bytesSent(opened), counted.view).catch(logFailure('counting what a link sent', { account: counted.userId }));
     opened.body.once('close', release);
     opened.body.on('error', err => req.log.error({ err }, 'a sealed copy could not be read to the end'));
-    return reply.type('application/octet-stream').header('content-length', String(opened.size)).header('Cache-Control', 'no-store').header('X-Robots-Tag', 'noindex, nofollow').send(opened.body);
+    return streamedHeaders(reply.type('application/octet-stream'), opened).header('Cache-Control', 'no-store').header('X-Robots-Tag', 'noindex, nofollow').send(opened.body);
   };
 
   const live = async (id: string) => {
@@ -199,6 +205,9 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     const bundle = await live((req.params as { id: string }).id);
     if (!bundle) return reply.status(404).send({ error: 'not found' });
     if (bundle === 'ended') return reply.status(410).send({ error: 'this link is no longer active', ended: true });
+    // A link for an appointment opens only from its time (made when the appointment was booked): until then nothing of it is given, and the
+    // reader's page says when it opens.
+    if (bundle.opensAt && Date.parse(bundle.opensAt) > Date.now()) return reply.status(403).send({ error: 'this link opens later', code: 'not_yet', opens_at: bundle.opensAt });
     if (bundle.kind === 'card' && opts.card === 'refused') return reply.status(404).send({ error: 'not found' });
     if (opts.key && !(bundle.kind === 'card' && opts.card === 'keyless')) {
       const given = opts.key === 'header' ? req.headers['x-spine-check'] : (req.body as { check?: unknown } | undefined)?.check;
@@ -271,7 +280,10 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     if ('error' in sent) return reply.status(400).send(sent);
     // A device that has not heard of a key changed on another would put the copy back under the old one, and the old address would open again (S-96).
     if (replacing && existing.passCheck && existing.passCheck !== sent.passCheck && req.headers['x-spine-new-key'] !== '1') return reply.status(409).send({ error: 'this link’s key was changed on another device; open the records again and retry', code: 'key_changed' });
-    const put = await store.shared.put(req.userId, { id, expiresAt: expires, requireApproval, size: req.body.length, blobs: keep ? existing.blobs : 0, blobBytes: keep ? existing.blobBytes : 0, passCheck: sent.passCheck, profileId: sent.profile }, new Date().toISOString());
+    // When the copy starts to open (a link for an appointment): before its end, or none.
+    const opens = req.headers['x-spine-opens'];
+    if (opens !== undefined && (typeof opens !== 'string' || !ISO.test(opens) || Date.parse(opens) >= Date.parse(expires))) return reply.status(400).send({ error: 'x-spine-opens must be a time before the end' });
+    const put = await store.shared.put(req.userId, { id, expiresAt: expires, requireApproval, size: req.body.length, blobs: keep ? existing.blobs : 0, blobBytes: keep ? existing.blobBytes : 0, passCheck: sent.passCheck, profileId: sent.profile, opensAt: typeof opens === 'string' ? new Date(opens).toISOString() : null }, new Date().toISOString());
     if (put !== 'ok') return refusedPut(reply, put, 'share');
     if (!keep) await removeBlobs(id);
     await writeBundle(id, req.body);
@@ -352,6 +364,8 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     if (approval === true && (await accountEntitlements(req.userId))?.approvalMode === false) return reply.status(402).send({ error: 'approving visitors is not part of the account’s plan', code: 'plan_required' });
     // Giving one that ended a new end makes it live again, so it takes a place among the live ones.
     const ended = expires !== undefined && SHARE_ID.test(req.params.id) ? await getAccountsStore().shared.get(req.params.id) : null;
+    // A link that opens later never ends before it opens.
+    if (ended?.opensAt && Date.parse(expires as string) <= Date.parse(ended.opensAt)) return reply.status(400).send({ error: 'this link opens later; it must end after it opens', code: 'ends_before_it_opens' });
     if (ended && ended.userId === req.userId && Date.parse(ended.expiresAt) <= Date.now() && (await getAccountsStore().shared.usage(req.userId, new Date().toISOString())).bundles >= (await liveSharesFor(req.userId))) {
       return reply.status(409).send({ error: 'too many shares are live; revoke one first', code: 'too_many' });
     }
@@ -449,7 +463,7 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     const bundle = req.share;
     const refused = await limited(bundle);
     if (refused) return reply.status(429).send(refused === 'plan' ? LINK_LIMIT : LINK_PAUSED);
-    return sendSealed(req, reply, `bundle:${bundle.id}`, () => streamBundle(bundle.id), bundle.kind === 'share' ? { userId: bundle.userId, view: true } : undefined);
+    return sendSealed(req, reply, `bundle:${bundle.id}`, () => streamBundle(bundle.id, rangeAsked(req.headers)), bundle.kind === 'share' ? { userId: bundle.userId, view: true } : undefined);
   });
 
   app.get<{ Params: { id: string; n: string } }>('/api/shared/:id/blob/:n', { config: { rateLimit: opts.readPerSource ?? { max: 600, timeWindow: '1 minute' } }, preHandler: liveShare({ key: 'header', card: 'keyless' }) }, async (req, reply) => {
@@ -458,7 +472,7 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     if (!BLOB_NAME.test(name)) return reply.status(404).send({ error: 'not found' });
     const refused = await limited(bundle);
     if (refused) return reply.status(429).send(refused === 'plan' ? LINK_LIMIT : LINK_PAUSED);
-    return sendSealed(req, reply, `blob:${bundle.id}`, () => streamBlob(bundle.id, name), bundle.kind === 'share' ? { userId: bundle.userId, view: false } : undefined);
+    return sendSealed(req, reply, `blob:${bundle.id}`, () => streamBlob(bundle.id, name, rangeAsked(req.headers)), bundle.kind === 'share' ? { userId: bundle.userId, view: false } : undefined);
   });
 
   // A browser asks to be let in. It sends its own public key; on approval the owner's device wraps the share key to it, so a leaked

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import ro from './ro.json';
-import { appWords, type AppWords } from '../screen-controls';
+import { appWords, type AppWords } from '@omn-edge/chat-kit/screen';
 import fr from './fr.json';
 import de from './de.json';
 import { fill } from './fill';

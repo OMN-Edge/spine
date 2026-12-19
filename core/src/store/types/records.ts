@@ -29,6 +29,15 @@ export interface SourceFileRepository {
   findByChecksumFor(userId: string, checksum: string): Promise<SourceFile | null>;
   create(userId: string, input: NewSourceFile): Promise<void>;
   setStatus(userId: string, id: string, status: SourceFile['status'], errorMessage?: string | null): Promise<void>;
+  /**
+   * A visit replaces an earlier one of the same inbox: the files that came in `replaced` (its latest version, if that was replaced already) are marked as
+   * replaced by `by`. Nothing else is touched, and a visit never replaces itself. Returns how many files were marked.
+   */
+  retireVisit(userId: string, replaced: string, by: string): Promise<number>;
+  /** The files around one, by visit: those of the visits it replaced (all earlier versions, nearest first), and those of the latest visit of its chain the owner still holds, in the order they came. */
+  versionsAround(userId: string, id: string): Promise<{ earlier: string[]; later: string[] }>;
+  /** Whether the owner holds a file that came in the visit with this key. */
+  holdsVisit(userId: string, key: string): Promise<boolean>;
   setPageCount(userId: string, id: string, pageCount: number): Promise<void>;
   /** The owner confirming (or an upload being read, which unconfirms) how an upload's pages are grouped. */
   setGroupingConfirmed(userId: string, id: string, confirmed: boolean): Promise<void>;
@@ -63,6 +72,15 @@ export interface NewSourceFile {
   sample?: boolean;
   /** Made by restoring an export. */
   fromExport?: boolean;
+  /** When a restored file arrived here, where `uploadedAt` is when it was first uploaded (`SourceFile.received_at`). */
+  receivedAt?: string | null;
+  /** What a clinic sent with the file, as `clinic-record.ts` parsed it (JSON): read in place of the file (docs/integrations.md, step 4). */
+  clinicRecord?: string | null;
+  /** Who sent it: the name of the clinic's inbox it came to. */
+  sentBy?: string | null;
+  /** The visit it came in, as '<inbox id>/<delivery id>', and (from an export) the visit that replaced it. */
+  deliveryId?: string | null;
+  replacedBy?: string | null;
 }
 
 export interface PageRepository {
@@ -242,6 +260,7 @@ export interface DocumentPatch {
   provider?: string | null;
   doc_type?: string;
   ai_summary?: string | null;
+  summary_by?: 'clinic' | null;
   user_notes?: string | null;
   reviewed?: boolean;
   language?: string | null;
@@ -695,6 +714,8 @@ export interface NewShareLink {
   /** The reader may download a document's pages as a PDF (only with scans; T-68). */
   allowDownload?: boolean;
   overview?: string | null;
+  /** When the link starts to open; null or left out: at once. */
+  opensAt?: string | null;
 }
 
 /** A live link with its owner resolved, which is what scopes a share read. */
@@ -830,6 +851,102 @@ export interface EmergencyRepository {
   scans(userId: string, limit: number): Promise<EmergencyScan[]>;
 }
 
+/** A file kept and not read (a scan a clinic sent): who sent it, what it is, and how many vault files (`kept/<user>/<id>/<n>`) hold it. */
+export interface KeptFile {
+  id: string;
+  name: string;
+  type: string;
+  /** The file's bytes, whole. */
+  size: number;
+  /** How many pieces of at most 16 MiB it is in. */
+  pieces: number;
+  sent_by: string | null;
+  sent_at: string;
+  state: 'offered' | 'saving' | 'ready';
+  /** What taking it in needs from the visit, as JSON, while it is offered or being saved; null once it is ready. */
+  offer: string | null;
+  created_at: string;
+  /** Once it is ready: the inbox, study and delivery of the visit, as JSON, while Spine has not been told it was taken in; null once told (or for a file that was never offered). */
+  untold?: string | null;
+}
+
+export interface KeptFileRepository {
+  list(userId: string): Promise<KeptFile[]>;
+  get(userId: string, id: string): Promise<KeptFile | null>;
+  /** Adds it, or leaves the one that is there: false when there was one already. */
+  add(userId: string, file: KeptFile): Promise<boolean>;
+  /** The person took it in: it is being saved. False when there is none, or it was not offered. */
+  accept(userId: string, id: string): Promise<boolean>;
+  /** Marks it whole and drops what taking it in needed, keeping `untold` (what Spine is to be told) until it has been; false when there is none, or it was ready already. */
+  ready(userId: string, id: string, untold?: string | null): Promise<boolean>;
+  /** Spine has been told: forgets what was to be told. */
+  told(userId: string, id: string): Promise<boolean>;
+  remove(userId: string, id: string): Promise<boolean>;
+}
+
+/** What became of one file of a zip, or of one document of it (docs/scenarios.md 9.5, "What an import says"). */
+export type ImportOutcome =
+  | 'restored'   // a file of a Spine export, put back as it was read
+  | 'added'      // a file of a plain zip, uploaded to be read
+  | 'unread'     // a file of an export that had not been read: read now, as an upload is
+  | 'already'    // a file, or all its documents, already in the archive: the archive's copy kept
+  | 'set_aside'  // some documents of a restored file already in the archive: restored, set aside
+  | 'repeated'   // a document or a file the zip holds twice: one copy kept, the other left out, for the person to check
+  | 'skipped'    // a file not added, with the reason
+  | 'failed';    // a file whose restore failed after the zip was accepted
+
+export interface ImportItem {
+  /** The file's name, as it was uploaded. */
+  file: string | null;
+  outcome: ImportOutcome;
+  /** Why it was skipped (the reasons an upload is refused for). */
+  reason?: string | null;
+  /** How many documents this is about. */
+  documents?: number;
+  /** The document's title, for one document. */
+  document?: string | null;
+  /** The file of the zip that holds the copy kept, for one repeated. */
+  also?: string | null;
+  /** The file's place in an export's manifest, which a restore that fails later is found by. */
+  at?: number;
+}
+
+/** What an uploaded zip turned out to be and what became of each of its files: shown on the Upload page until the person ticks it as seen. */
+export interface ImportReport {
+  id: string;
+  filename: string | null;
+  kind: 'spine' | 'plain' | 'refused';
+  /** The counts the page's line says, and for a refused zip the reason. */
+  summary: Record<string, unknown>;
+  items: ImportItem[];
+  created_at: string;
+  seen_at: string | null;
+}
+
+export interface ImportReportRepository {
+  create(userId: string, report: Omit<ImportReport, 'seen_at'>): Promise<void>;
+  /** The reports not yet ticked as seen, newest first. */
+  unseen(userId: string): Promise<ImportReport[]>;
+  /** Ticks one as seen; false when there is no such report of this person's. */
+  seen(userId: string, id: string, at: string): Promise<boolean>;
+  /** A restore that failed after the zip was accepted: the file at `at` in the manifest is marked failed, and counted. */
+  fileFailed(userId: string, id: string, at: number): Promise<void>;
+  /** A restore run again that ended well: the file at `at`, marked failed, is restored again, and counted so. */
+  fileRestored(userId: string, id: string, at: number): Promise<void>;
+}
+
+/** What an export said of one file, kept until the file is restored (`archive/restore-again.ts`): the store keeps it as text and reads nothing of it. */
+export interface ExportRestoreRepository {
+  /** Keeps it, or replaces the one kept; false when the upload is not this person's. */
+  keep(userId: string, sourceFileId: string, description: string, at: string): Promise<boolean>;
+  /** Replaces one kept already, and keeps none where none is (it was removed meanwhile, its file restored); false then. */
+  replace(userId: string, sourceFileId: string, description: string): Promise<boolean>;
+  get(userId: string, sourceFileId: string): Promise<string | null>;
+  remove(userId: string, sourceFileId: string): Promise<void>;
+  /** The uploads that have one: those a failed restore can be run again for. */
+  uploads(userId: string): Promise<string[]>;
+}
+
 export interface GuideRepository {
   list(userId: string): Promise<GuideMark[]>;
   /** Counts one more showing. */
@@ -955,6 +1072,11 @@ export interface Episode {
 export interface EpisodeRepository {
   /** The user's episodes, in the states asked for (all by default): the newest care first (by its last document's date, undated last), then the newest made. */
   list(userId: string, states?: EpisodeState[]): Promise<Episode[]>;
+  /**
+   * Which documents each live (proposed or confirmed) episode holds, every one of them, shown or not: what `create` would take out of an episode. `list` gives only the
+   * shown ones, so a document being read again is in neither its list nor safe from being moved without this.
+   */
+  heldDocuments(userId: string): Promise<Array<{ episode_id: string; document_id: string }>>;
   find(userId: string, id: string): Promise<Episode | null>;
   /**
    * Makes an episode of these documents, which must all be the user's. A document already in a proposed or confirmed episode

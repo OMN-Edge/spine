@@ -2,6 +2,10 @@ import { removeFromBackup } from '../backup.js';
 import { removeAllObjects } from '../vault-files.js';
 import { objects } from '../objects/index.js';
 import { removeShare } from '../shared-files.js';
+import { removeCertificateOf } from '../practices/certificates.js';
+import { handOverClinicsOf } from '../backbone/erase.js';
+import { discardStudiesOfAppsOf, discardStudiesOfUser } from '../inbox-studies.js';
+import { noteAccountGone, noteInboxesWiped } from '../apps/events.js';
 import fs from 'fs';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
@@ -198,6 +202,15 @@ export async function describeAccount(userId: string): Promise<DeletedAccount> {
 export async function deleteAccount(userId: string): Promise<DeletedAccount> {
   const summary = await describeAccount(userId);
   await removeFiles(userId);
+  // A doctor's certificate goes with the account, unless the practice was declined as a fraud (docs/doctors.md, "What is kept"); starting over keeps it.
+  await removeCertificateOf(userId);
+  // A clinic the account owns on the backbone passes to its next member, or goes when nobody else is in it.
+  await handOverClinicsOf(userId);
+  // What clinics were sending the account, and what waits for it, and what waits in the inboxes of the apps it registered: the bytes go with the rows.
+  await discardStudiesOfUser(userId);
+  await discardStudiesOfAppsOf(userId);
+  // Each clinic app it allowed learns it is gone, from its feed, by the identifier it knew; nothing else of the account is kept for it.
+  await noteAccountGone(userId);
   await getAccountsStore().users.delete(userId);
   return summary;
 }
@@ -212,6 +225,8 @@ export async function wipeAccount(userId: string): Promise<DeletedAccount> {
   const store = getAccountsStore();
   const summary = await describeAccount(userId);
   await removeFiles(userId);
+  await noteInboxesWiped(userId);
+  await discardStudiesOfUser(userId);
   await store.users.wipe(userId);
   return summary;
 }

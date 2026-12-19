@@ -27,8 +27,21 @@ CREATE TABLE IF NOT EXISTS source_files (
   -- Photos the upload was made from, kept as they came (before straightening and enhancing) beside the PDF: the original stays the original.
   raw_count INTEGER NOT NULL DEFAULT 0,
   -- Made by restoring an export, which calls no model and cannot be started again from the file alone: a reload that interrupts it fails it instead of reading it.
-  from_export INTEGER NOT NULL DEFAULT 0
+  from_export INTEGER NOT NULL DEFAULT 0,
+  -- What a clinic's app sent with the file, its values as sent (JSON, clinic-record.ts): read in place of the file. Null for any other upload.
+  clinic_record TEXT,
+  -- Who sent it, for a file a clinic's app sent: the name of the inbox it came to. Null for the owner's own uploads.
+  sent_by TEXT,
+  -- The visit a clinic's app sent it in, as '<inbox id>/<delivery id>': a later visit of that inbox may name it to replace it (docs/integrations.md, "Correcting a visit").
+  delivery_id TEXT,
+  -- The visit that replaced this one, in the same form: its documents leave the lists and stay on the document that replaced them as an earlier version.
+  replaced_by TEXT,
+  -- When a file restored from an export arrived here; its uploaded_at is when it was first uploaded. Null for any other upload, which arrived when it was uploaded.
+  received_at TEXT
 );
+-- Which file came in a visit, and which visit replaced it: looked at by every listing of documents (NOT_REPLACED) and by a correction.
+CREATE INDEX IF NOT EXISTS idx_source_files_delivery ON source_files(user_id, delivery_id);
+CREATE INDEX IF NOT EXISTS idx_source_files_replaced_by ON source_files(user_id, replaced_by);
 
 -- What the analysis of a mixed upload found: which pages belong together (JSON, see regroup/analyze.ts). One per upload, replaced
 -- when the analysis is run again and dropped when the upload is deleted or a regrouping is applied, since its pages would then be in other documents.
@@ -73,6 +86,7 @@ CREATE TABLE IF NOT EXISTS documents (
   provider TEXT,
   doc_type TEXT,
   ai_summary TEXT,
+  summary_by TEXT, -- 'clinic' where the summary is a clinic's record's, not a model's
   user_notes TEXT,
   reviewed INTEGER DEFAULT 0,
   language TEXT, -- what the document is written in (a two-letter code), as extraction found it; null if unknown
@@ -235,7 +249,8 @@ CREATE TABLE IF NOT EXISTS share_links (
   require_approval INTEGER NOT NULL DEFAULT 0, -- 1: a visitor's browser must be approved by the owner before it reads anything
   allow_chat INTEGER NOT NULL DEFAULT 0, -- 1: the recipient may ask questions about what the link shares
   allow_download INTEGER NOT NULL DEFAULT 0, -- 1: the recipient may download a document's pages as a PDF (only with scans; T-68)
-  overview TEXT -- JSON: whose records, a note for the doctor and, if the owner ticked it, what they take now (share-overview.ts); in the copy the recipient reads
+  overview TEXT, -- JSON: whose records, a note for the doctor and, if the owner ticked it, what they take now (share-overview.ts); in the copy the recipient reads
+  opens_at TEXT -- when the link starts to open (a link for an appointment); null: at once. The server refuses a reader before then
 );
 
 -- A visitor's browser asking to open a link that needs approval. \`visitor_hash\` is sha256 of a random value held in
@@ -387,6 +402,29 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 );
 -- What the app has shown the owner to help them start (the chat's welcome, a tip, the checklist): how many times, when last, and
 -- when they were done with it. Kept with the records so a second device does not greet them again; never in a share, not exported.
+-- What an uploaded zip turned out to be and what became of each of its files (archive/import.ts): shown on the Upload page until the person
+-- ticks it as seen. \`summary\` and \`items\` are JSON (store/types/records.ts, ImportReport). Kept with the records so another device shows it too;
+-- never in a share, not exported.
+CREATE TABLE IF NOT EXISTS import_reports (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  filename TEXT,
+  kind TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  items TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  seen_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_import_reports_user ON import_reports(user_id, seen_at, created_at);
+-- What an export said of one of its files (archive/restore-again.ts, JSON), kept from the import until the file is restored: a restore that fails can be
+-- run again from it, with no model and without the zip. Removed when the restore ends well or the upload is deleted. Kept with the records so another
+-- device can restore it too; never in a share, not exported.
+CREATE TABLE IF NOT EXISTS export_restores (
+  source_file_id TEXT PRIMARY KEY REFERENCES source_files(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  description TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS guide_marks (
   user_id TEXT NOT NULL REFERENCES users(id),
   key TEXT NOT NULL,
@@ -430,6 +468,24 @@ CREATE TABLE IF NOT EXISTS reminders (
   UNIQUE (user_id, document_id, text)
 );
 CREATE INDEX IF NOT EXISTS idx_reminders_user ON reminders(user_id, status, due_on);
+-- A file kept and not read, such as a scan a clinic sent with a visit (docs/integrations.md, "A large file in a visit"): its name, kind and size, who
+-- sent it, and how many pieces it is in. The pieces are vault files, kept/<user>/<id>/<n>, each at most 16 MiB; state is 'saving' until every piece is
+-- in, then 'ready'. It stays on this account's own device and vault: it is never part of a share's copy.
+CREATE TABLE IF NOT EXISTS kept_files (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  name TEXT NOT NULL,
+  type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  pieces INTEGER NOT NULL,
+  sent_by TEXT,
+  sent_at TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'offered', -- 'offered' (waits for the person to take it in or decline) | 'saving' | 'ready'
+  offer TEXT, -- what taking it in needs from the visit (JSON: the inbox and study, the key that opens it, its hash and chunks); dropped once it is ready
+  created_at TEXT NOT NULL,
+  untold TEXT -- once it is ready: the inbox, study and visit Spine has not been told it was taken in (JSON), until the device has told it; null when told
+);
+CREATE INDEX IF NOT EXISTS idx_kept_files_user ON kept_files(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_chat_conversations_user ON chat_conversations(user_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_chat_messages_conversation ON chat_messages(conversation_id, seq);
 

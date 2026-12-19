@@ -46,6 +46,14 @@ describe('screen text', () => {
   // trust anchors, which really are the server's. The records are on the device, so a new string that says the server does something with
   // them is the fault this list exists to stop. Add a string here only after checking it against where the code runs.
   const REVIEWED = new Set<string>([
+    // The developer page: an app's own server, and an MCP server (the protocol's word), not Spine's.
+    'A person at Spine checks it and opens it. You get the app’s id, and a secret for an app that runs on a server.',
+    // The app's own server, where its key file goes (ClinicApps.tsx).
+    'They are made here, on this device. Spine is sent only their public halves; the private halves are in the key file, for the app’s server.',
+    'The same documentation as an MCP server, for a coding assistant: it lists the routes, explains one, and reads or searches the guides. It only reads documentation and needs no key.',
+    // A clinic's app's own server, not Spine's: where the app keeps the secret Spine gave it (ClinicApps.tsx, docs/integrations.md).
+    'Keep it on the app’s server as you keep its other secrets. Spine keeps only its hash.',
+    'It runs on a server and can keep a secret',
     // Stage 10: the account's page names what the accounts database holds, which is the server's; a request to support is sealed on the device and the server carries bytes.
     "What the server holds about this account. Its documents are on its own devices: nobody here can see them.",
     "Sealed for Spine’s support. The server cannot read it.",
@@ -91,6 +99,9 @@ describe('screen text', () => {
   "Every query takes values as data, never as code, and the server runs no program on your files.",
   "Server-side request forgery (SSRF)",
   "The server never fetches an address a user supplies.",
+  // The developers' page (web/src/pages/Developers.tsx): the server here is the clinic app's own, not Spine's: an app that has one is given a
+  // secret, and one that runs only in a browser or on a phone is not (docs/integrations.md, "Registering the app, and its keys").
+  "You get the app’s id, and a secret for an app that runs on a server.",
 ]);
   it('says "the server" only where it was checked to be the server', () => {
     const english = Object.keys(JSON.parse(read('web/src/i18n/ro.json')) as Record<string, string>);
@@ -146,9 +157,9 @@ describe('code', () => {
 
   // docs/design.md: a screen names a colour of the palette (web/palette.js), never one of its own, so both themes come from one file. The
   // files let through draw what is one colour in any theme: the frame over a photo (CornerEditor), a code's black on white and the ink on a
-  // highlighter (PublicDrawings).
+  // highlighter (PublicDrawings), and the look of a code on the drawn desk sign (PracticeDrawings).
   it('writes no colour of its own on a screen', () => {
-    const allowed = ['web/src/scan/CornerEditor.tsx', 'web/src/components/PublicDrawings.tsx'];
+    const allowed = ['web/src/scan/CornerEditor.tsx', 'web/src/components/PublicDrawings.tsx', 'web/src/components/PracticeDrawings.tsx'];
     const own = prod.filter(f => /^web\/src\/.*\.tsx$/.test(f) && !allowed.includes(f)
       && /['"`]#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?['"`]|\b[a-z]+-\[(?:#|rgb)/.test(read(f)));
     expect(own).toEqual([]);

@@ -1,4 +1,5 @@
 import type { FromWorker, PasskeyUnlock, Part, Person, SaveState, ToWorker } from './protocol';
+import { clearLeftoverSealedCache } from '../crypto/sealed-cache';
 import type { KeysResponse } from '../crypto/vault-client';
 import type { KdfParams } from '../crypto/keys';
 import { objectUrlCache } from './object-urls';
@@ -93,12 +94,15 @@ class CoreWorker {
   /** Opens the vault with this master key and loads the records. The key is handed over, not copied: this page no longer has it. `keys` are the sealed keys the page already fetched. */
   async unlock(masterKey: Uint8Array, keys?: KeysResponse, profileId?: string): Promise<void> {
     lastStep = '';
+    // A sign-out the browser did not finish removing the local copy for: removed now, before the core holds it (every way in comes here).
+    await clearLeftoverSealedCache();
     await this.send({ type: 'start', masterKey, keys, profileId }, [masterKey.buffer]);
     this.ready = true;
   }
 
   /** The same with a passkey's PRF output: the worker opens the account key with it. Handed over, not copied. */
   async unlockWithPasskey(passkey: PasskeyUnlock, profileId?: string): Promise<void> {
+    await clearLeftoverSealedCache();
     await this.send({ type: 'startWithPasskey', passkey, profileId }, [passkey.prf.buffer]);
     this.ready = true;
   }
@@ -273,7 +277,7 @@ export const deviceFetch = (url: string, init?: RequestInit) => device.fetch(url
  * ciphertext and metadata). What a recipient reads of a share (`/api/share/<id>/...`) is answered by the reader's core; every other
  * `/api` call is the owner's core.
  */
-const SERVER_SIDE = /^\/(api\/(auth|account|admin|legal|mail|vault|shared|enrol|delegations|delegated|relay|demo-relay|support|desk)\/|api\/(billing|pricing|family|reminder-dates|waitlist|delegations|trust-anchors)(\/|\?|$)|share\/)/;
+const SERVER_SIDE = /^\/(api\/(auth|account|admin|legal|mail|vault|shared|enrol|delegations|delegated|relay|demo-relay|support|desk|dr|connection-asks|inbox|oauth|backbone|developer-guides)\/|api\/(billing|pricing|family|reminder-dates|waitlist|delegations|trust-anchors|practice|practice-grants|connections|inboxes|app-grants|apps\/events|clinic-apps|openapi\.json|mcp)(\/|\?|$)|share\/)/;
 
 /** Whether a request goes to the server rather than to one of the cores. Every route the server registers must (`routing.test.ts`). */
 export const goesToServer = (url: string): boolean => SERVER_SIDE.test(url) || !url.startsWith('/api/');

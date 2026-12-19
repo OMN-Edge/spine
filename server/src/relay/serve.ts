@@ -37,11 +37,11 @@ export function relayAllowances(env: NodeJS.ProcessEnv = process.env) {
 }
 
 /**
- * The secrets only the server uses (the session secret, the mail key, the payment provider's key and webhook secret). The relay parses requests
+ * The secrets only the server uses (the session secret, the secret Sign in with Spine signs with, the mail key, the payment provider's key and webhook secret). The relay parses requests
  * from every pass holder and calls vendor libraries; none of these is its to hold (SECURITY.md S-62). Their names, never their values, for the
  * ones that are set here.
  */
-export const SERVER_ONLY_SECRETS: readonly string[] = ['SESSION_SECRET', 'BREVO_API_KEY', ...BILLING_SECRETS];
+export const SERVER_ONLY_SECRETS: readonly string[] = ['SESSION_SECRET', 'SPINE_OIDC_SECRET', 'BREVO_API_KEY', ...BILLING_SECRETS];
 export function serverSecretsHeld(env: NodeJS.ProcessEnv = process.env): string[] {
   return SERVER_ONLY_SECRETS.filter(name => (env[name] ?? '').trim() !== '');
 }

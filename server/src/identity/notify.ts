@@ -58,6 +58,7 @@ export const CHANGES = {
   passkeyRemoved: { subject: 'A passkey was removed from your account', text: 'A passkey was removed from your account', advice: 'signedIn' },
   twoFactorOn: { subject: 'Two-factor sign-in was turned on', text: 'Two-factor sign-in was turned on', advice: 'signedIn' },
   twoFactorOff: { subject: 'Two-factor sign-in was turned off', text: 'Two-factor sign-in was turned off', advice: 'signedIn' },
+  appKeysReplaced: { subject: 'The keys of your clinic app were replaced', text: 'The keys of your clinic app were replaced', advice: 'signedIn' },
   resetByLink: { subject: 'Your password was reset by a link', text: 'Your password was reset with a link sent to this address, and your passkeys were removed', advice: 'mailbox' },
 } as const;
 export type Change = keyof typeof CHANGES;

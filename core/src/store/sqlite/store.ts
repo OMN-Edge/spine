@@ -9,6 +9,9 @@ import { pageRepository } from './pages.js';
 import { shareLinkRepository } from './share-links.js';
 import { sourceFileRepository } from './source-files.js';
 import { guideRepository } from './guide.js';
+import { importReportRepository } from './import-reports.js';
+import { exportRestoreRepository } from './export-restores.js';
+import { keptFileRepository } from './kept-files.js';
 import { emergencyRepository } from './emergency.js';
 import { delegationRepository } from './delegations.js';
 import { reminderRepository } from './reminders.js';
@@ -20,7 +23,7 @@ import { cookieSessionRepository } from './cookie-sessions.js';
 import { enrolmentRepository } from './enrolments.js';
 import { invitationRepository } from './invitations.js';
 import { usageRepository } from './usage.js';
-import { billingRepository, catalogRepository, metricsRepository, settingsRepository, waitlistRepository } from './billing.js';
+import { billingRepository, catalogRepository, metricsRepository, settingsRepository, waitlistRepository, allowanceRepository } from './billing.js';
 import { planStateRepository } from './plans.js';
 import { changeLog } from './changes.js';
 import { fileRegistryRepository } from './file-registry.js';
@@ -37,6 +40,7 @@ import { sharedRepository } from './shared.js';
 import { copySlice } from './slice.js';
 import { staffRepository } from './staff.js';
 import { supportRepository } from './support.js';
+import { appRepository, backboneRepository, inboxRepository, practiceRepository } from './practices.js';
 import type { AccountsStore, RecordsStore, Store, StoreConfig } from '../types.js';
 
 /**
@@ -108,6 +112,7 @@ function accountsOf(db: Database): AccountRepositories {
     plans: planStateRepository(db),
     metrics: metricsRepository(db),
     waitlist: waitlistRepository(db),
+    allowances: allowanceRepository(db),
     settings: settingsRepository(db),
     catalog: catalogRepository(db),
     delegations: delegationRepository(db),
@@ -115,6 +120,10 @@ function accountsOf(db: Database): AccountRepositories {
     reminderDates: reminderDateRepository(db),
     staff: staffRepository(db),
     support: supportRepository(db),
+    practices: practiceRepository(db),
+    inboxes: inboxRepository(db),
+    apps: appRepository(db),
+    backbone: backboneRepository(db),
   };
 }
 
@@ -146,6 +155,9 @@ function recordsOf(db: Database): RecordRepositories {
     conversations: conversationRepository(db),
     regroupPlans: regroupPlanRepository(db),
     guide: guideRepository(db),
+    importReports: importReportRepository(db),
+    exportRestores: exportRestoreRepository(db),
+    keptFiles: keptFileRepository(db),
     emergency: emergencyRepository(db),
     reminders: reminderRepository(db),
     matchDecisions: matchDecisionRepository(db),

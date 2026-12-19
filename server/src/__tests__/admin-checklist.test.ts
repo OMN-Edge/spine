@@ -141,6 +141,15 @@ describe('the admin checklist', () => {
     expect(c.issues).toEqual(expect.arrayContaining([{ id: 'withdrawals', count: 1 }, { id: 'approvals', count: 1 }]));
   });
 
+  it('lists a clinic app and a practice waiting for review, which nothing else on the page said', async () => {
+    const apps = vi.spyOn(getAccountsStore().apps, 'waiting').mockResolvedValue([{} as never]);
+    const practices = vi.spyOn(getAccountsStore().practices, 'waiting').mockResolvedValue([{} as never, {} as never]);
+    try {
+      const c = await read();
+      expect(c.issues).toEqual(expect.arrayContaining([{ id: 'apps_waiting', count: 1 }, { id: 'practices_waiting', count: 2 }]));
+    } finally { apps.mockRestore(); practices.mockRestore(); }
+  });
+
   it('says a check that failed as an item of its own and still gives the rest', async () => {
     const counts = vi.spyOn(getAccountsStore().users, 'countWaiting').mockRejectedValueOnce(new Error('the database is busy'));
     const c = await read();

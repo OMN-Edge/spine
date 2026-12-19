@@ -1,0 +1,227 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { mkdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  backboneCall, deleteFile, listCopies, makeCopy, newCareFile, newClinic, openCopy, openRecord, patientKeyPair, readCopy, recordReader,
+  saveCopy, sealCopy, sealRecord, sealedSize, sendPieces, spineApp, studySource, toB64, type AppConfig, type BackboneAt, type SpineApp,
+  codeFromFragment, finishClinicSignIn, openBackbone, pageKey, startClinicSignIn, clinicsOf,
+} from '@omn-edge/spine-client';
+import { resolveDataDir } from 'spine-core/config.js';
+import { buildTestApp, loginAs } from './helpers/app.js';
+import { createTestUser, giveJob } from './helpers/seed.js';
+import { createFilesystemObjects } from '../objects/filesystem.js';
+import { createObjects, useObjects } from '../objects/index.js';
+import { createAccountKeys } from '../../../web/src/crypto/keys.js';
+import { newInbox, openDelivery, openInboxKey, pinAppKey } from '../../../web/src/crypto/inbox.js';
+import { sealForApp } from '../../../web/src/crypto/apps.js';
+import { sodium, type Sodium } from '../../../web/src/crypto/sodium.js';
+import { openStudyChunk, openStudyHeader, STUDY_HEAD } from '../../../web/src/crypto/study.js';
+
+/**
+ * The released client package for clinic apps (`@omn-edge/spine-client`, pinned by its release in server/package.json) against Spine, as an app on that release meets it: what the package
+ * sends, Spine takes; what the package seals, the person's device opens with its own code (web/src/crypto); what Spine answers, the package reads. A change to a route, a form
+ * or a format that would break apps on the release fails here. The guides are the contract: docs/integrations.md and docs/clinic-backbone.md. Names, keys and bytes are invented.
+ */
+const ADMIN = 'admin-sc@example.com';
+const BACK = 'https://clinic-app.example/after-spine';
+const FAST = { alg: 'argon2id13' as const, ops: 2, memKiB: 19456 };
+const dir = join(tmpdir(), `spine-client-${Date.now()}`);
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+describe('the client package for clinic apps, against Spine', { timeout: 120_000 }, () => {
+  let app: Awaited<ReturnType<typeof buildTestApp>>;
+  let sofia = '', staff = '';
+  let issuer = '';
+  let s: Sodium;
+  let config: AppConfig;
+  let spine: SpineApp;
+  let appId = '';
+
+  /** The app's `fetch`, answered by the composed app: what the package sends goes through Spine's real routes. */
+  const bridge = (async (input: string | URL, init: RequestInit = {}) => {
+    const url = new URL(String(input), issuer);
+    const body = init.body instanceof Blob ? Buffer.from(await init.body.arrayBuffer())
+      : init.body instanceof Uint8Array ? Buffer.from(init.body)
+        : init.body instanceof URLSearchParams ? init.body.toString() : (init.body as string | undefined);
+    const res = await app.inject({ method: (init.method ?? 'GET') as 'GET', url: url.pathname + url.search, headers: { ...(init.headers as Record<string, string>) }, ...(body !== undefined ? { payload: body } : {}) });
+    const headers = new Headers();
+    for (const [k, v] of Object.entries(res.headers)) if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(', ') : String(v));
+    return new Response(res.statusCode === 204 || res.statusCode === 304 ? null : res.rawPayload, { status: res.statusCode, headers });
+  }) as unknown as typeof fetch;
+
+  const call = (method: 'GET' | 'POST' | 'DELETE', url: string, cookie: string | null, payload?: unknown, headers: Record<string, string> = {}) =>
+    app.inject({ method, url, headers: { ...(cookie ? { cookie } : {}), ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+
+  /** The person allows the app on Spine's consent page, as their device does, with what the package put in the address: it makes the inbox, pins the app's key and seals the part for the app. */
+  const allow = async (cookie: string, unlocked: Awaited<ReturnType<typeof createAccountKeys>>['unlocked'], started: { url: string }, withInbox: boolean) => {
+    const q = new URL(started.url).searchParams;
+    const scope = q.get('scope')!.split(' ');
+    const inbox = withInbox ? await newInbox(unlocked, issuer) : null;
+    const sealed = await sealForApp(unlocked, { id: appId, box_key: config.keys.box.public }, { v: 1, at: new Date().toISOString(), client_id: appId, nonce: q.get('nonce'), ...(inbox ? { inbox: inbox.code } : {}) });
+    const shown = (await call('GET', `/api/oauth/apps/${appId}?redirect_uri=${encodeURIComponent(BACK)}`, cookie)).json().app?.version ?? 0;
+    const res = await call('POST', '/api/oauth/consent', cookie, {
+      version: shown, client_id: appId, redirect_uri: BACK, scope, state: q.get('state'), nonce: q.get('nonce'), code_challenge: q.get('code_challenge'), code_challenge_method: q.get('code_challenge_method'), sealed,
+      ...(inbox ? { inbox: { id: inbox.id, profile_id: 'profile-1', public_key: inbox.publicKey, sealed_private_key: inbox.sealedPrivateKey, token_hash: inbox.tokenHash, clinic_pin: await pinAppKey(unlocked, inbox.id, config.keys.sign.public) } } : {}),
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    const back = new URL(res.json().redirect);
+    // A clinic sign-in answers in the fragment, for the person's page; every other in the query, for the app's server.
+    const answer = scope.includes('clinic') ? new URLSearchParams(back.hash.slice(1)) : back.searchParams;
+    expect(answer.get('state')).toBe(q.get('state'));
+    return { code: answer.get('code')!, inbox, hash: back.hash };
+  };
+
+  beforeAll(async () => {
+    mkdirSync(dir, { recursive: true });
+    process.env.DATA_DIR = dir;
+    useObjects(() => createFilesystemObjects(() => resolveDataDir()));
+    // The app's libsodium: the same build the person's device loads.
+    s = await sodium();
+    app = await buildTestApp({ admin: { admins: () => new Set([ADMIN]), secondStep: false } });
+    for (const e of [ADMIN, 'dev-sc@example.com', 'sofia-sc@example.com', 'staff-sc@example.com', 'desk-sc@example.com']) await createTestUser(e);
+    await giveJob('desk-sc@example.com', { support: true }, false);
+    const [dev, desk] = await Promise.all(['dev-sc@example.com', 'desk-sc@example.com'].map(e => loginAs(app, e)));
+    [sofia, staff] = await Promise.all(['sofia-sc@example.com', 'staff-sc@example.com'].map(e => loginAs(app, e)));
+    issuer = (await call('GET', '/.well-known/openid-configuration', null)).json().issuer;
+    const sign = s.crypto_sign_keypair(), box = s.crypto_box_keypair();
+    const keys = { sign: { public: toB64(s, sign.publicKey), private: toB64(s, sign.privateKey) }, box: { public: toB64(s, box.publicKey), private: toB64(s, box.privateKey) } };
+    const made = (await call('POST', '/api/clinic-apps', dev, { name: 'Clinica Exemplu', contact: 'dev@example.com', redirect_uris: [BACK], sign_key: keys.sign.public, box_key: keys.box.public })).json();
+    appId = made.app.id;
+    expect((await call('POST', `/api/admin/clinic-apps/${appId}/decision`, desk, { decision: 'open' })).statusCode).toBe(200);
+    config = { url: issuer, clientId: appId, redirectUri: BACK, name: 'Clinica Exemplu', keys, sodium: s, fetch: bridge };
+    spine = spineApp(config);
+  });
+  afterAll(async () => { useObjects(() => createObjects()); await app.close(); rmSync(dir, { recursive: true, force: true }); });
+
+  let person: Awaited<ReturnType<typeof createAccountKeys>>['unlocked'];
+  let inbox: NonNullable<Awaited<ReturnType<typeof allow>>['inbox']>;
+  let sub = '';
+  let inboxCode: { inbox: string; key: string; token: string };
+
+  it('signs a person in: PKCE, an ID token checked with the key Spine publishes, and the inbox their device sealed to the app', async () => {
+    person = (await createAccountKeys('a long enough master password', FAST)).unlocked;
+    const started = await spine.start({ scope: ['openid', 'email', 'visits'] });
+    expect(started.url.startsWith(`${issuer}/`)).toBe(true);
+    const allowed = await allow(sofia, person, started, true);
+    inbox = allowed.inbox!;
+    const signed = await spine.finish(allowed.code, started.verifier, started.nonce);
+    expect(signed.email).toEqual({ address: 'sofia-sc@example.com', verified: expect.any(Boolean) });
+    expect(signed.scope).toEqual(['openid', 'email', 'visits']);
+    expect(signed.sealed?.inbox).toEqual(inbox.code);
+    sub = signed.sub;
+    inboxCode = { inbox: inbox.code.inbox, key: inbox.code.key, token: inbox.code.token };
+    expect(await spine.inboxOpen(inboxCode)).toBe(true);
+    // A code is good once.
+    await expect(spine.finish(allowed.code, started.verifier, started.nonce)).rejects.toThrow(/token/);
+  });
+
+  it('sends a visit the person\'s device opens as the app\'s, and reads in the feed that it was taken', async () => {
+    const sent = await spine.sendVisit(inboxCode, { date: '2026-12-01', title: 'Control', note: 'Totul în regulă', files: [{ name: 'plan.pdf', type: 'application/pdf', data: new Uint8Array([37, 80, 68, 70]) }] });
+    const waiting = (await call('GET', `/api/inboxes/${inbox.id}/deliveries`, sofia)).json().deliveries as Array<{ id: string; body: string }>;
+    expect(waiting.map(d => d.id)).toEqual([sent.id]);
+    const listed = (await call('GET', '/api/inboxes', sofia)).json().inboxes.find((i: { id: string }) => i.id === inbox.id);
+    const privateKey = (await openInboxKey(person, inbox.id, inbox.sealedPrivateKey))!;
+    const opened = await openDelivery(person, listed, privateKey, waiting[0]!.body);
+    if (!opened.ok) throw new Error(`the device refused it: ${opened.why}`);
+    expect(opened.envelope).toMatchObject({ kind: 'visit', clinic: { name: 'Clinica Exemplu', sign_key: config.keys.sign.public }, visit: { title: 'Control', files: [{ name: 'plan.pdf', type: 'application/pdf' }] } });
+    expect((await call('DELETE', `/api/inboxes/${inbox.id}/deliveries/${sent.id}`, sofia)).statusCode).toBe(200);
+    // The feed holds back events younger than two seconds.
+    await wait(2_100);
+    const feed = await spine.events();
+    expect(feed.events).toEqual([expect.objectContaining({ kind: 'taken', sub, inbox: inbox.id, delivery: sent.id })]);
+    expect((await spine.events(feed.next)).events).toEqual([]);
+  });
+
+  it('sends a large file as a study in pieces, which the device opens chunk by chunk, and the hash the visit names is the hash of what Spine holds', async () => {
+    const content = new Uint8Array(5 * 1024 * 1024 + 123).map((_, i) => (i * 7) % 251);
+    const blob = new Blob([content]);
+    const started = await spine.startStudy(inboxCode, sealedSize(blob.size), 'study-one-key', 'https://clinic-app.example');
+    const study = studySource(s, blob, { inbox: inbox.id, study: started.id, name: 'tomografie.zip', type: 'application/zip' });
+    expect(study.source.size).toBe(sealedSize(blob.size));
+    await sendPieces(started.upload, study.source, { fetch: bridge, pieceBytes: 1024 * 1024, received: async () => (await spine.studyState(inboxCode, started.id)).received });
+    await spine.finishStudy(inboxCode, started.id);
+    expect(await spine.studyState(inboxCode, started.id)).toMatchObject({ received: study.source.size });
+    // The person's device reads what Spine holds, opens the header against the study the visit names, then a chunk.
+    const object = await call('GET', `/api/inboxes/${inbox.id}/studies/${started.id}/object`, sofia);
+    expect(object.statusCode).toBe(200);
+    const held = new Uint8Array(object.rawPayload);
+    expect(toB64(s, s.crypto_generichash(32, held, null))).toBe(toB64(s, study.hash()!));
+    const head = await openStudyHeader(held.subarray(0, STUDY_HEAD), toB64(s, study.key), { inbox: inbox.id, study: started.id, size: blob.size, chunks: study.chunks, sealed: study.source.size });
+    if (!head.ok) throw new Error(`the device refused the header: ${head.why}`);
+    expect(head.header).toMatchObject({ name: 'tomografie.zip', type: 'application/zip', size: blob.size });
+    const first = await openStudyChunk(head, 0, held.subarray(STUDY_HEAD, STUDY_HEAD + 4 * 1024 * 1024 + 16));
+    expect(first).toEqual(content.subarray(0, 4 * 1024 * 1024));
+  });
+
+  let at: BackboneAt;
+  let clinicId = '', ownerId = '';
+  let clinic: ReturnType<typeof newClinic>;
+
+  it('opens a clinic\'s area for a person of the clinic, and keeps a record the package seals, read back in parts and opened', async () => {
+    // The person's page, never the app's server: the app's server will not even start it.
+    await expect(spine.start({ scope: ['openid', 'clinic'] })).rejects.toThrow(/page/);
+    const page = { url: issuer, clientId: appId, redirectUri: BACK, fetch: bridge };
+    const started = await startClinicSignIn(page);
+    const staffKeys = (await createAccountKeys('another long enough master password', FAST)).unlocked;
+    const allowed = await allow(staff, staffKeys, started, false);
+    const key = await pageKey();
+    const tokens = await finishClinicSignIn(page, codeFromFragment(page, allowed.hash, started.state), started.verifier, key);
+    // The app's server is handed the ID token alone, and checks it: it names the person's clinics of this app (none yet).
+    const staffClaims = await spine.checkIdToken(tokens.idToken, started.nonce);
+    expect(clinicsOf(staffClaims)).toEqual([]);
+    const { session } = await openBackbone(page, tokens.accessToken, key);
+    at = { server: issuer, session, key, fetch: bridge };
+    clinic = newClinic(s, 'Cabinet Exemplu');
+    const made = await backboneCall<{ clinic: { id: string }; member: { id: string } }>(at, 'POST', '/clinics', clinic.body);
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    const id = clinicId = made.body.clinic.id;
+    ownerId = made.body.member.id;
+    // With its own key, the app's server reads who works there, by the identifier its ID token gave.
+    expect(await spine.members(id)).toEqual([expect.objectContaining({ member: ownerId, sub: staffClaims.sub, role: 'owner' })]);
+    const sealed = sealRecord(s, clinic.k, id, 'desk-file-1', { note: 'Programare joi' });
+    const kept = await backboneCall<{ record: { id: string } }>(at, 'POST', `/clinics/${id}/files/desk-file-1/records`, sealed, { 'x-key-version': '1', 'idempotency-key': 'record-one' });
+    expect(kept.status, JSON.stringify(kept.body)).toBe(200);
+    const reader = recordReader(at, id, kept.body.record.id);
+    const bytes = new Uint8Array([...await reader.read(0, 9), ...await reader.read(10, sealed.length - 1)]);
+    expect(reader.version()).toBe(1);
+    expect(openRecord<{ note: string }>(s, clinic.k, id, 'desk-file-1', bytes)?.note).toBe('Programare joi');
+  });
+
+  it('opens a drop-box session for the clinic from the app\'s server, naming no patient, which reads that clinic\'s drop box alone', async () => {
+    const { session } = await spine.depositSession(clinicId);
+    const box = await call('GET', `/api/backbone/deposits/clinics/${clinicId}`, null, undefined, { authorization: `Bearer ${session}` });
+    expect(box.statusCode, box.body).toBe(200);
+    expect(box.json().clinic.id).toBe(clinicId);
+    await expect(spine.depositSession('no-such-clinic')).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('seals a patient\'s copy of a care file to the key their device made, and the app\'s page opens it with no session until the file is deleted', async () => {
+    // The seed the patient's device sealed to the app's page at sign-in (docs/clinic-backbone.md, step 10): the page holds it, the app's server never does.
+    const patient = patientKeyPair(s, s.randombytes_buf(32));
+    // The care team writes the patient's copy, sealed to the public half the app gave them.
+    const care = newCareFile(s, [ownerId], [{ id: ownerId, public_key: clinic.me.publicKey }], clinic.recovery.publicKey);
+    const filed = await backboneCall<{ file: { file_id: string } }>(at, 'POST', `/clinics/${clinicId}/files`, care.body);
+    expect(filed.status, JSON.stringify(filed.body)).toBe(200);
+    const file = filed.body.file.file_id;
+    const made = await makeCopy(at, clinicId, file, sealCopy(s, patient.publicKey, { clinic: clinicId, file }, { chart: 'Control, nothing to do' }), 'copy-one');
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    const copy = made.body.copy.id;
+    const place = { clinic: clinicId, file, copy };
+    const reader = { server: issuer, fetch: bridge };
+    expect(openCopy<{ chart: string }>(s, patient, place, (await readCopy(reader, copy)).bytes)?.chart).toBe('Control, nothing to do');
+    // The next version names the copy, and is taken over the version it replaces only.
+    const saved = await saveCopy(at, clinicId, file, copy, made.body.copy.version_id, sealCopy(s, patient.publicKey, place, { chart: 'Filling, tooth 26' }));
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await saveCopy(at, clinicId, file, copy, made.body.copy.version_id, sealCopy(s, patient.publicKey, place, { chart: 'lost' }))).body.code).toBe('changed');
+    const now = await readCopy(reader, copy);
+    expect(now.version).toBe(saved.body.copy.version_id);
+    expect(openCopy<{ chart: string }>(s, patient, place, now.bytes)?.chart).toBe('Filling, tooth 26');
+    expect((await listCopies(at, clinicId, file)).body.copies.map(c => c.id)).toEqual([copy]);
+    // Deleting the file ends its copies: the patient's id reads nothing, and a late write answers deleted.
+    const gone = await deleteFile(at, clinicId, file);
+    expect(gone.status, JSON.stringify(gone.body)).toBe(200);
+    await expect(readCopy(reader, copy)).rejects.toMatchObject({ status: 404 });
+    expect((await makeCopy(at, clinicId, file, sealCopy(s, patient.publicKey, { clinic: clinicId, file }, { chart: 'late' }))).body.code).toBe('deleted');
+  });
+});

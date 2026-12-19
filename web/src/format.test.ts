@@ -71,7 +71,10 @@ describe('a size and a number', () => {
     expect(plain(formatBytes(1.5 * 1024 ** 3, 'en'))).toBe('1.5 GB');
     expect(plain(formatBytes(1.5 * 1024 ** 3, 'ro'))).toBe('1,5 GB');
     expect(plain(formatBytes(640 * 1024 ** 2, 'de'))).toBe('640 MB');
-    expect(plain(formatBytes(10, 'en'))).toBe('1 MB');
+    // Nothing is nothing, and less than a megabyte is in kB: an empty vault or an app that stored nothing is not shown as holding a megabyte.
+    expect(plain(formatBytes(0, 'en'))).toBe('0 MB');
+    expect(plain(formatBytes(10, 'en'))).toBe('1 kB');
+    expect(plain(formatBytes(300 * 1024, 'en'))).toBe('300 kB');
     expect(formatNumber(1234567, 'ro')).toBe('1.234.567');
   });
 });

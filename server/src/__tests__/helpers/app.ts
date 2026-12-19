@@ -69,6 +69,16 @@ export interface TestAppOptions {
   shared?: import('../../routes/shared.js').SharedRouteOptions;
   demoRelay?: import('../../routes/demo-relay.js').DemoRelayRouteOptions;
   waitlist?: import('../../routes/waitlist.js').WaitlistRouteOptions;
+  /** The dentists' register: none by default, so no test asks the real one. */
+  lookUp?: import('../../routes/practices.js').PracticeRouteOptions['lookUp'];
+  /** The clinic backbone's bytes for each clinic (5 GB unless set). */
+  backboneBytes?: number;
+  /** What one backbone file's current state may be, in bytes (`SPINE_BACKBONE_STATE_KB` in a real server). */
+  stateBytes?: number;
+  /** What patients may leave in a clinic's drop box (`SPINE_BACKBONE_DEPOSIT_*` in a real server). */
+  deposits?: Partial<import('../../config.js').DepositLimits>;
+  /** The most one file part of a multipart request may hold (the records routes' own limit is the device's): 10 MiB unless a test sends more. */
+  pieceLimit?: number;
 }
 
 export async function buildTestApp(options: TestAppOptions = {}) {
@@ -111,7 +121,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
     ...sessionPersistence,
     cookie: { secure: false },
   });
-  await app.register(fastifyMultipart, { limits: { fileSize: 10 * 1024 * 1024 } });
+  await app.register(fastifyMultipart, { limits: { fileSize: options.pieceLimit ?? 10 * 1024 * 1024 } });
   // Matches production: registered globally off, applied per route.
   await app.register(fastifyRateLimit, { global: false, errorResponseBuilder: rateLimitAnswer });
 
@@ -126,6 +136,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   const { sessionRoutes } = await import('../../routes/sessions.js');
   const { documentRoutes } = await import('spine-core/routes/documents.js');
   const { sourceFileRoutes } = await import('spine-core/routes/source-files.js');
+  const { keptFileRoutes } = await import('spine-core/routes/kept-files.js');
   const { exportRoutes } = await import('spine-core/routes/export.js');
   const { similarityRoutes } = await import('spine-core/routes/similarity.js');
   const { linkRoutes } = await import('spine-core/routes/links.js');
@@ -137,6 +148,11 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   const { enrolmentRoutes } = await import('../../routes/enrolment.js');
   const { vaultRoutes } = await import('../../routes/vault.js');
   const { delegationRoutes } = await import('../../routes/delegation.js');
+  const { practiceRoutes } = await import('../../routes/practices.js');
+  const { inboxRoutes } = await import('../../routes/inboxes.js');
+  const { appRoutes } = await import('../../routes/apps.js');
+  const { backboneRoutes } = await import('../../routes/backbone.js');
+  const { developerRoutes } = await import('../../routes/developers.js');
   const { relayRoutes } = await import('../../routes/relay.js');
   const { billingRoutes } = await import('../../routes/billing.js');
   const { familyRoutes } = await import('../../routes/family.js');
@@ -146,6 +162,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   const { demoRelayRoutes } = await import('../../routes/demo-relay.js');
   const { chatRoutes } = await import('spine-core/routes/chat.js');
   const { guideRoutes } = await import('spine-core/routes/guide.js');
+  const { importRoutes } = await import('spine-core/routes/imports.js');
   const { emergencyRoutes } = await import('spine-core/routes/emergency.js');
   const { reminderRoutes } = await import('spine-core/routes/reminders.js');
   const { shareRoutes } = await import('spine-core/routes/share.js');
@@ -175,6 +192,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   });
   if (records) await app.register(asPlugin(documentRoutes));
   if (records) await app.register(asPlugin(sourceFileRoutes));
+  if (records) await app.register(asPlugin(keptFileRoutes));
   if (records) await app.register(asPlugin(exportRoutes));
   if (records) await app.register(asPlugin(similarityRoutes));
   if (records) await app.register(asPlugin(linkRoutes));
@@ -186,6 +204,11 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   await app.register(enrolmentRoutes, { requestsPerSource: 100_000, claimsPerSource: 100_000, instanceWide: 100_000, ...options.enrolment });
   await app.register(vaultRoutes, options.vault ?? {});
   await app.register(delegationRoutes, { claimsPerSource: 1000, promotionsPerSource: 1000, rotationsPerSource: 1000, instanceWide: 100000 });
+  await app.register(inboxRoutes);
+  await app.register(appRoutes, { secret: process.env.SESSION_SECRET!, admins: options.admin?.admins, secondStep: options.admin?.secondStep });
+  await app.register(backboneRoutes, { secret: process.env.SESSION_SECRET!, maxClinicBytes: options.backboneBytes, maxStateBytes: options.stateBytes, deposits: options.deposits });
+  await app.register(developerRoutes);
+  await app.register(practiceRoutes, { admins: options.admin?.admins, secondStep: options.admin?.secondStep, lookUp: options.lookUp ?? null });
   await app.register(relayRoutes);
   await app.register(billingRoutes);
   await app.register(familyRoutes, { perSource: 1000, instanceWide: 100000 });
@@ -195,6 +218,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   await app.register(sharedRoutes, { requestPerSource: { max: 1000, timeWindow: '1 minute' }, requestPerLink: { max: 1000, windowMs: 60 * 1000 }, readPerSource: { max: 100000, timeWindow: '1 minute' }, ...options.shared });
   if (records) await app.register(asPlugin(chatRoutes));
   if (records) await app.register(asPlugin(guideRoutes));
+  if (records) await app.register(asPlugin(importRoutes));
   if (records) await app.register(asPlugin(emergencyRoutes));
   if (records) await app.register(asPlugin(reminderRoutes));
   if (records) await app.register(asPlugin(shareRoutes));

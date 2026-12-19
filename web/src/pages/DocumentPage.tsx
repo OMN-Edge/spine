@@ -1,3 +1,4 @@
+import { DocumentVersions } from '../components/DocumentVersions';
 import { Fragment, useMemo, useRef, useState } from 'react';
 import { pagesPdf, pdfName, withPaperFoot } from '../page-pdf';
 import { paperFonts } from '../pdf-style';
@@ -209,10 +210,12 @@ export default function DocumentPage() {
             </div>
           )}
 
+          <DocumentVersions earlier={doc.earlier_versions} later={doc.later_version} />
+
           {draft === null ? (
             <>
               <DocumentHead
-                heading="h1" title={documentTitle({ ...doc, title }, t)} byline={documentByline(doc, t, format.date)} waiting={waitingHead}
+                heading="h1" title={documentTitle({ ...doc, title }, t)} byline={documentByline(doc, t, format.date)} sentBy={doc.sent_by} summaryBy={doc.summary_by} waiting={waitingHead}
                 badge={(
                   <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${reviewed ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>
                     {reviewed ? t('Reviewed') : t('Unreviewed')}

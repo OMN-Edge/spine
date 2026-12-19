@@ -72,7 +72,7 @@ function documentOf(d: DocSpec, page: Page, texts: string[]): ManifestDocument {
   const rows = base.body.kind === 'lab' ? base.body.groups.flatMap(g => g.rows) : [];
   return {
     page_start: 1, page_end: texts.length, title: words.title[0], doc_date: base.date, provider: PROVIDERS[base.provider]!.name, doc_type: DOC_TYPE[base.body.kind],
-    ai_summary: words.summary[0], user_notes: null, language: 'ro', reviewed: d.id !== 'pneu-xray2', needs_reading: false, tags: TAGS[d.cycle] ?? [],
+    ai_summary: words.summary[0], summary_by: null, user_notes: null, language: 'ro', reviewed: d.id !== 'pneu-xray2', needs_reading: false, tags: TAGS[d.cycle] ?? [],
     doctors: page.doctor && specialty
       ? [{ name: page.doctor.name, specialty, clinic: PROVIDERS[base.provider]!.name, license_code: page.doctor.code, role: base.body.kind === 'rx' ? 'prescriber' : 'author', person: null, source: 'text', printed_code: page.doctor.code }]
       : [],
@@ -85,7 +85,7 @@ function documentOf(d: DocSpec, page: Page, texts: string[]): ManifestDocument {
         taken_on: base.date, page: 1, source_snippet: null, bbox: null, confidence: 1, owner_edited: false,
       };
     }),
-    owner_edited: [], removed_fields: [], removed_measurements: [],
+    owner_edited: [], removed_fields: [], removed_measurements: [], translations: [],
   };
 }
 
@@ -143,8 +143,8 @@ export function demoArchiveOf(options: { only?: string[] } = {}): DemoArchive {
     const texts = pagesText(page);
     const doc = documentOf(d, page, texts);
     const file: ManifestFile = {
-      path: `${d.id}.pdf`, original_filename: `${d.id}.pdf`, sha256: '0'.repeat(64), photo_set: false, page_count: texts.length,
-      pages: texts.map((text, n) => ({ number: n + 1, source_page: n + 1, hidden: false, rotation: 0 as const, extraction_source: 'native_text' as const, raw_text: text, elements: [] })),
+      path: `${d.id}.pdf`, original_filename: `${d.id}.pdf`, uploaded_at: null, grouping_confirmed: true, sha256: '0'.repeat(64), photo_set: false, sent_by: null, delivery_id: null, replaced_by: null, clinic_record: null, page_count: texts.length,
+      pages: texts.map((text, n) => ({ number: n + 1, source_page: n + 1, hidden: false, rotation: 0 as const, extraction_source: 'native_text' as const, raw_text: text, elements: [], continuation: null })),
       documents: [doc],
     };
     return { key: d.id, pdf: `${d.id}.pdf`, file, translations: Object.fromEntries(LANGS.map(l => [l, translationOf(d, doc, l)])) };

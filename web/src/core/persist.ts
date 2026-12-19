@@ -1,6 +1,7 @@
 import { sodium, sodiumNow } from '../crypto/sodium';
-import { memory } from './shims/fs';
+import { KEPT, memory } from './shims/fs';
 import { limiter } from 'spine-core/concurrency';
+import { currentClockOffset } from 'spine-core/store/sync';
 import type { Change, ChangeLog, FileRegistryRepository } from 'spine-core/store/types';
 
 /**
@@ -15,12 +16,18 @@ import type { Change, ChangeLog, FileRegistryRepository } from 'spine-core/store
  *    folded are deleted. The index is the one object that is written over, with the sequence number it was read at, so two devices compacting
  *    at once is a conflict for one of them to retry. A partial part costs what changed, not the size of the archive.
  *  - Every file is an object of its own (kind `blob`), brought in when something asks for it (`fill`), and found through the `vault_files`
- *    table, which is part of the records and syncs like them.
+ *    table, which is part of the records and syncs like them. A file larger than `PIECE_BYTES` is saved as several objects, its pieces, each
+ *    sealed on its own, so no request is larger than a host takes (Cloud Run refuses one over 32 MiB); its registry entry names them in order
+ *    (`p:<id>~<seq>,…` in place of one object id), and the hash of the whole file, checked once they are joined, holds their order and count.
  *
  * Nothing here knows which engine holds the records: it moves `Change`s. `ObjectStore` is the vault as this layer needs it (VaultSession
  * fits), so the layer is tested without a server.
  */
-export interface ObjectMeta { id: string; profile_id: string; kind: string; seq: number; deleted: boolean }
+export interface ObjectMeta {
+  id: string; profile_id: string; kind: string; seq: number; deleted: boolean;
+  /** When the vault was given it, and last changed it (a new key renumbers it): what the sweep of files nothing names goes by. */
+  created_at?: string; updated_at?: string;
+}
 
 export interface ObjectStore {
   put(kind: 'bundle' | 'blob' | 'library' | 'log', id: string, plaintext: Uint8Array, baseSeq: number): Promise<number>;
@@ -56,6 +63,53 @@ const COMPACT_AFTER = 10;
 const TIDY_AFTER = 3;
 /** A new snapshot of everything is written, in place of another partial part, when this many partial parts are in the index. */
 const MAX_PARTIAL = 6;
+
+/**
+ * The most a file's piece holds: a file larger than this is saved in pieces, each its own object. Well under the 32 MiB a request to Cloud Run
+ * may be, with the sealing and the headers added.
+ */
+export const PIECE_BYTES = 16 * 1024 * 1024;
+/** A registry entry whose object id starts so names the file's pieces, in order. */
+const PIECES = 'p:';
+/** An object id as the vault takes one (server/src/vault-files.ts), and a sequence number. */
+const PIECE_ID = /^[A-Za-z0-9_-]{8,64}$/;
+const PIECE_SEQ = /^\d{1,15}$/;
+/** The most pieces one list names: a file of 2.5 GiB, above the largest the device takes (an archive of 2 GiB). */
+const MAX_PIECES = Math.ceil((2.5 * 1024 * 1024 * 1024) / (16 * 1024 * 1024));
+interface Piece { id: string; seq: number }
+
+/**
+ * Files of these records the vault holds and no entry names (a save cut off after its pieces were put, a tab of an older version that could not
+ * remove a split file) are removed once they are this old: a week, so a save another device is making (its pieces are put before the change that
+ * names them) is never taken.
+ */
+export const SWEEP_AFTER_MS = 7 * 86_400_000;
+/** At most so many removals are tried in one pass (taken by the vault or not), so a sweep never holds a save up for long; the rest go at the next start. */
+export const SWEEP_MAX = 200;
+
+/** The objects a registry entry names: the one object of a file saved whole (every file saved before pieces existed), or its pieces in order. */
+export function piecesOf(objectId: string, seq: number): Piece[] {
+  if (!objectId.startsWith(PIECES)) return [{ id: objectId, seq }];
+  const entries = objectId.slice(PIECES.length).split(',');
+  if (entries.length > MAX_PIECES) throw new Error('a file\'s list of pieces is longer than any file this version saves');
+  return entries.map(entry => {
+    const [id, at, ...rest] = entry.split('~');
+    if (!id || !PIECE_ID.test(id) || at === undefined || !PIECE_SEQ.test(at) || rest.length > 0) throw new Error('a file\'s list of pieces is not one this version reads');
+    return { id, seq: Number(at) };
+  });
+}
+
+/** The registry entry of a file saved in pieces. */
+const piecesId = (pieces: Piece[]): string => PIECES + pieces.map(p => `${p.id}~${p.seq}`).join(',');
+
+/** The pieces' bytes, one after another. */
+function joined(parts: Uint8Array[]): Uint8Array {
+  if (parts.length === 1) return parts[0]!;
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const part of parts) { out.set(part, at); at += part.length; }
+  return out;
+}
 
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -134,10 +188,17 @@ export class Persistence {
   private tidy = false;
   private registry = new Map<string, { objectId: string; hash: string; size: number; seq: number }>();
   /**
+   * The vault's objects as its listings last showed them, by id: a file's object is removed with the sequence it has now (a new key renumbers
+   * every object), and only if it is a file of these records, so a registry row cannot make this device remove anything else.
+   */
+  private objects = new Map<string, ObjectMeta>();
+  /**
    * Changes taken out of the change log and not yet in the vault. Draining makes the log forget what it hands over, so a save that
    * failed after draining (the network, the vault's limit) would otherwise have lost them for good: they stay here and go first next time.
    */
   private unsent: Change[] = [];
+  /** How many log parts this device has put: a save that fails after putting one keeps the files it put, since that part may name them. */
+  private logParts = 0;
   /** What `load` has opened so far, for the line it logs. */
   private loaded = { bytes: 0, objects: 0 };
   onChanged: (() => void) | null = null;
@@ -185,6 +246,7 @@ export class Persistence {
     for (const change of await this.records.changes.drain()) this.unsent.push(change);
     for (const group of chunks(this.unsent)) {
       const part = await this.putJson('log', { v: 1, changes: group });
+      this.logParts++;
       this.open.set(part.id, part.seq);
       this.openChanges.set(part.id, group);
       this.applied.add(part.id);
@@ -236,6 +298,7 @@ export class Persistence {
     const snapshot = { ...this.loaded, ms: Math.round(performance.now() - t0) };
     this.loaded = { bytes: 0, objects: 0 };
     const listed = await this.store.list(0);
+    this.know(listed.objects);
     for (const change of await this.pullSegments(listed.objects)) collected.push(change);
     const segments = { ...this.loaded, ms: Math.round(performance.now() - t0) - snapshot.ms };
     const t1 = performance.now();
@@ -251,6 +314,8 @@ export class Persistence {
     memory.settle();
     memory.useLoader(path => this.fill(path));
     this.tidy = this.open.size >= TIDY_AFTER;
+    // Once the whole vault has been listed and every entry is known: what nothing names, after the save queue, never in its way.
+    void this.sweep().catch(err => console.warn('the vault was not swept:', (err as Error)?.message));
     return { empty: !got && collected.length === 0 };
   }
 
@@ -323,7 +388,8 @@ export class Persistence {
     let run = this.fetching.get(path);
     if (!run) {
       run = (async () => {
-        const { plaintext } = await this.fetchSlot(() => this.store.get(part.objectId, 'blob'));
+        const parts = await Promise.all(piecesOf(part.objectId, part.seq).map(piece => this.fetchSlot(() => this.store.get(piece.id, 'blob')).then(got => got.plaintext)));
+        const plaintext = joined(parts);
         if ((await this.hash(plaintext)) !== part.hash) throw new Error('a file is not what was saved');
         memory.supply(path, plaintext);
       })().catch(() => undefined).finally(() => { this.fetching.delete(path); });
@@ -336,7 +402,7 @@ export class Persistence {
   private fill(path: string): Uint8Array {
     const part = this.registry.get(path);
     if (!part || !part.objectId) throw Object.assign(new Error(`${path} is not in the vault`), { code: 'ENOENT' });
-    const data = this.store.getSync(part.objectId, 'blob');
+    const data = joined(piecesOf(part.objectId, part.seq).map(piece => this.store.getSync(piece.id, 'blob')));
     const check = sodiumNow();
     if (check.to_base64(check.crypto_generichash(24, data, null), check.base64_variants.URLSAFE_NO_PADDING) !== part.hash) throw new Error('a file is not what was saved');
     return data;
@@ -363,34 +429,47 @@ export class Persistence {
       if (!this.older) { this.older = { remembered: this.mark, found: this.seen }; this.foundNewest = this.newest; }
       throw new Error('the key of these records is one that was replaced');
     }
-    const obsolete: Array<{ id: string; seq: number }> = [];
+    const obsolete: Piece[] = [];
+    // What this save put: removed again if the save fails before a log part naming them was sent, since the next one writes them again. Once one
+    // was, the vault's records may name them: they stay, and are left for the sweep if the next save writes the file again.
+    const put: Piece[] = [];
+    const partsBefore = this.logParts;
 
     const { written, removed } = memory.changes();
     const saved: Array<[string, Uint8Array]> = [];
-    for (const path of written) {
-      const file = memory.take(path);
-      if (!file || SCRATCH.test(path)) continue;
-      const id = await this.newId();
-      const seq = await this.store.put('blob', id, file, 0);
-      const had = this.registry.get(path);
-      if (had) obsolete.push({ id: had.objectId, seq: had.seq });
-      await this.records.files.put(this.records.userId, { path, objectId: id, hash: await this.hash(file), size: file.length, seq });
-      saved.push([path, file]);
-    }
-    for (const path of removed) {
-      const had = this.registry.get(path);
-      if (had) { obsolete.push({ id: had.objectId, seq: had.seq }); await this.records.files.remove(this.records.userId, path); }
-    }
+    let deletions = 0;
+    try {
+      for (const path of written) {
+        const file = memory.take(path);
+        if (!file || SCRATCH.test(path)) continue;
+        const replaced = this.objectsOf(path);
+        const pieces = await this.putPieces(file);
+        put.push(...pieces);
+        obsolete.push(...replaced);
+        const objectId = pieces.length === 1 ? pieces[0]!.id : piecesId(pieces);
+        await this.records.files.put(this.records.userId, { path, objectId, hash: await this.hash(file), size: file.length, seq: pieces[0]!.seq });
+        saved.push([path, file]);
+      }
+      for (const path of removed) {
+        if (!this.registry.has(path)) continue;
+        obsolete.push(...this.objectsOf(path));
+        await this.records.files.remove(this.records.userId, path);
+      }
 
-    const deletions = this.deleting.size;
-    await this.sendChanges();
-
-    await this.pull();
-    await this.refreshRegistry();
+      deletions = this.deleting.size;
+      await this.sendChanges();
+      await this.pull();
+      await this.refreshRegistry();
+    } catch (err) {
+      if (this.logParts === partsBefore) for (const piece of put) await this.removeFile(piece);
+      throw err;
+    }
 
     // What was sent is settled, unless it was written again meanwhile; scratch is never sent and is simply let go.
     const unchanged = saved.filter(([path, file]) => memory.take(path) === file).map(([path]) => path);
     memory.settle({ written: [...unchanged, ...written.filter(path => SCRATCH.test(path))], removed });
+    // A kept file's pieces (a scan the person took in) are large and the vault has them now: they are not held in memory, whatever their number (`KEPT`).
+    for (const path of unchanged) if (KEPT.test(path)) memory.evict(path);
 
     const threshold = this.tidy ? TIDY_AFTER : COMPACT_AFTER;
     // A new snapshot costs as much as the records are large, so it waits for a save that brings no deletion of its own: several in a row cost one.
@@ -406,12 +485,119 @@ export class Persistence {
     }
 
     // Only now is nothing pointing at the old objects. A failure here leaves garbage, not a broken vault.
-    for (const old of obsolete) await this.store.remove(old.id, old.seq).catch(() => undefined);
+    for (const old of obsolete) await this.removeFile(old);
+  }
+
+  /**
+   * Removes the files of these records the vault holds and no registry entry names, a week old or more (`SWEEP_AFTER_MS`), in the save queue. Only
+   * `blob` objects of this person, each with the sequence the vault listed, and only from a device that may write them (never a reader's), and not
+   * while the vault shows less than this device remembers (S-107). The week is counted on the server's clock (this device's `now` and its offset from
+   * the server, which no wrong clock here moves), and never past a day after the newest object the vault listed. An entry this version cannot read, or
+   * one of a form it does not know (a later `q:` list), could name anything, so then nothing is removed; neither is an object whose time the vault did
+   * not give. At most `SWEEP_MAX` removals are tried in a pass, whether or not the vault takes them. Answers how many went.
+   */
+  sweep(now = Date.now()): Promise<number> {
+    const run = this.busy.then(() => this.sweepNow(now));
+    this.busy = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  private async sweepNow(deviceNow: number): Promise<number> {
+    if (this.readOnly || this.older || this.store.oldKey?.()) return 0;
+    // Every entry as the records hold it now, read apart from the registry the file layer reads (which is never emptied while a file is read).
+    const named = new Set<string>();
+    for (const { path, ...had } of await this.records.files.list(this.records.userId)) {
+      if (!had.objectId) continue;
+      try {
+        // A list this version reads, or one object's id as every file saved before pieces was named; any other form is one it does not know.
+        if (!had.objectId.startsWith(PIECES) && !PIECE_ID.test(had.objectId)) throw new Error('a form of entry this version does not know');
+        for (const piece of piecesOf(had.objectId, had.seq)) named.add(piece.id);
+      } catch (err) {
+        console.warn(`the vault is not swept: the entry of ${path} is not one this version reads (${(err as Error)?.message})`);
+        return 0;
+      }
+    }
+    // The server's time, not this device's: a clock set days ahead must not make another device's pieces old before the change naming them is sent.
+    const timed = [...this.objects.values()].flatMap(m => [m.created_at, m.updated_at]).map(t => Date.parse(t ?? '')).filter(Number.isFinite);
+    const newest = timed.length > 0 ? Math.max(...timed) : null;
+    const serverNow = Math.min(deviceNow + currentClockOffset(), newest === null ? Infinity : newest + 86_400_000);
+    let removed = 0;
+    let tried = 0;
+    for (const meta of [...this.objects.values()]) {
+      if (tried >= SWEEP_MAX) break;
+      if (meta.kind !== 'blob' || meta.profile_id !== this.profileId || meta.deleted || named.has(meta.id)) continue;
+      // The later of the times the vault gave; none at all, and it is left.
+      const times = [meta.created_at, meta.updated_at].map(t => Date.parse(t ?? '')).filter(Number.isFinite);
+      if (times.length === 0 || serverNow - Math.max(...times) < SWEEP_AFTER_MS) continue;
+      tried++;
+      await this.removeFile({ id: meta.id, seq: meta.seq });
+      if (!this.objects.has(meta.id)) removed++;
+    }
+    // A count, never what the files were.
+    if (removed > 0) console.debug('[core] vault swept', { removed });
+    return removed;
+  }
+
+  /** Remembers what a listing of the vault showed. */
+  private know(objects: ObjectMeta[]): void {
+    for (const meta of objects) {
+      if (meta.deleted) this.objects.delete(meta.id);
+      else this.objects.set(meta.id, meta);
+    }
+  }
+
+  /**
+   * The objects a file's registry entry names. An entry this version cannot read (a newer form, or damaged) names none: its objects are left
+   * where they are, said in the log, and the save goes on, so one bad row never stops this device saving.
+   */
+  private objectsOf(path: string): Piece[] {
+    const had = this.registry.get(path);
+    if (!had) return [];
+    try {
+      return piecesOf(had.objectId, had.seq);
+    } catch (err) {
+      console.warn(`the objects of ${path} are left in the vault:`, (err as Error)?.message);
+      return [];
+    }
+  }
+
+  /**
+   * Removes one of a file's objects, with the sequence number the vault last listed for it, and only if the vault lists it as a file of these
+   * records (an id it does not list, or an object of another kind or person, is left alone). Best effort: what is not removed is garbage.
+   */
+  private async removeFile(piece: Piece): Promise<void> {
+    const meta = this.objects.get(piece.id);
+    if (!meta || meta.kind !== 'blob' || meta.profile_id !== this.profileId) return;
+    try {
+      await this.store.remove(piece.id, meta.seq);
+      this.objects.delete(piece.id);
+    } catch { /* garbage, not a broken vault */ }
+  }
+
+  /**
+   * Saves a file as one object, or in pieces of `PIECE_BYTES` when it is larger. A piece the vault refuses removes the pieces already saved;
+   * a dropped connection or a tab closed part-way can still leave pieces that nothing names, as it could leave a whole file before.
+   */
+  private async putPieces(file: Uint8Array): Promise<Piece[]> {
+    const pieces: Piece[] = [];
+    try {
+      for (let at = 0; at === 0 || at < file.length; at += PIECE_BYTES) {
+        const id = await this.newId();
+        const seq = await this.store.put('blob', id, file.subarray(at, at + PIECE_BYTES), 0);
+        pieces.push({ id, seq });
+        this.objects.set(id, { id, profile_id: this.profileId, kind: 'blob', seq, deleted: false });
+      }
+    } catch (err) {
+      for (const piece of pieces) await this.removeFile(piece);
+      throw err;
+    }
+    return pieces;
   }
 
   /** What other devices have written since this one last looked, and a newer snapshot if one was made. */
   private async pull(): Promise<void> {
     const { objects } = await this.store.list(this.seen);
+    this.know(objects);
     if (objects.some(o => o.kind === 'profile')) this.onPeople?.();
     const index = objects.find(o => o.id === this.indexId && !o.deleted);
     const incoming: Change[] = [];

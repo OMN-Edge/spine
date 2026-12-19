@@ -122,7 +122,7 @@ async function runHeld(userId: string, sourceFileId: string, confirm: boolean, j
 
       // Doctors named by a stamp or a signature: they belong to documents, so they are filed once the documents are read.
       job.step = 'reading signatures';
-      await fileSignatures(userId, sourceFileId, file.file_path, readsByModel(file), readIds);
+      await fileSignatures(userId, sourceFileId, file.file_path, readsByModel(file), readIds, !!file.clinic_record);
 
       if (confirm) await store.sourceFiles.setGroupingConfirmed(userId, sourceFileId, true);
       // One test named two ways in documents read side by side, shown under one name and unit: joined, and said in the notice. After the
@@ -182,7 +182,7 @@ export async function resumeUnreadDocuments(): Promise<number> {
 }
 
 /** Stamps (pictures, so only with image reading allowed) and digital signatures name an author of the document they end. */
-async function fileSignatures(userId: string, sourceFileId: string, filePath: string, isPhoto: boolean, documentIds: string[]): Promise<void> {
+async function fileSignatures(userId: string, sourceFileId: string, filePath: string, isPhoto: boolean, documentIds: string[], /** A visit a clinic sent with its record: no stamp is sent to a model (`clinic-record.ts`); the file's own digital signatures, read here, still are filed. */ given = false): Promise<void> {
   if (isPhoto || documentIds.length === 0) return;
   const store = getStore();
   const docs = (await Promise.all(documentIds.map(id => store.documents.findFor(userId, id)))).filter((d): d is NonNullable<typeof d> => !!d);
@@ -192,7 +192,7 @@ async function fileSignatures(userId: string, sourceFileId: string, filePath: st
     const inFile = new Map(pages.map(p => [p.page_number, p.source_page]));
     const hidden = new Set(pages.filter(p => p.hidden).map(p => p.page_number));
     const lastPage = (d: { page_end: number }) => inFile.get(d.page_end) ?? d.page_end;
-    const stamps = await readSignatures(filePath, docs.filter(d => !hidden.has(d.page_end)).map(lastPage));
+    const stamps: Awaited<ReturnType<typeof readSignatures>> = given ? new Map() : await readSignatures(filePath, docs.filter(d => !hidden.has(d.page_end)).map(lastPage));
     if (stamps.size > 0) {
       await store.transaction(async tx => {
         const now = new Date().toISOString();

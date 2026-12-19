@@ -24,10 +24,10 @@ export function describeStoreContract(name: string, make: () => Store | Promise<
     afterEach(async () => { await store.close(); });
 
     /** An upload with pages, and one document over them, made as the pipeline makes them. */
-    async function document(user: string, o: { title?: string; summary?: string; date?: string | null; pages?: number; hidden?: boolean[]; confirmed?: boolean; tags?: string[]; upload?: string; needsReading?: boolean } = {}) {
+    async function document(user: string, o: {deliveryId?: string; replacedBy?: string;  title?: string; summary?: string; date?: string | null; pages?: number; hidden?: boolean[]; confirmed?: boolean; tags?: string[]; upload?: string; needsReading?: boolean } = {}) {
       const sourceFileId = o.upload ?? uuid();
       if (!o.upload) {
-        await store.sourceFiles.create(user, { id: sourceFileId, uploadedAt: new Date().toISOString(), originalFilename: 'scan.pdf', filePath: '/tmp/x.pdf', mimeType: 'application/pdf', checksum: uuid() });
+        await store.sourceFiles.create(user, { ...(o.deliveryId ? { deliveryId: o.deliveryId } : {}), ...(o.replacedBy ? { replacedBy: o.replacedBy } : {}), id: sourceFileId, uploadedAt: new Date().toISOString(), originalFilename: 'scan.pdf', filePath: '/tmp/x.pdf', mimeType: 'application/pdf', checksum: uuid() });
         await store.sourceFiles.setStatus(user, sourceFileId, 'done');
         if (o.confirmed === false) await store.sourceFiles.setGroupingConfirmed(user, sourceFileId, false);
       }
@@ -127,6 +127,120 @@ export function describeStoreContract(name: string, make: () => Store | Promise<
         await store.documents.update(A, doc.id, { ai_summary: 'omega' });
         expect(await list(A, { q: 'alpha' })).toEqual([]);
         expect(await list(A, { q: 'omega' })).toEqual([doc.id]);
+      });
+    });
+
+    describe('a visit a clinic corrected', () => {
+      // The rule is store/visibility.ts (`replaced`): a later visit of the same inbox that names an earlier one replaces it while the later one has a document that is shown.
+      const K = (n: number, inbox = 'aaaaaa') => `inbox-${inbox}/delivery-${String(n).padStart(3, '0')}`;
+      const shown = async () => new Set(await list(A));
+
+      it('does not show the documents of a replaced visit, as the rule says, and still lists them on their own upload', async () => {
+        const old = await document(A, { deliveryId: K(1) });
+        const now = await document(A, { deliveryId: K(2) });
+        expect(await store.sourceFiles.retireVisit(A, K(1), K(2))).toBe(1);
+        for (const options of [{}, { includeUnconfirmed: true }, { includeHidden: true }]) {
+          for (const [made, replaced] of [[old, true], [now, false]] as const) {
+            expect((await list(A, options)).includes(made.id)).toBe(isListed({ pages: [{ hidden: false }], groupingConfirmed: true, replaced }, options));
+          }
+        }
+      });
+
+      it('follows a chain to its latest version, names the earlier visits around a document, and changes nothing for another person, another inbox or itself', async () => {
+        const v1 = await document(A, { deliveryId: K(1) });
+        const v2 = await document(A, { deliveryId: K(2) });
+        const v3 = await document(A, { deliveryId: K(3) });
+        const other = await document(A, { deliveryId: K(1, 'bbbbbb') });
+        expect(await store.sourceFiles.retireVisit(A, K(1), K(2))).toBe(1);
+        // A correction that names the first version it saw, after that was replaced: the latest version is what it replaces.
+        expect(await store.sourceFiles.retireVisit(A, K(1), K(3))).toBe(1);
+        const now = await shown();
+        expect([now.has(v3.id), now.has(other.id), now.has(v1.id), now.has(v2.id)]).toEqual([true, true, false, false]);
+        expect(new Set((await store.sourceFiles.versionsAround(A, v3.sourceFileId)).earlier)).toEqual(new Set([v1.sourceFileId, v2.sourceFileId]));
+        expect((await store.sourceFiles.versionsAround(A, v1.sourceFileId)).later).toEqual([v3.sourceFileId]);
+        expect(await store.sourceFiles.versionsAround(A, other.sourceFileId)).toEqual({ earlier: [], later: [] });
+        // Not another person's, not another inbox's, not its own.
+        expect(await store.sourceFiles.retireVisit(B, K(3), K(9))).toBe(0);
+        expect(await store.sourceFiles.retireVisit(A, K(3, 'zzzzzz'), K(9))).toBe(0);
+        expect(await store.sourceFiles.retireVisit(A, K(3), K(3))).toBe(0);
+        expect((await shown()).has(v3.id)).toBe(true);
+      });
+
+      it('names a later visit by its first shown document, in the order its files came, and a visit with several files is one visit', async () => {
+        const old = await document(A, { deliveryId: K(1) });
+        const first = await document(A, { deliveryId: K(2) });
+        const second = await document(A, { deliveryId: K(2) });
+        expect(await store.sourceFiles.retireVisit(A, K(1), K(2))).toBe(1);
+        expect((await store.sourceFiles.versionsAround(A, old.sourceFileId)).later).toEqual([first.sourceFileId, second.sourceFileId]);
+        expect(new Set((await store.sourceFiles.versionsAround(A, first.sourceFileId)).earlier)).toEqual(new Set([old.sourceFileId]));
+        expect(new Set((await store.sourceFiles.versionsAround(A, second.sourceFileId)).earlier)).toEqual(new Set([old.sourceFileId]));
+      });
+
+      it('brings the earlier version back when the correcting visit is deleted, or has nothing shown: set aside, unconfirmed, or still being read', async () => {
+        const old = await document(A, { deliveryId: K(1) });
+        const fix = await document(A, { deliveryId: K(2) });
+        await store.sourceFiles.retireVisit(A, K(1), K(2));
+        expect((await shown()).has(old.id)).toBe(false);
+        // Every page of the correction set aside: it shows nothing, so the earlier version is listed.
+        await store.pages.setHidden(A, fix.pageIds[0], true);
+        expect((await shown()).has(old.id)).toBe(true);
+        await store.pages.setHidden(A, fix.pageIds[0], false);
+        expect((await shown()).has(old.id)).toBe(false);
+        // Its grouping waiting for the owner: nothing of it is shown.
+        await store.sourceFiles.setGroupingConfirmed(A, fix.sourceFileId, false);
+        expect((await shown()).has(old.id)).toBe(true);
+        await store.sourceFiles.setGroupingConfirmed(A, fix.sourceFileId, true);
+        // Deleted: the earlier version is back, and nothing names a visit that is gone.
+        expect(await store.sourceFiles.delete(A, fix.sourceFileId)).toBe(true);
+        expect((await shown()).has(old.id)).toBe(true);
+      });
+
+      it('keeps the earlier version while the correction is unread or blank, and hides it once the correction has something to show', async () => {
+        const old = await document(A, { deliveryId: K(1) });
+        const fix = await document(A, { deliveryId: K(2), needsReading: true, title: '   ' });
+        await store.sourceFiles.retireVisit(A, K(1), K(2));
+        // Nothing read from it, and nobody titled it: blank, so it shows nothing yet.
+        expect((await shown()).has(old.id)).toBe(true);
+        expect((await shown()).has(fix.id)).toBe(false);
+        await store.documents.update(A, fix.id, { title: 'Nota corectată' });
+        expect((await shown()).has(old.id)).toBe(false);
+        expect((await shown()).has(fix.id)).toBe(true);
+      });
+
+      it('retires correctly when the visit that replaced an earlier one is gone and a later correction names the earlier', async () => {
+        const a = await document(A, { deliveryId: K(1) });
+        const b = await document(A, { deliveryId: K(2) });
+        await store.sourceFiles.retireVisit(A, K(1), K(2));
+        await store.sourceFiles.delete(A, b.sourceFileId);
+        expect((await shown()).has(a.id)).toBe(true);
+        const c = await document(A, { deliveryId: K(3) });
+        // A names a head that no longer exists: A is what is replaced, and C stands for it.
+        expect(await store.sourceFiles.retireVisit(A, K(1), K(3))).toBe(1);
+        const now = await shown();
+        expect([now.has(a.id), now.has(c.id)]).toEqual([false, true]);
+      });
+
+      it('shows nothing of a replaced document to a link made earlier for it, and does not widen the link to the visit that replaced it; a link for everything shows the latest', async () => {
+        // A choice of documents is the person's: the visit that replaced one may hold documents they never chose, so a link made for the replaced one is not given them (it shows
+        // nothing, and the page says so); a link for everything, a tag or a period holds the latest version, whichever visit it is in.
+        const old = await document(A, { deliveryId: K(1) });
+        const now = await document(A, { deliveryId: K(2) });
+        await document(A, { deliveryId: K(2) });
+        await store.sourceFiles.retireVisit(A, K(1), K(2));
+        const forIds = async (...ids: string[]) => (await store.documents.listForShare(resolved('document_ids', JSON.stringify(ids)))).map(d => d.id);
+        expect(await forIds(old.id)).toEqual([]);
+        expect(await forIds(now.id)).toEqual([now.id]);
+        const everything = (await store.documents.listForShare(resolved('all', null))).map(d => d.id);
+        expect(everything).toContain(now.id);
+        expect(everything).not.toContain(old.id);
+      });
+
+      it('hides nothing for a mark that names no visit the owner holds, as an import of one document leaves', async () => {
+        const lone = await document(A, { deliveryId: K(1), replacedBy: K(7) });
+        expect((await shown()).has(lone.id)).toBe(true);
+        expect(await store.sourceFiles.holdsVisit(A, K(7))).toBe(false);
+        expect(await store.sourceFiles.holdsVisit(A, K(1))).toBe(true);
+        expect(await store.sourceFiles.holdsVisit(B, K(1))).toBe(false);
       });
     });
 

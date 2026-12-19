@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
-import { ChatButton, ChatFrame, Icon, iconButton, ICONS, useChatFrame, useSteppedAside } from './chat-frame';
+import { ChatButton, ChatFrame, Icon, iconButton, ICONS, useChatFrame, useSteppedAside } from '@omn-edge/chat-kit';
 
 /**
  * The assistant in the demo, to be seen and not used (the owner, 2026-11-27): the demo's core has no model (`core.worker.ts`, nothing leaves
@@ -37,7 +37,7 @@ export default function DemoAsk() {
   const aside = useSteppedAside();
   if (!frame.mounted) return <ChatButton label={t('Ask your records')} aside={aside} onOpen={() => setOpen(true)} />;
   return (
-    <ChatFrame frame={frame} top="sm:top-[4.25rem]" aria-label={t('Ask your records')}>
+    <ChatFrame frame={frame} top="4.25rem" aria-label={t('Ask your records')}>
       <div className="flex items-center justify-between gap-3 border-b border-gray-100 px-4 py-3">
         <h2 className="text-[0.95rem] font-medium text-gray-900">{t('Ask your records')}</h2>
         <button type="button" onClick={() => setOpen(false)} aria-label={t('Close')} className={iconButton}><Icon d={ICONS.close} /></button>

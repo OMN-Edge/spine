@@ -19,7 +19,7 @@ import { reasonOf } from './failure.js';
  */
 /** Spine's own steps and issues; billing's (the seller, the VAT, the tax authority's link, the catalog, live payments, and what waits of them) are its own ids, passed on. */
 export type StepId = 'mail' | 'ai' | (string & {});
-export type IssueId = 'settings' | 'model_prices' | 'approvals' | 'ai_above_alert' | 'ai_budget' | 'check_failed' | (string & {});
+export type IssueId = 'settings' | 'model_prices' | 'approvals' | 'apps_waiting' | 'practices_waiting' | 'ai_above_alert' | 'ai_budget' | 'check_failed' | (string & {});
 export interface Step { id: StepId; done: boolean; /** Why it is not done, in a service's or the settings' own words, where there is more to say than the step's name. */ detail?: string | null; /** Not known yet: the service asked has not answered. */ checking?: boolean }
 export interface Issue { id: IssueId; /** How many, or the percentage, or the days left: what the page puts in its sentence. */ count?: number; detail?: string | null }
 export interface Checklist { steps: Step[]; issues: Issue[] }
@@ -89,6 +89,15 @@ export async function checklistOf(store: AccountsStore, dashboard: () => Promise
   await check('the accounts', async () => {
     const waiting = await store.users.countWaiting();
     if (waiting > 0) issues.push({ id: 'approvals', count: waiting });
+  });
+  // A clinic's app and a doctor's practice wait for a person with the support job before anyone can use them: said here, not only on their pages.
+  await check('the clinic apps', async () => {
+    const waiting = (await store.apps.waiting()).length;
+    if (waiting > 0) issues.push({ id: 'apps_waiting', count: waiting });
+  });
+  await check('the practices', async () => {
+    const waiting = (await store.practices.waiting()).length;
+    if (waiting > 0) issues.push({ id: 'practices_waiting', count: waiting });
   });
   await check('the AI costs', async () => {
     const { costs } = await dashboard();

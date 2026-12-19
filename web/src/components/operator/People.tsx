@@ -7,6 +7,7 @@ import Pager, { usePage } from '../Pager';
 import { giveSupportKey, keyCode } from '../../crypto/support';
 import { openDeskKeys, PasswordPrompt, useUnlockedKeys } from './keys';
 import { action } from '../buttons';
+import { logActor } from './log-actor';
 
 type Jobs = Pick<StaffPerson, 'support' | 'billing' | 'marketing'>;
 const hhmm = (m: number) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
@@ -167,7 +168,7 @@ function OperatorLog({ tick }: { tick: number }) {
   useEffect(() => { api.admin.log(page).then(setData).catch(() => setData(null)); }, [page, tick]);
   if (!data || data.lines.length === 0) return null;
   const said = (l: (typeof data.lines)[number]) => {
-    const who = l.actor ?? t('An erased account');
+    const who = logActor(l, t);
     const whom = l.subject ?? t('an erased account');
     switch (l.kind) {
       case 'job_given': return t('{who} gave {whom} a job', { who, whom });

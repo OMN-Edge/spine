@@ -1,6 +1,6 @@
 # Operator checklist
 
-What the person who runs an instance has to do or confirm that the software cannot do or check for them. The software refuses to start on a missing, short or placeholder `SESSION_SECRET`, on open registration without a mailer, on page images without the second switch and on a Vertex model without its endpoint, region and project; everything below is what it does not catch. Each line says where the detail is, so this page does not repeat it.
+What the person who runs an instance has to do or confirm that the software cannot do or check for them. The software refuses to start on a missing, short or placeholder `SESSION_SECRET` (and a short or placeholder `SPINE_OIDC_SECRET` when it is set), on open registration without a mailer, on page images without the second switch and on a Vertex model without its endpoint, region and project; everything below is what it does not catch. Each line says where the detail is, so this page does not repeat it.
 
 Tick these before the first real user, and again after changing provider, host or domain.
 
@@ -21,6 +21,7 @@ None of these can be seen from the code. Each needs you to look at the provider'
 - [ ] **Log retention.** The records of processing say security logs are kept up to 12 months ([compliance/ropa.md](compliance/ropa.md)). Nothing in the software enforces that: set it in your host's log rotation.
 - [ ] **Hosting region and the relay's region.** Put the relay service itself in an EU region and do not enable request-body logging there ([relay.md](relay.md)).
 - [ ] **Signature authorities.** If you want a doctor's digital signature shown as verified, put the certificates you trust in `SPINE_TRUST_ANCHORS_DIR` (for Romania, the qualified trust service providers on the EU trusted list). With none, a signature is a label (SECURITY.md **S-23**).
+- [ ] **What the terms promise that only you can do.** Answer a report of illegal content sent to `SPINE_OPERATOR_CONTACT`: confirm it, decide without delay, and tell the reporter and the person affected what you did and why (`CR-DSA-01`). Answer in writing a complaint you cannot settle, naming ANPC's SAL route (`CR-ADR-01`). Before you end an account or the service for any reason but a breach of the terms or the law, tell the person two months ahead, and let them export for thirty days after: keep the account able to sign in for that time, or export for them when they ask (`CR-DATA-01`). Nothing in the software does any of these for you.
 - [ ] **Whether other duties apply to you:** accessibility, NIS2, the Cyber Resilience Act's reporting duty, a data protection officer (requirements `CR-ACC-01`, `CR-NIS-01`, `CR-CRA-01`, `CR-GDPR-13`).
 
 ## Plans, the card and families (only if you use them)

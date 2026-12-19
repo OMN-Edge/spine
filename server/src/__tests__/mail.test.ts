@@ -15,11 +15,11 @@ const bodyOf = (text: string) => text.split('\n--\n')[0];
 
 describe('createMailer — the registry', () => {
   it('lists the adapters that exist', () => {
-    expect(MAILERS.sort()).toEqual(['brevo', 'none']);
+    expect(MAILERS.sort()).toEqual(['brevo', 'none', 'outbox']);
   });
 
   it('names the valid set when the adapter is unknown', () => {
-    expect(() => createMailer({ adapter: 'sendgrid' })).toThrow(/expected one of brevo, none/);
+    expect(() => createMailer({ adapter: 'sendgrid' })).toThrow(/expected one of brevo, none, outbox/);
   });
 });
 

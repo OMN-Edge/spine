@@ -6,6 +6,7 @@ import { getPageImageDimensions } from '../ingestion/image-size.js';
 import { normalisePhoto } from '../ingestion/photo.js';
 import { rotateImage } from '../ingestion/image-ops.js';
 import { startReadingUpload } from '../ingestion/read-upload.js';
+import { announceUploadLater } from '../chat/notices.js';
 import { readDigitalSigners } from '../ingestion/signatures.js';
 import { doctorKey } from '../doctors.js';
 import { fileSystem } from '../files.js';
@@ -32,7 +33,39 @@ export function startRestore(
 ): void {
   const job = beginJob(sourceFileId);
   if (!job) { finished(null); return; }
-  runQueued(() => restore(userId, sourceFileId, filePath, isPhoto, file, setAside, people, job, finished)).catch(() => {});
+  // The import is told once, whichever way the restore ends; a throw from what it does with the news is said, and does not make a restored upload a failed one.
+  let told = false;
+  const tell = (documentIds: Array<string | null> | null) => {
+    if (told) return;
+    told = true;
+    try { finished(documentIds); } catch (err) { logger.error('an import could not take a restored upload', { sourceFileId, error: describeError(err) }); }
+  };
+  // A restore records its own failure on the upload; one that escapes it (that record failing too) is logged and still ends the job and the import's wait.
+  const running = runQueued(() => restore(userId, sourceFileId, filePath, isPhoto, file, setAside, people, job, tell)).catch(err => {
+    const message = describeError(err);
+    logger.error('restoring an upload from an export stopped', { sourceFileId, error: message });
+    if (job.status === 'processing') { job.status = 'error'; job.step = 'failed'; job.error = message; }
+    tell(null);
+  });
+  const mine = restoring.get(userId) ?? new Set<Promise<void>>();
+  restoring.set(userId, mine.add(running));
+  void running.finally(() => { mine.delete(running); if (mine.size === 0 && restoring.get(userId) === mine) restoring.delete(userId); });
+}
+
+/** The restores of each person still running: until one ends, its upload has no pages, and an export would carry its file alone. */
+const restoring = new Map<string, Set<Promise<void>>>();
+
+/**
+ * Ends when every restore of this person that was running has ended, or after `limitMs` (a restore that hangs does not hold an export for good: the file
+ * then goes alone, as one not read yet does). Restores started meanwhile are waited for too.
+ */
+export async function restoresEnded(userId: string, limitMs = 5 * 60_000): Promise<void> {
+  const until = Date.now() + limitMs;
+  for (let running = restoring.get(userId); running && running.size > 0 && Date.now() < until; running = restoring.get(userId)) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([Promise.all(running), new Promise<void>(r => { timer = setTimeout(r, until - Date.now()); })]);
+    clearTimeout(timer);
+  }
 }
 
 async function restore(
@@ -95,7 +128,7 @@ async function restore(
         await tx.pages.create(userId, {
           id, sourceFileId, pageNumber: page.source_page, imagePath: image.image_path, imageWidth: width, imageHeight: height,
           rawText: page.raw_text, elements: page.elements as UnstructuredElement[], extractionSource: page.extraction_source,
-          isContinuation: null, continuationConfidence: null, continuationReasoning: null, rotation: page.rotation,
+          isContinuation: page.continuation?.is ?? null, continuationConfidence: page.continuation?.confidence ?? null, continuationReasoning: null, rotation: page.rotation,
         });
       }
       const idByNumber = new Map(file.pages.map(p => [p.number, idBySource.get(p.source_page)!]));
@@ -111,7 +144,7 @@ async function restore(
           title: d.title?.trim() || null, docDate: d.doc_date, provider: d.provider, docType: d.doc_type as DocType | null,
           aiSummary: d.ai_summary, language: cleanLanguageCode(d.language),
         });
-        await tx.documents.update(userId, docId, { user_notes: d.user_notes, reviewed: d.reviewed, needs_reading: d.needs_reading });
+        await tx.documents.update(userId, docId, { user_notes: d.user_notes, reviewed: d.reviewed, needs_reading: d.needs_reading, summary_by: d.summary_by });
         if (d.owner_edited.length > 0) await tx.documents.setEditedColumns(userId, docId, d.owner_edited);
         await tx.fields.rememberRemoved(userId, docId, d.removed_fields);
         await tx.measurements.rememberRemoved(userId, docId, d.removed_measurements);
@@ -139,9 +172,13 @@ async function restore(
         for (const l of await tx.doctors.linkInfo(userId, docId)) {
           if (l.source === 'signature' && signed.has(filed.get(l.doctor_id) ?? '')) await tx.doctors.link(userId, docId, l.doctor_id, l.role, 'verified_signature');
         }
+        // Its translations as kept: their digests are of its words, which are the same here, so they are served as made and nothing is translated twice.
+        if (!setAside.has(index)) for (const t of d.translations) await tx.translations.put(userId, docId, t.language, t.source_hash, t.content, now);
         // A document already in the archive is kept out of sight rather than twice in the timeline, search and trends.
         if (setAside.has(index)) await tx.pages.setHiddenForDocument(userId, docId, true);
       }
+      // A grouping the owner had not confirmed waits for them again, and its documents are not read until they do: held back from the timeline, search and shares as it was.
+      if (!file.grouping_confirmed) await tx.sourceFiles.setGroupingConfirmed(userId, sourceFileId, false);
     });
 
     await store.sourceFiles.setStatus(userId, sourceFileId, 'done');
@@ -150,15 +187,20 @@ async function restore(
     job.progress = 100;
     job.step = 'complete';
     finished(documentIds);
-    // With no title yet it is out of sight until it has been read: now, not at the next start.
-    if (file.documents.some((d, index) => d.needs_reading && !setAside.has(index))) startReadingUpload(userId, sourceFileId, false);
+    // With no title yet it is out of sight until it has been read: now, not at the next start. One whose grouping waits is read when the owner confirms it, and the
+    // owner is told it waits, as after a first reading.
+    if (!file.grouping_confirmed) announceUploadLater(userId, sourceFileId);
+    else if (file.documents.some((d, index) => d.needs_reading && !setAside.has(index))) startReadingUpload(userId, sourceFileId, false);
   } catch (err) {
     const message = describeError(err);
     logger.error('restoring an upload from an export failed', { sourceFileId, error: message });
-    await store.sourceFiles.setStatus(userId, sourceFileId, 'error', message);
-    job.status = 'error';
-    job.step = 'failed';
-    job.error = message;
-    finished(null);
+    try {
+      await store.sourceFiles.setStatus(userId, sourceFileId, 'error', message);
+    } finally {
+      job.status = 'error';
+      job.step = 'failed';
+      job.error = message;
+      finished(null);
+    }
   }
 }

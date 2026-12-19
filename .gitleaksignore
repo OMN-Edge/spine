@@ -5,3 +5,5 @@ d18e277a2e0fb0872e5db15c13edba62d8fb6f3f:server/src/__integration__/support/env.
 868526e1f860688a167aae0c6c38488bd7471c09:server/scripts/smoke-entrypoints.mjs:generic-api-key:23
 58ac2999c18071bf6beb8f0954b69727c108c7ca:server/src/__tests__/relay-routes.test.ts:generic-api-key:6
 f0dffb9f741e157221d7166788d5a584b5589abb:CLAUDE.md:generic-api-key:199
+# 2026-12-12: the guide's example of a visit signed with a cabinet key (docs/integrations.md) held two invented 43-character strings in the place of a public key; the example now shows placeholders, and the commit that first held them is listed here. Neither was ever a key.
+33712778d934887f0f24a06b1a04e5878bae2c9c:docs/integrations.md:generic-api-key:175

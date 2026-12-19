@@ -22,6 +22,7 @@ import type { ExtractionResult, ReadFailure } from '../types.js';
 import { fieldKey, fieldSlot, measurementKey, measurementSlot } from '../store/reading-keys.js';
 import { pagesOf } from './upload-documents.js';
 import { fold } from '../text-fold.js';
+import { readingOfRecord, storedClinicRecord } from '../clinic-record.js';
 
 /**
  * Reading one logical document: its pages' text goes to `extractFields` (text only, the
@@ -198,6 +199,30 @@ export async function readDocument(
   const ownerNotes = doc?.user_notes ?? null;
   const key = readKey ?? doc?.source_file_id;
   const window = llmContextChars();
+
+  // A visit a clinic sent with its record: the record's values are the reading, and the file is not read. Only the record's free text goes to the
+  // model, and what it finds is added where the clinic said nothing (`clinic-record.ts`). A model that cannot be asked is waited for, as for any
+  // document; one whose answer cannot be used leaves the record as it is, which is already a reading. The record is one document's: the one that
+  // holds the file's first page. A part the owner split off is read from its own pages, so a record's results are never on two documents.
+  // The upload is looked up for every document, so documents read side by side reach the model in the same order whether or not one has a record.
+  const upload = doc ? await store.sourceFiles.findFor(userId, doc.source_file_id) : null;
+  const record = doc?.page_start === 1 ? storedClinicRecord(upload?.clinic_record) : null;
+  if (record) {
+    const first = pages[0]!;
+    let read: ExtractionResult | null = null;
+    if (record.text) {
+      const text = record.text;
+      try {
+        const answer = await run.slot(() => extractFields(`--- page ${first.page_number} ---\n${text}`, knownTests, model, knownTags, ownerNotes, 1, key ? { upload: key, pages: [first.source_page] } : undefined));
+        read = answer === EXTRACTION_FALLBACK ? null : answer;
+      } catch (err) {
+        if (modelWait(err)) throw err;
+        logger.warn('the notes of a clinic\'s record could not be read; the record is kept as sent', { documentId, error: describeError(err) });
+      }
+    }
+    const extraction = readingOfRecord(record, first.page_number, read);
+    return { extraction, ...(await groundReading(userId, documentId, pages, extraction)) };
+  }
 
   // Once the model could not be asked (an allowance, an outage), the parts still waiting for a place are not asked: the document waits whole.
   let waiting: unknown = null;
@@ -457,9 +482,12 @@ async function applyReading(userId: string, documentId: string, reading: Documen
       doc_type: extraction.doc_type,
       ai_summary: extraction.ai_summary,
     };
+    // Whose words the summary is goes with it: a clinic's record's, or a model's.
+    const summaryBy = edited.has('ai_summary') ? {} : { summary_by: extraction.summary_by ?? null };
     for (const column of Object.keys(headline) as Array<keyof typeof headline>) if (edited.has(column)) delete headline[column];
     await tx.documents.update(userId, documentId, {
       ...headline,
+      ...summaryBy,
       language: cleanLanguageCode(extraction.language) ?? undefined,
       reviewed: false,
       needs_reading: false,

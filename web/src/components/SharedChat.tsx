@@ -5,7 +5,7 @@ import { useI18n } from '../i18n';
 import Markdown from './Markdown';
 import AnswerSources, { alsoRead, chipClass, numbered, numberOf, oneCitationEach, sourceFor, useSourceName } from './AnswerSources';
 import { draftText, stepText } from './chatSteps';
-import { askBox, askText, ChatButton, ChatFrame, Icon, iconButton, ICONS, SendButton, sendsOn, Thinking, useChatFrame, UserBubble, useGrowingBox, useSteppedAside } from './chat-frame';
+import { askBox, askText, ChatButton, ChatFrame, Icon, iconButton, ICONS, SendButton, sendsOn, Thinking, useChatFrame, UserBubble, useGrowingBox, useSteppedAside } from '@omn-edge/chat-kit';
 
 interface Turn { role: 'user' | 'assistant'; content: string; sources?: ChatSource[]; note?: 'none' | 'failed' | 'stopped' }
 

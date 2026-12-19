@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { resetMailer, type Mailer, type MailMessage } from '../mail/index.js';
 import { buildTestApp } from './helpers/app.js';
@@ -36,6 +36,17 @@ describe('notices to the people who answer', () => {
     expect(sent[0]!.to).toBe('ana-notices@example.com');
     expect(sent[0]!.text).toMatch(/1 person waits for an answer/);
     expect(sent[0]!.text).not.toMatch(/maria|sealed-words/i);
+  });
+
+  it('tells of a clinic app and a practice waiting for review in the morning mail', async () => {
+    const apps = vi.spyOn(store().apps, 'waiting').mockResolvedValue([{} as never]);
+    const practices = vi.spyOn(store().practices, 'waiting').mockResolvedValue([{} as never, {} as never]);
+    try {
+      // Tuesday 1 December, the start of Ana's day.
+      expect(await noticeStaff(new Date('2026-12-01T06:05:00Z'), NONE)).toBe(1);
+      expect(sent[0]!.text).toMatch(/1 clinic app waits for review/);
+      expect(sent[0]!.text).toMatch(/2 practices wait for review/);
+    } finally { apps.mockRestore(); practices.mockRestore(); }
   });
 
   it('tells of a new request within the person’s hours, at most once in fifteen minutes, and not at night or at the weekend', async () => {

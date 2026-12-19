@@ -1,0 +1,300 @@
+/**
+ * The clinic backbone (docs/clinic-backbone.md, SECURITY.md **M-62**): a clinic's own records, kept by Spine for the clinic's app and sealed by the app
+ * with the clinic's key, which Spine never holds. The server keeps who is in which clinic, each member's public key, the clinic's key sealed to each
+ * of them and to the recovery key's public half, the sealed records (sizes, times, ids) and a log of who did what.
+ */
+/**
+ * Who someone is in the clinic: the owner and admins run it (people, keys, the log); a doctor (or anyone who treats: a nurse, an assistant) can be on
+ * a patient's care team; the front desk works in the shared files and asks to open a patient's care file.
+ */
+export type BackboneRole = 'owner' | 'admin' | 'doctor' | 'desk';
+/**
+ * Who opens a patient's care file, chosen by the owner: `care_team_and_admins` (its care team, the owner and admins), or `care_team` (its care
+ * team alone). Whoever else needs one asks, for some hours. Every patient has a care file: no choice opens them all to every member.
+ */
+export type BackboneAccess = 'care_team_and_admins' | 'care_team';
+
+export interface BackboneClinic {
+  id: string;
+  /** The owner's account. */
+  user_id: string;
+  app_id: string;
+  name: string;
+  key_version: number;
+  /** The public half of the key pair the printed recovery key makes: each version of the clinic's key is sealed to it, once. */
+  recovery_key: string;
+  access: BackboneAccess;
+  bytes: number;
+  /** The version of the drop box's key pair in use (0: none yet), whether it waits for a new one after a reviewer left, who may review deposits, and the size above which accepting needs a confirmation. */
+  dropbox_version: number;
+  dropbox_stale: boolean;
+  deposit_roles: BackboneRole[];
+  deposit_confirm_mb: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BackboneMember {
+  id: string;
+  clinic_id: string;
+  user_id: string;
+  role: BackboneRole;
+  public_key: string;
+  state: 'active' | 'removed';
+  created_at: string;
+  removed_at: string | null;
+}
+
+/**
+ * A file of the clinic. A `shared` file is sealed with the clinic's key, which every member holds (the front desk's file of a patient). A `care` file has a key of its own, in versions, sealed to each person who opens it and to the recovery key; it is
+ * `stale` when someone who held its key left it, until a new version is made.
+ */
+export interface BackboneFile { clinic_id: string; file_id: string; kind: 'shared' | 'care'; key_version: number; stale: boolean; created_by: string; created_at: string }
+/** A member's ask to open a care file they are not on, and its answer: given for some hours, or declined. */
+export interface BackboneAsk { id: string; clinic_id: string; file_id: string; member_id: string; state: 'waiting' | 'given' | 'declined' | 'lapsed'; decided_by: string | null; until: string | null; created_at: string; decided_at: string | null }
+
+/** A record as its writer sends it; Spine adds the role they held when it was stored. */
+export interface NewBackboneRecord { id: string; clinic_id: string; file_id: string; key_version: number; size: number; created_by: string; created_at: string }
+/**
+ * A record as kept: `created_by_role` is the role its writer held when it was stored, read in the statement that stored it, so a role changed after (or
+ * meanwhile) is not it. Null for a record kept before roles were, whose writer's role then the clinic's log cannot tell (docs/clinic-backbone.md, step 4).
+ */
+export interface BackboneRecord extends NewBackboneRecord { created_by_role: BackboneRole | null }
+/** A large record on its way: its record's id and size fixed at the start; `session` a bucket's address, `token_hash` a disk's pieces' token. */
+export interface BackboneUpload { id: string; clinic_id: string; file_id: string; member_id: string; record_id: string; key_version: number; size: number; session: string | null; token_hash: string | null; created_at: string; expires_at: string }
+/** A file a patient sent to a clinic's drop box (docs/clinic-backbone.md, "Deposits from patients"). */
+export type BackboneDepositState = 'uploading' | 'pending' | 'accepted' | 'rejected' | 'expired';
+export interface BackboneDeposit {
+  id: string; clinic_id: string;
+  /** The hash of the drop-box session it was started in: no account and no patient is named. */
+  opened_by: string | null;
+  size: number; state: BackboneDepositState; dropbox_version: number;
+  /** The file's name, type, size and key, sealed to the drop box's key: Spine reads none of it. Empty once the deposit was rejected or expired. */
+  header: string;
+  session: string | null; token_hash: string | null; file_id: string | null; record_id: string | null; decided_by: string | null; decided_at: string | null; created_at: string; expires_at: string;
+}
+/**
+ * The bounds a deposit's start is held to: within one drop-box session (`sessionBytes` and `sessionCount` waiting or on their way, `sessionUploading`
+ * uploads open at once), the clinic's `clinicBytes` waiting, and of that the most that bytes still on their way count for (`uploadingBytes`). The room
+ * of the clinic itself is `maxBytes`.
+ */
+export interface DepositCaps { maxBytes: number; sessionBytes: number; sessionCount: number; clinicBytes: number; sessionUploading: number; uploadingBytes: number }
+/** A patient's copy of what a care file holds (docs/clinic-backbone.md, "A patient's copy"): its id is what the patient's browser reads it by. */
+export interface BackboneCopy { id: string; clinic_id: string; file_id: string; version_id: string; created_by: string; created_at: string }
+/**
+ * An entry of the clinic's log. `role_before` and `role_after` are the role of whom it is about, for the entries that give or change one: `created` and
+ * `joined` (after only), `role_changed` and `owner_changed` (both); none on the others, and none on entries written before roles were logged.
+ */
+/**
+ * Where a page of a list read newest first ends: the rows before this one, by time and then by id, so two rows of the same millisecond at a page's edge
+ * are both listed. `id` empty is every row before the time.
+ */
+export interface BackbonePageEdge { at: string; id: string }
+export interface BackboneLogEntry { id: string; clinic_id: string; member_id: string; action: string; target_id: string | null; file_id: string | null; record_id: string | null; at: string; role_before?: BackboneRole | null; role_after?: BackboneRole | null }
+
+export interface BackboneRepository {
+  // Sessions of the clinic's app, made from a "Sign in with Spine" access token: each names the grant it was made from.
+  putSession(userId: string, s: { token_hash: string; app_id: string; grant_id: string; jkt: string; expires_at: string; created_at: string }): Promise<void>;
+  /** The session a token's hash names, if it has not passed its time (exception: before there is an acting user, as `apps.takeCode`). */
+  session(tokenHash: string, now: string): Promise<{ user_id: string; app_id: string; grant_id: string; kind: 'clinic' | 'deposit'; jkt: string } | null>;
+  /** A drop-box session an app's server opened for one of its clinics: no account is named. Those past their time go at the same moment. */
+  putDepositSession(s: { token_hash: string; app_id: string; clinic_id: string; expires_at: string; created_at: string }): Promise<void>;
+  /** The drop-box session a token's hash names, if it has not passed its time. */
+  depositSession(tokenHash: string, now: string): Promise<{ app_id: string; clinic_id: string } | null>;
+  /** Ends every session made from a grant: the person ended what they allowed the app. */
+  endSessions(userId: string, grantId: string): Promise<void>;
+
+  // Clinics and members.
+  createClinic(userId: string, c: Pick<BackboneClinic, 'id' | 'app_id' | 'name' | 'recovery_key' | 'access'> & { recovery_wrapped: string; member: { id: string; public_key: string; wrapped: string } }, now: string): Promise<void>;
+  /** A clinic by its id, for a patient's deposit (no membership asked: the route checks the clinic is its app's). */
+  clinicById(clinicId: string): Promise<BackboneClinic | null>;
+  /** The clinics this account is an active member of, with its membership. */
+  clinicsOf(userId: string): Promise<Array<{ clinic: BackboneClinic; member: BackboneMember }>>;
+  /** This account's membership of a clinic, and the clinic, if it is an active member. */
+  memberOf(userId: string, clinicId: string): Promise<{ clinic: BackboneClinic; member: BackboneMember } | null>;
+  /** The clinic's key of each version, as sealed to this member. */
+  keysOf(memberId: string): Promise<Array<{ version: number; wrapped: string }>>;
+  /** Each version of the clinic's key sealed to the recovery key, for the owner's new device. */
+  recoveryOf(clinicId: string): Promise<Array<{ version: number; wrapped: string }>>;
+  members(clinicId: string): Promise<BackboneMember[]>;
+  invite(clinicId: string, i: { code_hash: string; role: BackboneRole; created_by: string; expires_at: string; created_at: string }): Promise<void>;
+  /** Which clinic an invitation is for, without taking it: so one of another app's clinic is refused before it is spent. */
+  invitedTo(codeHash: string, now: string): Promise<{ clinic_id: string; app_id: string } | null>;
+  /** Takes an invitation once, and makes the account a member waiting for the key; null when there is none, it ended, or the account is a member already. */
+  accept(userId: string, codeHash: string, m: { id: string; public_key: string }, now: string): Promise<BackboneMember | null>;
+  /**
+   * Keeps the clinic's key of a version sealed to an active member who has none of that version yet: what was sealed to someone is never replaced
+   * here, so no admin can overwrite the owner's.
+   */
+  giveKey(clinicId: string, memberId: string, version: number, wrapped: string): Promise<boolean>;
+  /** The owner's new device after every other was lost: a new public key, and the clinic's keys sealed to it (opened with the recovery key). */
+  replaceOwnKey(userId: string, clinicId: string, publicKey: string, wrapped: Array<{ version: number; wrapped: string }>): Promise<boolean>;
+  /** Removes a member (never the owner); what is sealed to them goes. */
+  remove(clinicId: string, memberId: string, now: string): Promise<boolean>;
+  /**
+   * An active member's role changed in place (never to or from owner), only from `expected`, the role the caller checked: the role they had, or null when nothing changed. What the new role may not open
+   * goes as when someone leaves it (care files whose key they held go stale, the desk leaves every care team, a reviewer who no longer reviews loses
+   * the drop box's keys and it waits for a new version).
+   */
+  setRole(clinicId: string, memberId: string, expected: BackboneRole, role: BackboneRole, now: string): Promise<BackboneRole | null>;
+  /**
+   * A new version of the clinic's key, sealed to every active member and to the recovery key's public half: refused unless it is the next version and
+   * names every active member and no one else.
+   */
+  rotate(clinicId: string, version: number, wrapped: Array<{ member_id: string; wrapped: string }>, recoveryWrapped: string, now: string): Promise<'ok' | 'stale' | 'members'>;
+
+  /** The owner's choice of who opens care files. Towards `care_team`, the
+   * keys of care files sealed to the owner and admins who are not on their care teams go, and those files are marked stale. */
+  setAccess(clinicId: string, access: BackboneAccess, now: string): Promise<'ok'>;
+
+  // Files: shared ones are made by their first record (`putRecord`); a care file is made with its care team and its first key.
+  file(clinicId: string, fileId: string): Promise<BackboneFile | null>;
+  /** A new care file, with its care team and version 1 of its key sealed to each who opens it and to the recovery key; false when the id is taken. */
+  createCareFile(clinicId: string, f: { file_id: string; created_by: string; care_team: string[]; keys: Array<{ member_id: string; wrapped: string }>; recovery_wrapped: string; stale?: boolean }, now: string): Promise<boolean>;
+  careTeam(clinicId: string, fileId: string): Promise<string[]>;
+  /** The care file's key of each version, as sealed to one member (or to `recovery`). */
+  fileKeysOf(clinicId: string, fileId: string, holder: string): Promise<Array<{ version: number; wrapped: string }>>;
+  /** Who holds the care file's key of a version. */
+  holders(clinicId: string, fileId: string, version: number): Promise<string[]>;
+  /** Puts a member on the care team (a no-op when they are on it). */
+  addToCare(clinicId: string, fileId: string, memberId: string, addedBy: string, now: string): Promise<void>;
+  /** Keeps the care file's key of each version sealed to a member, never replacing one sealed already; how many were new. */
+  giveFileKeys(clinicId: string, fileId: string, memberId: string, keys: Array<{ version: number; wrapped: string }>): Promise<number>;
+  /** Takes a member off the care team, with the keys sealed to them, and marks the file stale. */
+  removeFromCare(clinicId: string, fileId: string, memberId: string): Promise<void>;
+  /** A new version of the care file's key, sealed to `keys` (the route checks they are everyone who opens it) and to the recovery key. */
+  rotateFile(clinicId: string, fileId: string, version: number, keys: Array<{ member_id: string; wrapped: string }>, recoveryWrapped: string): Promise<'ok' | 'stale'>;
+
+  // Asks to open a care file for some hours.
+  ask(a: Pick<BackboneAsk, 'id' | 'clinic_id' | 'file_id' | 'member_id' | 'created_at'>): Promise<BackboneAsk>;
+  askById(clinicId: string, askId: string): Promise<BackboneAsk | null>;
+  /** The asks waiting on files whose key this member holds, and the member's own asks of the last day. */
+  asksFor(clinicId: string, memberId: string, now: string): Promise<{ waiting: BackboneAsk[]; mine: BackboneAsk[] }>;
+  /** Answers a waiting ask once: given (with the file's keys sealed to the member, any left from an earlier one replaced) or declined. */
+  decide(clinicId: string, askId: string, d: { state: 'given' | 'declined'; by: string; until: string | null; keys: Array<{ version: number; wrapped: string }> }, now: string): Promise<boolean>;
+  /** Until when a member may read a care file they asked for, if that is still ahead. */
+  grantUntil(clinicId: string, fileId: string, memberId: string, now: string): Promise<string | null>;
+
+  // Records.
+  /** Whether the clinic can take `size` more bytes within `maxBytes` (checked before the bytes are stored; `putRecord` counts them for good). */
+  hasRoom(clinicId: string, size: number, maxBytes: number): Promise<boolean>;
+  /**
+   * Keeps a record's row and counts its bytes, unless the clinic would pass `maxBytes`; a file the clinic has not got yet is made shared. `kind` is
+   * what the caller checked the file was: `kind` comes back when it is not (a care file made at the same moment), and nothing is kept. With `state`,
+   * the record becomes the file's current state only if `replaces` is the current one's id (null: it has none); `changed` otherwise, and nothing is kept.
+   * Room counts what is kept and what is on its way; with `reserved`, the record is a large record whose room was kept when it started, and that room
+   * becomes its stored bytes. The writer's role is read as the row goes in: `left` when `created_by` is no longer an active member, and nothing is kept.
+   */
+  putRecord(clinicId: string, r: NewBackboneRecord, maxBytes: number, kind: 'shared' | 'care', state?: { replaces: string | null }, reserved?: boolean): Promise<'ok' | 'full' | 'kind' | 'changed' | 'gone' | 'left'>;
+  // Large records on their way (docs/clinic-backbone.md, "Large records").
+  /** Keeps room for the upload (in one statement: `bytes + pending + size` within `maxBytes`) and its row; false, with nothing kept, when there is none. */
+  startUpload(u: BackboneUpload, maxBytes: number): Promise<boolean>;
+  upload(uploadId: string): Promise<BackboneUpload | null>;
+  /** The bucket's session address, kept once the bucket made it (after the room was kept, so a session is never left without a row). */
+  setUploadSession(uploadId: string, session: string): Promise<void>;
+  /** A new token for a disk upload's pieces (the request that started it was sent again): the one given before stops working. */
+  setUploadToken(uploadId: string, tokenHash: string): Promise<void>;
+  /** The bytes of a clinic's uploads not finished yet: room is kept for them, though they are not counted as stored. */
+  pendingBytes(clinicId: string): Promise<number>;
+  /**
+   * Takes a member's upload, still in its time, once: the row goes in this statement, so of two finishes only one has it. Its room stays kept until
+   * `putRecord(…, reserved)` turns it into stored bytes or `release` gives it back.
+   */
+  claimUpload(clinicId: string, uploadId: string, memberId: string, now: string): Promise<BackboneUpload | null>;
+  /** Gives back room kept for an upload that was taken and not kept. */
+  release(clinicId: string, size: number): Promise<void>;
+  /** Removes an upload's row and gives its room back; false when it had gone already. */
+  endUpload(uploadId: string): Promise<boolean>;
+  /** Uploads whose time has passed (500 at a time). */
+  expiredUploads(now: string): Promise<BackboneUpload[]>;
+  uploadsOf(clinicId: string): Promise<BackboneUpload[]>;
+  /** Every upload this account started, in any clinic: what goes with the account or its membership. */
+  uploadsBy(userId: string): Promise<BackboneUpload[]>;
+  /** Removes a record's row and its bytes from the clinic's count: a large record whose bytes could not be put in place after its row was kept. */
+  dropRecord(clinicId: string, recordId: string): Promise<void>;
+  /** The files this member may open (shared ones, care files they are on or were given for now, and every care file when `allCare`), in order. */
+  files(clinicId: string, who: { memberId: string; allCare: boolean; now: string }, limit: number, after: string | null): Promise<Array<{ file_id: string; kind: 'shared' | 'care'; key_version: number; stale: boolean; records: number; state_id: string | null; updated_at: string }>>;
+  /** A file's records (its states apart), newest first, 500 at a time before an edge. */
+  records(clinicId: string, fileId: string, before: BackbonePageEdge | null): Promise<BackboneRecord[]>;
+  /** The file's current state, if it has one. */
+  stateOf(clinicId: string, fileId: string): Promise<BackboneRecord | null>;
+  /** Every state the file has had, the current one first, 500 at a time before an edge. */
+  states(clinicId: string, fileId: string, before: BackbonePageEdge | null): Promise<BackboneRecord[]>;
+  record(clinicId: string, recordId: string): Promise<BackboneRecord | null>;
+
+  // The drop box (docs/clinic-backbone.md, "Deposits from patients").
+  /** The public half of the drop box's latest key pair, if there is one. */
+  dropboxKey(clinicId: string): Promise<{ version: number; public_key: string } | null>;
+  /** The drop box's private key of each version, as sealed to one member who may review. */
+  dropboxKeysOf(clinicId: string, memberId: string): Promise<Array<{ version: number; wrapped: string }>>;
+  /**
+   * Sets the drop box's key pair up (version 1) or moves it on (the next version): sealed to each active member whose role may review, and to no one else;
+   * refused unless it names exactly them. A new version ends the wait a reviewer's leaving made.
+   */
+  setDropbox(clinicId: string, version: number, publicKey: string, wrapped: Array<{ member_id: string; wrapped: string }>, by: string, now: string): Promise<'ok' | 'stale' | 'members'>;
+  /** Who may review and the size above which accepting is confirmed. A role taken off takes its members' keys of the drop box, and the drop box waits for a new version. */
+  setDepositSettings(clinicId: string, s: { roles?: BackboneRole[]; confirm_mb?: number }, now: string): Promise<void>;
+  /** Keeps a deposit's row and the room for its bytes in one go (room within `caps.maxBytes`, then this patient's and the clinic's bounds): `room` or `caps` says which refused, and nothing is kept. */
+  startDeposit(d: BackboneDeposit, caps: DepositCaps): Promise<'ok' | 'room' | 'caps' | 'uploads'>;
+  /** An upload that has received bytes lives on, to `until`: only one still uploading. */
+  extendDeposit(depositId: string, until: string): Promise<boolean>;
+  deposit(depositId: string): Promise<BackboneDeposit | null>;
+  setDepositSession(depositId: string, session: string): Promise<void>;
+  setDepositToken(depositId: string, tokenHash: string): Promise<void>;
+  /** Its bytes are all there: from uploading to pending (taken once, in one statement), the room becoming stored bytes, and waiting until `reviewUntil`. Null when it was not uploading or its time had passed. */
+  finishDeposit(depositId: string, now: string, reviewUntil: string): Promise<BackboneDeposit | null>;
+  /** Pending to accepted, once: a care file's record (`recordId`) names its bytes now, and the sealed header goes (the record holds what it said). False when it was not pending. */
+  acceptDeposit(depositId: string, by: string, fileId: string, recordId: string, now: string): Promise<boolean>;
+  /** Pending to rejected or expired, once: its bytes leave the clinic's count and its header goes. The row, or null when it was not pending. */
+  closeDeposit(depositId: string, to: 'rejected' | 'expired', by: string | null, now: string): Promise<BackboneDeposit | null>;
+  /** An upload that will not finish: the row goes with its room. The row, or null when it had gone or was not uploading. */
+  endDeposit(depositId: string): Promise<BackboneDeposit | null>;
+  /** A clinic's deposits by state, oldest first, after an id, up to `limit`. */
+  depositsOf(clinicId: string, states: BackboneDepositState[], after: { at: string; id: string } | null, limit: number): Promise<BackboneDeposit[]>;
+  /** The deposits started in one drop-box session, newest first. */
+  depositsMine(clinicId: string, openedBy: string, limit: number): Promise<BackboneDeposit[]>;
+  /** Every deposit of a clinic: what goes with the clinic. */
+  depositsIn(clinicId: string): Promise<BackboneDeposit[]>;
+  /** Deposits whose time has passed: uploading or pending (500 at a time). */
+  expiredDeposits(now: string): Promise<BackboneDeposit[]>;
+  /** Rejected and expired deposits decided since a time (500 at most): their bytes are removed again, in case a removal failed. */
+  closedDepositsSince(since: string): Promise<BackboneDeposit[]>;
+  /** Removes rejected and expired rows decided before a time. */
+  pruneDeposits(before: string): Promise<number>;
+
+  // A patient's copy of a care file (docs/clinic-backbone.md, "A patient's copy").
+  /**
+   * Keeps a version of a copy: a new copy of the file when `copy` has no row yet (`replaces` null), or the copy's next version when `replaces` is its
+   * current one. The record's bytes count toward the clinic's room (`full`, and nothing is kept); `changed` when the copy's current version is not
+   * `replaces` (someone saved in between), `gone` when the copy is not this file's, `left` when its writer is no longer an active member.
+   */
+  putCopy(clinicId: string, copy: { id: string; file_id: string; created_by: string; created_at: string }, r: NewBackboneRecord, maxBytes: number, replaces: string | null): Promise<'ok' | 'full' | 'changed' | 'gone' | 'left'>;
+  copy(copyId: string): Promise<BackboneCopy | null>;
+  /** A care file's copies, oldest first. */
+  copiesOf(clinicId: string, fileId: string): Promise<BackboneCopy[]>;
+  /** One version of a copy, if the record is one of its versions. */
+  copyVersion(copyId: string, recordId: string): Promise<BackboneRecord | null>;
+  /** A copy's versions, the current one first, 500 at a time before an edge. */
+  copyVersions(copyId: string, before: BackbonePageEdge | null): Promise<BackboneRecord[]>;
+  /** Removes a copy with every version: their record ids, whose bytes are the caller's to remove (their room is given back here). Empty when it had gone. */
+  /**
+   * A file deleted with everything it holds (docs/clinic-backbone.md, "Deleting a file"): its records, states and copies' versions, its care team, its
+   * keys and asks, and the deposits accepted into it, the bytes they held given back to the clinic's room. Null when it had gone already. The caller
+   * removes the records' and the deposits' bytes from the object store; the clinic's log keeps what was done to it.
+   */
+  deleteFile(clinicId: string, fileId: string): Promise<{ records: string[]; deposits: BackboneDeposit[] } | null>;
+  /** Whether this id was a file of the clinic that was deleted: a late write to it is told so, rather than that it never was. */
+  wasDeleted(clinicId: string, fileId: string): Promise<boolean>;
+  endCopy(clinicId: string, copyId: string): Promise<string[]>;
+
+  // The log.
+  log(e: BackboneLogEntry): Promise<void>;
+  /** The clinic's log, newest first, `limit` at a time (500 at most) before an edge. */
+  logOf(clinicId: string, before: BackbonePageEdge | null, limit: number): Promise<BackboneLogEntry[]>;
+
+  // An owner's account deleted: each clinic passes to its next member (an admin with a key first, then whoever has one, then the oldest); one with
+  // nobody else is given back to be deleted. `memberships` are the clinics the account was a member of, for the log.
+  handOver(userId: string, now: string): Promise<{ passed: Array<{ clinic_id: string; from: string; to: string; role: BackboneRole }>; alone: string[]; memberships: Array<{ clinic_id: string; member_id: string }> }>;
+  /** Removes a clinic and every row of it; its records' bytes are the caller's to remove. */
+  deleteClinic(clinicId: string): Promise<string[]>;
+}

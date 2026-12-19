@@ -25,6 +25,7 @@ const read = (f: string) => fs.readFileSync(path.join(repo, f), 'utf8');
 /** Named in a document on purpose and not in the code. */
 const ABSENT_ON_PURPOSE = new Set([
   'manifest.json', // inside an export zip
+  '/api/openapi.json', // a route the server answers (routes/developers.ts), not a file
   'fair-use.json', // the operator's file of fair-use ceilings, in the data directory: it is theirs, not the repository's
   'archive.json', // the sample archive the web build makes (web/scripts/demo-archive.mjs); kept nowhere in the repository
   'hashes.txt', '/hashes.txt', // made by the web build (web/scripts/seal-build.mjs) and served with the app

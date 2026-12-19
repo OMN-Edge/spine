@@ -1,5 +1,6 @@
 import type { NewUser, TotpRecord, UserRecord, UserRepository, UserTokenKind } from '../types.js';
 import { ACCOUNT_TABLES, WIPED_ACCOUNT_TABLES } from '../account-tables.js';
+import { PRACTICE_ERASE, PRACTICE_WIPE } from '../practice-schema.js';
 import { changed, countOf, many, one, type Begin, type Query } from './query.js';
 import { PASSKEY_COLUMNS, USER_COLUMNS, asPasskey } from '../account-rows.js';
 
@@ -200,6 +201,8 @@ export function userRepository(q: Query, begin: Begin): UserRepository {
 
     async delete(id) {
       await begin(async run => {
+        // Doctors on Spine name the account as the patient or as the practice (SECURITY.md M-60); they go before the tables keyed by `user_id`.
+        for (const text of PRACTICE_ERASE) await run(text, [id]);
         for (const table of ACCOUNT_TABLES) await run(`DELETE FROM ${table} WHERE user_id = $1`, [id]);
         // Grants and invitations name the account as the owner or as the delegate, not as `user_id`.
         await run('DELETE FROM delegations WHERE owner_user_id = $1 OR delegate_user_id = $1', [id]);
@@ -215,6 +218,7 @@ export function userRepository(q: Query, begin: Begin): UserRepository {
 
     async wipe(id) {
       await begin(async run => {
+        for (const text of PRACTICE_WIPE) await run(text, [id]);
         for (const table of WIPED_ACCOUNT_TABLES) await run(`DELETE FROM ${table} WHERE user_id = $1`, [id]);
         await run('DELETE FROM delegations WHERE owner_user_id = $1 OR delegate_user_id = $1', [id]);
         await run('DELETE FROM profile_invites WHERE owner_user_id = $1', [id]);

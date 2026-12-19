@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { device, SAVE_STATE_CHANGED } from '../core/client';
 import { useI18n } from '../i18n';
+import { useScreenOn } from '../screen-on';
 
 /**
  * While files the person chose are being kept and saved to the vault, the one moment Spine needs the page open: a bar that says so, and the screen held
@@ -28,18 +29,8 @@ export default function KeepOpen({ files, keeping, settled = false }: { /** How 
   const [busy, setBusy] = useState(true);
   useEffect(() => { setBusy(was => stillSaving(was, keeping, unsaved)); }, [keeping, unsaved]);
 
-  // The screen stays on while it works; a browser that cannot hold it (or refuses) is not an error.
-  useEffect(() => {
-    if (!busy || typeof navigator === 'undefined' || !('wakeLock' in navigator)) return;
-    let lock: { release(): Promise<void> } | null = null;
-    let live = true;
-    const take = () => { void (navigator as unknown as { wakeLock: { request(type: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock.request('screen').then(l => { if (live) lock = l; else void l.release(); }).catch(() => undefined); };
-    take();
-    // A lock is let go when the page is hidden; it is asked for again when the page is back.
-    const back = () => { if (document.visibilityState === 'visible') take(); };
-    document.addEventListener('visibilitychange', back);
-    return () => { live = false; document.removeEventListener('visibilitychange', back); void lock?.release().catch(() => undefined); };
-  }, [busy]);
+  // The screen stays on while it works.
+  useScreenOn(busy);
 
   if (files === 0 || (!busy && settled)) return null;
   return busy ? (

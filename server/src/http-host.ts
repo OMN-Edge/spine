@@ -70,9 +70,12 @@ export function answerErrors(app: FastifyInstance): void {
   });
 }
 
-/** What `@fastify/rate-limit` throws when a route's limit is passed (the error handler above sends it): `{ error }`, as the per-key limiters answer (`rate-limit.ts`). */
-export const rateLimitAnswer = (_req: FastifyRequest, context: { statusCode: number }): Error & { statusCode: number } =>
-  Object.assign(new Error('too many requests, try again later'), { statusCode: context.statusCode });
+/**
+ * What `@fastify/rate-limit` throws when a route's limit is passed (the error handler above sends it): `{ error, code: "rate_limited" }`, with
+ * `Retry-After`. The code tells a clinic's app a limit from another 429 of the same route (an inbox that is `full` waits for the patient, not for time).
+ */
+export const rateLimitAnswer = (_req: FastifyRequest, context: { statusCode: number }): Error & { statusCode: number; code: string } =>
+  Object.assign(new Error('too many requests, try again later'), { statusCode: context.statusCode, code: 'rate_limited' });
 
 /** Core's routes, as a Fastify plugin: for the tests that run them on Fastify (the server itself registers none). */
 export const asPlugin = <O = undefined>(routes: (app: HttpApp, options: O) => Promise<void>): FastifyPluginAsync<O extends undefined ? Record<never, never> : O & object> =>

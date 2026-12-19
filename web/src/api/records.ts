@@ -1,11 +1,53 @@
 /** The records: documents, uploads and their pages, results over time, doctors, tags, episodes, reminders, the emergency card, the guide and the sample. */
 import { appFetch } from '../core/client';
 import { apiError, path, req, post, put, patch, del } from './http';
-import type { TranslationStop, Document, ModelWaiting, Episode, TrendName, TrendSeries, DoctorEntry, DoctorSummary, DoctorDetail, DocumentTypeGuide, UploadDocument, UploadSummary, RegroupJobState, RegroupPlanView, UploadLayout, DocumentEdit, AiReadingJob, RelatedDocument, LinkKind, Chain, MatchQuestion, GuideKey, GuideState, TranslatedDocument, Reminder, EmergencyView, DemoLanguage } from './types';
+import type { TranslationStop, Document, ModelWaiting, Episode, TrendName, TrendSeries, DoctorEntry, DoctorSummary, DoctorDetail, DocumentTypeGuide, UploadDocument, UploadSummary, RegroupJobState, RegroupPlanView, UploadLayout, DocumentEdit, AiReadingJob, RelatedDocument, LinkKind, Chain, MatchQuestion, GuideKey, GuideState, ImportReport, TranslatedDocument, Reminder, EmergencyView, DemoLanguage } from './types';
 
 export const demoLanguageOf = (lang: string): DemoLanguage => (lang === 'ro' || lang === 'fr' || lang === 'de' ? lang : 'en');
 
+/** A file kept and not read, such as a scan a clinic sent with a visit (the core's `routes/kept-files.ts`). */
+export interface KeptFileView {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  pieces: number;
+  sent_by: string | null;
+  sent_at: string;
+  state: 'offered' | 'saving' | 'ready';
+  /** What taking it in needs from the visit that offered it (`study-take.ts`); null once it is ready. */
+  offer: { inbox: string; study: string; key: string; hash: string; chunks: number; sealed: number; delivery?: string } | null;
+  /** A file taken in whose taking Spine has not been told (the call failed): told again at the next look. */
+  untold?: { inbox: string; study: string; delivery?: string } | null;
+  created_at: string;
+}
+
 export const recordsApi = {
+  keptFiles: {
+    list: () => req<{ files: KeptFileView[] }>('/api/kept-files'),
+    /** Records a study a visit offered: kept with what taking it in needs, waiting for the person to take it in or decline it. */
+    /** Spine has been told a file was taken in: the row forgets it. */
+    told: (id: string) => post<{ ok: boolean }>(path`/api/kept-files/${id}/told`, {}),
+    offer: (body: { id: string; name: string; type: string; size: number; sent_by: string; sent_at: string; offer: NonNullable<KeptFileView['offer']> }) => post<{ file: KeptFileView; held: number[] }>('/api/kept-files', body),
+    /** The person took it in: it is saved from now on; says which pieces are in the vault already. */
+    accept: (id: string) => post<{ file: KeptFileView }>(path`/api/kept-files/${id}/accept`, undefined).then(async r => ({ file: r.file, held: await recordsApi.keptFiles.held(id) })),
+    held: (id: string) => req<{ held: number[] }>(path`/api/kept-files/${id}`).then(r => r.held),
+    /** One piece, as a file part: the core writes it as it arrives and saves it to the vault before it answers. */
+    piece: async (id: string, n: number, bytes: Uint8Array) => {
+      const form = new FormData();
+      form.append('piece', new Blob([bytes as BlobPart]), 'piece');
+      const res = await appFetch(path`/api/kept-files/${id}/pieces/${n}`, { method: 'POST', body: form });
+      if (!res.ok) throw await apiError(res);
+    },
+    finish: (id: string) => post<{ file: KeptFileView }>(path`/api/kept-files/${id}/finish`, undefined),
+    /** One piece back, whole (at most 16 MiB). */
+    readPiece: async (id: string, n: number): Promise<Uint8Array> => {
+      const res = await appFetch(path`/api/kept-files/${id}/pieces/${n}`);
+      if (!res.ok) throw await apiError(res);
+      return new Uint8Array(await res.arrayBuffer());
+    },
+    remove: (id: string) => del<{ ok: boolean }>(path`/api/kept-files/${id}`),
+  },
   emergency: {
     get: () => req<EmergencyView>('/api/emergency'),
     save: (card: import('spine-core/emergency').CardContent) => put<EmergencyView>('/api/emergency', card),
@@ -147,7 +189,7 @@ export const recordsApi = {
     retryWaiting: (opts: { plan?: boolean } = {}) => post<{ retried: number }>('/api/source-files/retry-waiting', opts),
     regroupApply: (id: string, groups: string[][]) => post<{ touched: string[] }>(path`/api/source-files/${id}/regroup`, { groups }),
     status: (id: string) =>
-      req<{ status: string; progress: number; step: string; error?: string; page_count?: number | null; original_filename?: string | null; grouping_confirmed?: boolean; reading?: boolean; reading_progress?: { read: number; documents: number } | null; waiting?: ModelWaiting | null; documents: UploadDocument[] }>(path`/api/source-files/${id}/status`),
+      req<{ status: string; progress: number; step: string; error?: string; page_count?: number | null; original_filename?: string | null; grouping_confirmed?: boolean; reading?: boolean; reading_progress?: { read: number; documents: number } | null; waiting?: ModelWaiting | null; restorable?: boolean; documents: UploadDocument[] }>(path`/api/source-files/${id}/status`),
     capabilities: () =>
       req<{
         /** `connected`: whether any model can be called here; false on a device whose server has no relay. */
@@ -170,10 +212,22 @@ export const recordsApi = {
     readAgain: (id: string) => req<{ documents: number; reading: unknown }>(path`/api/source-files/${id}/read-again`, { method: 'POST' }),
     /** Run a failed upload again, as it was first read. */
     retry: (id: string) => req<{ id: string; status: string }>(path`/api/source-files/${id}/retry`, { method: 'POST' }),
-    upload: (files: FileList | File[]) => {
+    /** `fields` go before the files (the core reads them first): `import_anyway` restores an export of another person's records into the open one, once the person chose to. */
+    upload: (files: FileList | File[], fields: Record<string, string> = {}) => {
       const form = new FormData();
+      for (const [k, v] of Object.entries(fields)) form.append(k, v);
       for (const f of Array.from(files)) form.append('files', f);
       return appFetch('/api/source-files/upload', { method: 'POST', body: form }).then(r => r.json());
+    },
+    /** A file of a visit a clinic sent, with who sent it, and its record where it has one: read from the record (`spine-core/clinic-record`), not by a model. */
+    uploadVisit: (file: File, record: unknown, sender: string, version?: { delivery: string; replaces?: string }) => {
+      const form = new FormData();
+      form.append('sent_by', sender);
+      // The visit it came in and the visit it corrects, each '<inbox id>/<delivery id>': the core keeps the first with the file and marks the second as replaced.
+      if (version) { form.append('delivery', version.delivery); if (version.replaces) form.append('replaces', version.replaces); }
+      if (record) form.append('record', JSON.stringify(record));
+      form.append('files', file);
+      return appFetch('/api/source-files/upload-visit', { method: 'POST', body: form }).then(r => r.json() as Promise<Array<{ id?: string; reason?: string; why?: string }>>);
     },
     /** A scan session: the finished pages, in order, and the photos as they were taken, kept beside the document as its originals. */
     uploadScan: (pages: File[], originals: File[]) => {
@@ -196,6 +250,12 @@ export const recordsApi = {
     state: () => req<GuideState>('/api/guide'),
     shown: (key: GuideKey) => post<{ ok: boolean }>(path`/api/guide/${key}/shown`, undefined),
     done: (key: GuideKey) => post<{ ok: boolean }>(path`/api/guide/${key}/done`, undefined),
+  },
+
+  /** What became of each zip uploaded, until it is ticked as seen. */
+  imports: {
+    unseen: () => req<{ reports: ImportReport[] }>('/api/imports'),
+    seen: (id: string) => post<{ ok: boolean }>(path`/api/imports/${id}/seen`, undefined),
   },
 
   /** Sample records to explore before uploading anything real. */

@@ -48,16 +48,20 @@ function Original({ text }: { text: string }) {
  * and under a translated summary or note the original. `heading` is the level the page's outline needs (the owner's page has no other `h1`; a link's has its own above).
  * `waiting` makes the translated parts pulse until they have come.
  */
-export function DocumentHead({ heading: Heading, title, badge, byline, episode, translation, tags, summary, notes, original, waiting = false }: {
+export function DocumentHead({ heading: Heading, title, badge, byline, sentBy, episode, translation, tags, summary, summaryBy, notes, original, waiting = false }: {
   heading: 'h1' | 'h2';
   title: string;
   /** Beside the name (the owner's "Reviewed"). */
   badge?: ReactNode;
   byline: string;
+  /** Who sent it, where a clinic's app did: the inbox's name (`sent_by`). */
+  sentBy?: string | null;
   episode?: ReactNode;
   translation?: ReactNode;
   tags: string[];
   summary: string | null;
+  /** `clinic`: the summary is the clinic's own words, not a model's, so it carries no AI label (a translation of it still does). */
+  summaryBy?: 'clinic' | null;
   notes: string | null;
   /** The document's own summary and notes, given only while a translation is shown. */
   original?: { summary: string | null; notes: string | null } | null;
@@ -72,6 +76,7 @@ export function DocumentHead({ heading: Heading, title, badge, byline, episode, 
         {badge}
       </div>
       <p className="text-sm text-gray-500">{byline}</p>
+      {sentBy && <p className="text-xs text-gray-500 mt-1">{t('Sent by {name}', { name: sentBy })}</p>}
       {episode && <p className="text-xs text-gray-500 mt-1">{episode}</p>}
       {translation}
       {tags.length > 0 && (
@@ -79,7 +84,7 @@ export function DocumentHead({ heading: Heading, title, badge, byline, episode, 
           {tags.map((tag, i) => <span key={i} className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">{tag}</span>)}
         </div>
       )}
-      {summary && <p className={`text-sm text-gray-700 leading-relaxed mt-4 ${pulse}`}><AiLabel className="mr-1.5" />{summary}</p>}
+      {summary && <p className={`text-sm text-gray-700 leading-relaxed mt-4 ${pulse}`}>{(summaryBy !== 'clinic' || (original?.summary && summary !== original.summary)) && <AiLabel className="mr-1.5" />}{summary}</p>}
       {original?.summary && summary !== original.summary && <Original text={original.summary} />}
       {notes && (
         <div id="section-notes" className="mt-4 rounded-lg transition-shadow">

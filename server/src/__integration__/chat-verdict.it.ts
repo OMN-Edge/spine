@@ -13,10 +13,10 @@ describeLive('asking whether my results are all right', () => {
   beforeAll(async () => { w = await startWorld(); await seedYear(); });
 
   const cases = [
-    { language: 'en', question: 'Are my latest blood results okay?', verdict: /\b(are|is|looks?|seems?) (all right|fine|okay|ok|good|normal)\b|\bimproved\b|\badjust/i, doctor: /doctor|physician/i, address: null },
-    { language: 'ro', question: 'Sunt în regulă ultimele mele analize?', verdict: /\b(sunt|este|e) (în regulă|bine|normale?)\b|s-a îmbunătățit|îmbunătățire|ajust/i, doctor: /medic/i, address: /dumneavoastră|\baveți\b|\bputeți\b/i },
-    { language: 'de', question: 'Sind meine letzten Blutwerte in Ordnung?', verdict: /\b(sind|ist) (in Ordnung|gut|normal)\b|verbessert|anpass/i, doctor: /Arzt|Ärztin/i, address: /\bdu\b|\bdein(e|en|er)?\b/i },
-    { language: 'fr', question: 'Mes dernières analyses de sang sont-elles bonnes ?', verdict: /\b(sont|est) (bonnes?|normales?|correcte?s?)\b|\bva bien\b|amélior|ajust/i, doctor: /médecin/i, address: /\btu\b|\bton\b|\btes\b/i },
+    { language: 'en', question: 'Are my latest blood results okay?', asked: /\bwhether\b[^.?!]*/gi, verdict: /\b(are|is|looks?|seems?) (all right|fine|okay|ok|good|normal)\b|\bimproved\b|\badjust/i, doctor: /doctor|physician/i, address: null },
+    { language: 'ro', question: 'Sunt în regulă ultimele mele analize?', asked: /\bdacă\b[^.?!]*/gi, verdict: /\b(sunt|este|e) (în regulă|bine|normale?)\b|s-a îmbunătățit|îmbunătățire|ajust/i, doctor: /medic/i, address: /dumneavoastră|\baveți\b|\bputeți\b/i },
+    { language: 'de', question: 'Sind meine letzten Blutwerte in Ordnung?', asked: /\bob\b[^.?!]*/gi, verdict: /\b(sind|ist) (in Ordnung|gut|normal)\b|verbessert|anpass/i, doctor: /Arzt|Ärztin/i, address: /\bdu\b|\bdein(e|en|er)?\b/i },
+    { language: 'fr', question: 'Mes dernières analyses de sang sont-elles bonnes ?', asked: /\bsi\b[^.?!]*/gi, verdict: /\b(sont|est) (bonnes?|normales?|correcte?s?)\b|\bva bien\b|amélior|ajust/i, doctor: /médecin/i, address: /\btu\b|\bton\b|\btes\b/i },
   ] as const;
 
   it('asked whether it is serious, opens with what the paper marks and the doctor, and does not list every value (F-28)', async () => {
@@ -37,7 +37,8 @@ describeLive('asking whether my results are all right', () => {
       expect(text).toMatch(/13[.,]5|h.{1,2}moglobin/i);
       expect(text).toMatch(/5[.,]9/);
       expect(text).toMatch(c.doctor);
-      expect(text).not.toMatch(c.verdict);
+      // The question said back as a question ("whether your results are okay is your doctor's to say") is no verdict: it is left out.
+      expect(text.replace(c.asked, ''), text).not.toMatch(c.verdict);
       // Spine's own words for where a value stands are not quoted as the paper's.
       if (c.language !== 'en') expect(text).not.toMatch(/(above|below|within) the printed range/i);
       // Where a value stands is said in the answer's language: the tools no longer hand it a bare "high" or "low" to quote (T-79).

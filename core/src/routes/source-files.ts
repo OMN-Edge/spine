@@ -5,6 +5,7 @@ import path from 'path';
 import { getStore } from '../store/index.js';
 import { getJobStatus } from '../ingestion/pipeline.js';
 import { retryFailedUpload } from '../ingestion/accept-upload.js';
+import { restoreAgain } from '../archive/restore-again.js';
 import { acceptParts, acceptPhotoParts } from '../ingestion/accept-parts.js';
 import { similarityEnabled } from '../similarity/index.js';
 import { removeUploadFiles } from '../ingestion/remove-upload.js';
@@ -58,6 +59,8 @@ export async function sourceFileRoutes(app: HttpApp) {
   app.get('/api/source-files', async (req, reply) => {
     const store = getStore();
     const uploads = await store.sourceFiles.listFor(req.userId);
+    // Those whose restore from an export failed and can be run again ("Restore again").
+    const kept = new Set(await store.exportRestores.uploads(req.userId));
     // Two listings for all the uploads, not two for each: the upload's own screens show its documents before the owner has confirmed the grouping (only
     // set-aside ones are left out), and the documents whose every page the owner hid are counted, so an upload that is nothing but hidden pages can still be
     // opened and brought back.
@@ -74,7 +77,7 @@ export async function sourceFileRoutes(app: HttpApp) {
         const hidden = (everything.get(upload.id) ?? []).length - documents.length;
         const waiting = getJobStatus(upload.id)?.waiting ?? getReadingJob(upload.id)?.waiting ?? null;
         // Whether the documents are being read now, so a list drawn just after the owner confirmed the grouping says so and does not ask again; how far that is.
-        return { ...upload, documents, hidden_documents: hidden, waiting, reading_now: isReadingUpload(upload.id), reading_progress: readingProgress(upload.id) };
+        return { ...upload, documents, hidden_documents: hidden, waiting, reading_now: isReadingUpload(upload.id), reading_progress: readingProgress(upload.id), restorable: upload.status === 'error' && kept.has(upload.id) };
       }),
     );
     return reply.send(withDocuments.sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at)));
@@ -120,13 +123,22 @@ export async function sourceFileRoutes(app: HttpApp) {
     return reply.send(await acceptParts(req.userId, req.parts()));
   });
 
+  // The files of a visit a clinic sent, with who sent it, each after the visit's record for it where it has one: read from the record, not by a model (docs/integrations.md, step 4).
+  app.post('/api/source-files/upload-visit', async (req, reply) => {
+    return reply.send(await acceptParts(req.userId, req.parts(), { visit: true }));
+  });
+
   // Several photos of one document, in the order they are sent: one upload whose pages they are.
   app.post('/api/source-files/upload-photos', async (req, reply) => {
     return reply.send(await acceptPhotoParts(req.userId, req.parts()));
   });
 
-  // Try a failed upload again, as it was first read. No image is sent unless it would have been the first time.
+  // Try a failed upload again, as it was first read. No image is sent unless it would have been the first time. A file whose restore from an export
+  // failed is restored again from what the export said of it (`restore-again.ts`), with no model, where that is kept.
   app.post<{ Params: { id: string } }>('/api/source-files/:id/retry', async (req, reply) => {
+    const again = await restoreAgain(req.userId, req.params.id);
+    if (again === 'started') return reply.status(202).send({ id: req.params.id, status: 'processing', restoring: true });
+    if (again === 'unreadable') return reply.status(409).send({ error: 'what the export said of this file cannot be read by this version of Spine: update Spine, or add the ZIP again' });
     const outcome = await retryFailedUpload(req.userId, req.params.id);
     if (outcome === 'not_found') return reply.status(404).send({ error: 'not found' });
     if (outcome === 'not_failed') return reply.status(409).send({ error: 'only an upload that failed can be tried again' });
@@ -408,6 +420,8 @@ export async function sourceFileRoutes(app: HttpApp) {
       progress: job?.progress ?? (row.status === 'done' ? 100 : 0),
       step: job?.step ?? row.status,
       error: row.error_message,
+      // A restore from an export that failed, which can be run again from what the export said of the file.
+      restorable: row.status === 'error' && row.from_export && (await getStore().exportRestores.get(req.userId, id)) !== null,
       grouping_confirmed: row.grouping_confirmed,
       // The documents are being read (a one-page upload starts that itself), so the grouping is about to be confirmed: not a question.
       reading: isReadingUpload(id),

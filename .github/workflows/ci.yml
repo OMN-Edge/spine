@@ -2,7 +2,7 @@
 name: ci
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, develop]
   pull_request:
   workflow_call:   # the release workflow runs the same checks before it builds anything
 

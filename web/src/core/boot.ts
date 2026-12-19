@@ -21,6 +21,8 @@ import { newId } from '../crypto/keys';
 import { STARTER_TAGS } from 'spine-core/tags';
 import { ready as hashingReady, browserDigests } from './native/digests';
 import { useDigests } from 'spine-core/digest';
+import { useBuildStamp } from 'spine-core/build-stamp';
+import { BUILD_COMMIT, BUILD_VERSION } from '../build-info';
 
 import { resetStore } from 'spine-core/store/index';
 import type { Store } from 'spine-core/store/types';
@@ -34,12 +36,14 @@ import { trendRoutes } from 'spine-core/routes/trends';
 import { episodeRoutes } from 'spine-core/routes/episodes';
 import { documentRoutes } from 'spine-core/routes/documents';
 import { sourceFileRoutes } from 'spine-core/routes/source-files';
+import { keptFileRoutes } from 'spine-core/routes/kept-files';
 import { exportRoutes } from 'spine-core/routes/export';
 import { similarityRoutes } from 'spine-core/routes/similarity';
 import { linkRoutes } from 'spine-core/routes/links';
 import { demoRoutes } from 'spine-core/routes/demo';
 import { chatRoutes } from 'spine-core/routes/chat';
 import { guideRoutes } from 'spine-core/routes/guide';
+import { importRoutes } from 'spine-core/routes/imports';
 import { emergencyRoutes } from 'spine-core/routes/emergency';
 import { reminderRoutes } from 'spine-core/routes/reminders';
 import { shareRoutes } from 'spine-core/routes/share';
@@ -81,6 +85,7 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
   useNativeTools(browserTools);
   useDigests(browserDigests);
   useFiles(browserFiles);
+  useBuildStamp({ version: BUILD_VERSION, commit: BUILD_COMMIT });
   useSettings(deviceSettings);
   const store = openDeviceStore();
   resetStore(store);
@@ -121,7 +126,7 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
   // One person, and the password was just typed to open the vault: nothing here asks for it again.
   useRequestAuth({ user: () => store.users.findById(DEVICE_USER), recent: () => true });
   // Each file as a plugin, so its hooks are its own, as on Fastify.
-  for (const routes of [tagRoutes, doctorRoutes, trendRoutes, episodeRoutes, documentRoutes, sourceFileRoutes, exportRoutes, similarityRoutes, linkRoutes, demoRoutes, chatRoutes, guideRoutes, emergencyRoutes, reminderRoutes, shareRoutes]) {
+  for (const routes of [tagRoutes, doctorRoutes, trendRoutes, episodeRoutes, documentRoutes, sourceFileRoutes, keptFileRoutes, exportRoutes, similarityRoutes, linkRoutes, demoRoutes, chatRoutes, guideRoutes, importRoutes, emergencyRoutes, reminderRoutes, shareRoutes]) {
     await local.register(routes);
   }
 

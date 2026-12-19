@@ -60,4 +60,14 @@ describe('an upload’s row', () => {
   it('says what went wrong with a damaged file, and offers to try again', () => {
     expect(text(draw(STATES[6]![1]))).toContain('Could not be read: The file is damaged or is not a PDF. Try again');
   });
+
+  it('says a restore from an export that failed is kept, and offers to restore it again; one kept by nothing is tried again as any upload is', () => {
+    const failed = upload({ status: 'error', error_message: 'the file has 2 pages but the export describes 3', documents: [] });
+    expect(text(draw({ ...failed, restorable: true }))).toContain('Could not be restored: Nothing is lost: Spine kept what your export holds for this file, so it can be restored again without AI and without the ZIP. Restore again');
+    expect(text(draw(failed))).toContain('Could not be read: This upload could not be read. Try again in a moment. Try again');
+    // The plan's limit is said as it is for any upload, with the plan that gives more; the button restores.
+    const limited = text(draw({ ...failed, restorable: true, error_message: 'more pages are not part of the account’s plan' }));
+    expect(limited).toContain('This is not part of your plan.');
+    expect(limited).toContain('Restore again');
+  });
 });

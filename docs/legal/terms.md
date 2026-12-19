@@ -14,6 +14,10 @@ You are responsible for your password, your recovery kit and for what is done wi
 
 You keep every right in what you upload. You give us permission to store it and to process it as the service needs, which is described in the [privacy notice](/privacy), and only for that. You can export everything and delete your account at any time from your account page; a paid plan that renews is cancelled first, so that you are not charged after you leave.
 
+## Taking your records elsewhere
+
+You can move your records to another service, or to your own computer, whenever you want, and it costs nothing: there is no charge for leaving, for switching or for the export, and no notice to give. The export on your account page gives you, in one file, the records of the person you have open (you make one for each person in your account): each original file as it is kept (photos you added together, as the one PDF they were made into), what was read from it and what you changed, your notes and tags, the doctors and how the documents are linked, and the kept translations. It does not hold the page images, which are made again from the files, your share links, which are access you gave someone, the emergency card, or your conversations with the assistant. It is a ZIP file of the original files with a manifest in JSON that says what each holds, so another program can read it. What we keep about your account for running the service (sign-in records, invoices) is not part of your records; you can ask us for a copy of it, as the [privacy notice](/privacy) says. If we decide to end your account or the service for a reason other than a breach of these terms or the law, we tell you at least two months before, and you can export your records until the end and for thirty days after it. When you delete your account, your records are deleted as the [privacy notice](/privacy) describes.
+
 ## Machine help, and what prevails
 
 Summaries, titles, extracted details, translations and answers to your questions are produced by software, including AI models, and can be wrong. They are aids. **The original document is the record and prevails**: check anything that matters against it, and never rely on a translation or an extraction alone for a decision about care. Where a screen shows something produced by software, it says so.
@@ -28,7 +32,13 @@ You can write to the people who run Spine from the app. What you write is sealed
 
 ## What you must not do
 
-Do not upload anything you have no right to, use the service to harm or deceive anyone, try to get into other people's accounts or to disturb the service, or put in someone else's health records without their right or permission to do so.
+Do not upload or share anything illegal or that you have no right to, use the service to harm or deceive anyone, try to get into other people's accounts or to disturb the service, or put in someone else's health records without their right or permission to do so.
+
+## Contact, and reporting illegal content
+
+Our single point of contact, for people who use Spine and for authorities, is {{contact}} (Regulation (EU) 2022/2065, the Digital Services Act, articles 11 and 12). You can write to it in English or Romanian, and a person answers.
+
+Your records are encrypted on your device, so we cannot read what you keep or share, and we do not look through it, filter it or moderate it by software. If you come across something kept or shared through Spine that you believe is illegal, for example through a share link that reached you, tell us at {{contact}}: where it is (the link, if you have one), why you believe it is illegal, your name and email address, and that you believe what you say is accurate and complete. We confirm that we received it, look at it without delay, and tell you what we decided and how you can contest the decision. If we remove something, end a share link, or suspend or end an account, we tell the person concerned what we did, why, on what facts and rules, and how they can contest it: by writing to us, out of court, or in court.
 
 ## Availability and liability
 
@@ -41,6 +51,10 @@ Where the service has paid plans there is a free plan and paid ones: Essential, 
 ## Ending
 
 You can stop at any time by deleting your account (after cancelling a paid plan that renews). We may end or suspend an account that breaks these terms, after telling you why unless the law or an urgent risk stops us.
+
+## Complaints
+
+If something is wrong, write to us at {{contact}} or from the help in the app, and say what happened. If we cannot settle it together, you can take it, without going to court, to an approved body for alternative dispute resolution (in Romania, through ANPC's service at [reclamatiisal.anpc.ro](https://reclamatiisal.anpc.ro)); when we answer a complaint we cannot settle, we tell you so in writing. You can always go to court instead.
 
 ## Changes and law
 

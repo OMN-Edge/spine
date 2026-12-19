@@ -20,6 +20,7 @@ describe('/source, /docs and /security', () => {
     process.env.SPINE_REPO_URL = 'https://git.example.org/me/spine/';
     expect((await get('/source')).headers.location).toBe('https://git.example.org/me/spine');
     expect((await get('/docs')).headers.location).toBe('https://git.example.org/me/spine/tree/main/docs');
+    expect((await get('/integrations')).headers.location).toBe('https://git.example.org/me/spine/blob/main/docs/integrations.md');
     const security = await get('/security');
     expect(security.statusCode).toBe(302);
     expect(security.headers.location).toBe('https://git.example.org/me/spine/blob/main/SECURITY.md');

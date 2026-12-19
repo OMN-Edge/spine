@@ -8,10 +8,11 @@ import { jsonInit } from '../../http';
  * Where the recipient's page stands with a link: found out from the server, then, with the key, opened in the page's own core. `gone`: the link has ended (revoked or past
  * its time); `unknown`: the server does not know it (never made, or ended long ago and forgotten). `limit`: the owner's plan has used up the month's views or bytes of its
  * links (the link opens again next month). `paused`: a fair-use ceiling, said without a reason or a time. `broken`: the address carries a key that is not one.
+ * `later`: a link for an appointment that opens only from a time (`opensAt`), before which the server gives nothing; the address is left as it is, key and all.
  * `keyless`: it carries none, and this tab holds none: the key was taken out of the address when the link was opened, and the tab's storage that kept it
  * is gone (the tab closed, or a phone put it away), or the address was copied from the bar. Nothing is damaged: the link opens again from where it was sent.
  */
-export type ShareAccess = 'checking' | 'gone' | 'unknown' | 'needed' | 'pending' | 'denied' | 'open' | 'broken' | 'keyless' | 'limit' | 'paused';
+export type ShareAccess = 'checking' | 'later' | 'gone' | 'unknown' | 'needed' | 'pending' | 'denied' | 'open' | 'broken' | 'keyless' | 'limit' | 'paused';
 
 
 const keyName = (id: string) => `spine-share-key:${id}`;
@@ -71,8 +72,9 @@ export async function waitForAnswer(
   }
 }
 
-export function useShareAccess(shareId: string | undefined): { state: ShareAccess; ask: (note: string) => Promise<void>; error: string; code: string } {
+export function useShareAccess(shareId: string | undefined): { state: ShareAccess; ask: (note: string) => Promise<void>; error: string; code: string; opensAt: string | null } {
   const [state, setState] = useState<ShareAccess>('checking');
+  const [opensAt, setOpensAt] = useState<string | null>(null);
   const [error, setError] = useState('');
   // The code this browser's key makes, which the visitor reads to the owner so the owner can tell the request is theirs (SECURITY.md S-40).
   const [code, setCode] = useState('');
@@ -130,6 +132,10 @@ export function useShareAccess(shareId: string | undefined): { state: ShareAcces
       const meta = await fetch(`/api/shared/${encodeURIComponent(id)}/meta`).catch(() => null);
       if (!live.current) return;
       if (!meta || meta.status === 404 || meta.status === 410) { setState(meta?.status === 410 ? 'gone' : 'unknown'); return; }
+      if (meta.status === 403) {
+        const said = (await meta.json().catch(() => ({}))) as { code?: string; opens_at?: string };
+        if (said.code === 'not_yet' && said.opens_at && !Number.isNaN(Date.parse(said.opens_at))) { setOpensAt(said.opens_at); setState('later'); return; }
+      }
       if (!meta.ok) { setState('broken'); return; }
       const needsApproval = ((await meta.json()) as { approval: boolean }).approval;
       const address = takeKeyFromAddress();
@@ -180,5 +186,5 @@ export function useShareAccess(shareId: string | undefined): { state: ShareAcces
     return () => { stopped = true; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
   }, [state, shareId]);
 
-  return { state, ask, error, code };
+  return { state, ask, error, code, opensAt };
 }

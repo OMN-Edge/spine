@@ -1,6 +1,7 @@
+import KeptFiles from '../components/KeptFiles';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { api, type ModelWaiting, type UploadDocument, type UploadSummary } from '../api';
+import { api, type ImportReport, type ModelWaiting, type UploadDocument, type UploadSummary } from '../api';
 import SpineLog, { type VertebraState } from '../components/SpineLog';
 import { failureKind } from 'spine-core/failure-kind';
 import { documentTitle, pageRef } from '../titles';
@@ -15,6 +16,7 @@ import { msg, useI18n } from '../i18n';
 import { useListTitles } from '../useListTitles';
 import { useFormat } from '../format';
 import type { I18n } from '../i18n';
+import ImportReports, { zipRefusal } from '../components/ImportReports';
 import { useAuth } from '../auth';
 import GuideTip from '../components/GuideTip';
 import { requestUpgrade, useBilling } from '../billing';
@@ -31,6 +33,11 @@ export interface UploadResult {
   existing_id?: string;
   /** Said once for a zip: what it turned out to be and what became of its files. */
   zip?: ZipSummary;
+  /** A zip refused as a whole: the report the Upload page shows of it until it is ticked (`/api/imports`). */
+  report?: string;
+  /** An export of another person's records (`export_other_person`): whose it is, and whose records are open. */
+  person?: string;
+  here?: string;
 }
 
 interface ZipSummary {
@@ -40,6 +47,10 @@ interface ZipSummary {
   accepted?: number;
   duplicates: number;
   refused?: number;
+  /** The new documents are being looked at for links to those that were here, with the model. */
+  linking?: boolean;
+  /** The report the Upload page shows of it until it is ticked (`/api/imports`). */
+  report?: string;
 }
 
 /**
@@ -82,6 +93,8 @@ interface JobState {
   groupingConfirmed?: boolean;
   /** Its documents are being read, after which the grouping is confirmed (a one-page upload is read without asking). */
   reading?: boolean;
+  /** Its restore from an export failed and can be run again from what the export said of it, with no model ("Restore again"). */
+  restorable?: boolean;
   /** How many of its documents have been read, while they are being read. */
   readingProgress?: { read: number; documents: number } | null;
   /** It, or documents of it, wait for the reading service and are read by themselves later. */
@@ -108,6 +121,7 @@ export function fromHistory(upload: UploadSummary): JobState {
     // Drawn just after the grouping was confirmed, it is being read: not a question, and not asked again while the first poll is on its way.
     reading: !!upload.reading_now,
     readingProgress: upload.reading_progress ?? null,
+    restorable: !!upload.restorable,
   };
 }
 
@@ -152,6 +166,7 @@ const FAILURE_TEXT = {
   fair_use: msg('Reading is paused on this account. This file is kept. Write to us and we will look at it.'),
   service: msg('The reading service could not be reached. Try again in a moment.'),
   other: msg('This upload could not be read. Try again in a moment.'),
+  restore: msg('Nothing is lost: Spine kept what your export holds for this file, so it can be restored again without AI and without the ZIP.'),
 } as const;
 
 /** The pages of a document, or nothing for one of a single page, which "page 1" says nothing about. */
@@ -193,7 +208,7 @@ function stateText(job: JobState, { t }: I18n): string {
     case 'unread': return t('Could not be read');
     case 'read': return t('Read');
     case 'empty': return job.hiddenDocuments ? t('All documents hidden') : t('No documents found');
-    case 'failed': return t('Could not be read');
+    case 'failed': return job.restorable ? t('Could not be restored') : t('Could not be read');
     case 'duplicate': return t('Already in your archive');
   }
 }
@@ -237,7 +252,7 @@ export function UploadRow({ job, trial, anchor, onRetry, onReadAgain, onDeleted 
         </div>
       ) : state === 'failed' ? (
         <p role="status" className="mt-1 text-xs text-red-700">
-          <span className="font-medium">{stateText(job, i18n)}:</span> {t(FAILURE_TEXT[kind === 'allowance' && trial ? 'trial_allowance' : kind])}
+          <span className="font-medium">{stateText(job, i18n)}:</span> {t(FAILURE_TEXT[kind === 'allowance' && trial ? 'trial_allowance' : job.restorable && kind !== 'plan' ? 'restore' : kind])}
           {/* A plan that keeps no more pages, or whose reading is used up: the plan that gives more, and what it costs now, in one press. */}
           {(kind === 'plan' || kind === 'allowance') && <> <button type="button" onClick={() => requestUpgrade({ need: kind === 'plan' ? 'pages' : 'reading' })} className="font-medium underline">{t('See the plan that gives more')}</button></>}
         </p>
@@ -269,7 +284,7 @@ export function UploadRow({ job, trial, anchor, onRetry, onReadAgain, onDeleted 
 
       {state !== 'preparing' && (
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-          {state === 'failed' && <button type="button" onClick={onRetry} className="text-brand-600 hover:underline">{t('Try again')}</button>}
+          {state === 'failed' && <button type="button" onClick={onRetry} className="text-brand-600 hover:underline">{job.restorable ? t('Restore again') : t('Try again')}</button>}
           {listable && job.documents.length === 1 && documentIsReady(job.documents[0], job) && (
             <Link to={`/documents/${job.documents[0].id}`} className="text-brand-600 hover:underline">{t('View document')}</Link>
           )}
@@ -343,8 +358,20 @@ export default function Upload() {
   const [refused, setRefused] = useState<Array<{ name: string; reason: string }>>([]);
   // Files that were already in the archive: said in a line, not drawn as a card that goes away at the next load. A zip says it for its own files.
   const [skippedAsKnown, setSkippedAsKnown] = useState<Array<string | null>>([]);
-  // What each zip turned out to be.
-  const [zips, setZips] = useState<ZipSummary[]>([]);
+  // What each zip turned out to be and what became of its files, kept until the person ticks it (`/api/imports`): after a reload too, and on another device.
+  const [reports, setReports] = useState<ImportReport[]>([]);
+  const refreshReports = useCallback(() => { api.imports.unseen().then(r => setReports(r.reports)).catch(() => {}); }, []);
+  useEffect(() => { refreshReports(); }, [refreshReports]);
+  // A restore that ends after the zip was answered (or fails) changes its report: read again as each upload finishes.
+  const settled = jobs.filter(j => j.status === 'done' || j.status === 'error').length;
+  useEffect(() => { if (settled > 0) refreshReports(); }, [settled, refreshReports]);
+  // A tick that does not reach the records is undone on the box, so it can be ticked again.
+  const seenReport = useCallback(async (id: string) => {
+    await api.imports.seen(id);
+    setReports(prev => prev.filter(r => r.id !== id));
+  }, []);
+  // Exports of another person's records, kept as chosen so they can be added to the open records anyway, once the person says so.
+  const [otherPerson, setOtherPerson] = useState<Array<{ file: File; person: string; here: string }>>([]);
   // The rows of the last drop or zip, counted together in one block (batch.ts).
   const [batchKeys, setBatchKeys] = useState<string[]>([]);
   // Pictures are offered where something can read them: local OCR on this device (scanned pages), or the model where the operator has
@@ -371,7 +398,7 @@ export default function Upload() {
     const interval = setInterval(async () => {
       try {
         const s = await api.sourceFiles.status(fileId);
-        update(key, { status: s.status, progress: s.progress, step: s.step, error: s.error, documents: s.documents ?? [], ...(s.page_count ? { pages: s.page_count } : {}), ...(s.original_filename ? { name: s.original_filename } : {}), groupingConfirmed: s.grouping_confirmed ?? true, reading: !!s.reading, readingProgress: s.reading_progress ?? null, waiting: s.waiting ?? null });
+        update(key, { status: s.status, progress: s.progress, step: s.step, error: s.error, documents: s.documents ?? [], ...(s.page_count ? { pages: s.page_count } : {}), ...(s.original_filename ? { name: s.original_filename } : {}), groupingConfirmed: s.grouping_confirmed ?? true, reading: !!s.reading, readingProgress: s.reading_progress ?? null, waiting: s.waiting ?? null, restorable: !!s.restorable });
         // Followed until the documents have been read too, so a grouping confirmed by that is not left asking; and while it waits for the
         // reading service, so the row changes when that is over.
         const open = openWhenRead.current === fileId ? documentToOpen(s) : null;
@@ -387,7 +414,7 @@ export default function Upload() {
   const retry = useCallback(async (job: JobState) => {
     try {
       await api.sourceFiles.retry(job.fileId);
-      update(job.key, { status: 'processing', progress: 0, step: 'queued', error: undefined });
+      update(job.key, { status: 'processing', progress: 0, step: 'queued', error: undefined, restorable: false });
       pollStatus(job.key, job.fileId);
     } catch (err) {
       update(job.key, { error: err instanceof Error ? err.message : t('Could not try again') });
@@ -425,10 +452,10 @@ export default function Upload() {
 
   const handleResults = useCallback((results: UploadResult[], replace = true) => {
     const newJobs: JobState[] = [];
-    const refusals = results.filter(r => r.skipped && r.reason && REFUSAL_REASONS.includes(r.reason)).map(r => ({ name: r.filename || t('A file'), reason: r.reason! }));
-    const zipped = results.flatMap(r => (r.zip ? [r.zip] : []));
+    // A zip refused as a whole is said by its report, which stays until it is ticked.
+    const refusals = results.filter(r => r.skipped && !r.report && r.reason && REFUSAL_REASONS.includes(r.reason)).map(r => ({ name: r.filename || t('A file'), reason: r.reason! }));
     setRefused(prev => (replace ? refusals : [...prev, ...refusals]));
-    setZips(prev => (replace ? zipped : [...prev, ...zipped]));
+    if (results.some(r => r.zip || r.report)) refreshReports();
     const { followed, known } = outcomeOf(results);
     setSkippedAsKnown(prev => (replace ? known : [...prev, ...known]));
 
@@ -444,7 +471,7 @@ export default function Upload() {
     const newest = newJobs[0];
     if (newest) requestAnimationFrame(() => document.getElementById(`upload-${newest.key}`)?.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
     countOwn();
-  }, [pollStatus, t, countOwn]);
+  }, [pollStatus, t, countOwn, refreshReports]);
 
   // Pictures are scanned first: the page found, its corners moved if need be, then saved as one document (pages/Scan.tsx); which ones is
   // scan/route.ts's to say. Whatever else was chosen goes as it always did. The demo has no scanning, so its pictures go as they are.
@@ -461,10 +488,30 @@ export default function Upload() {
         const kept = results.filter(r => 'id' in r && !!(r as { id?: string }).id).length;
         setChosen({ files: Math.max(kept, others.length === 1 ? 1 : 0), keeping: false });
         handleResults(results);
+        // Each refusal with the file it was, in the order they were sent: two exports made the same day have the same name.
+        const matched = new Set<File>();
+        setOtherPerson(results.flatMap(r => {
+          const file = r.reason === 'export_other_person' ? others.find(f => f.name === r.filename && !matched.has(f)) : undefined;
+          if (!file) return [];
+          matched.add(file);
+          return [{ file, person: r.person ?? '', here: r.here ?? '' }];
+        }));
       } catch (err) { setChosen({ files: 0, keeping: false }); throw err; }
     }
     if (photoFiles.length > 0) navigate('/scan', { state: { files: photoFiles } });
   }, [demo, handleResults, navigate]);
+
+  // The person said the export is to go into the records open now: it is sent again, saying so.
+  const addAnyway = useCallback(async (asked: { file: File; person: string; here: string }) => {
+    setOtherPerson(prev => prev.filter(o => o !== asked));
+    setChosen({ files: 1, keeping: true });
+    try {
+      handleResults((await api.sourceFiles.upload([asked.file], { import_anyway: '1' })) as UploadResult[], false);
+    } catch {
+      // Not sent: the question stays, so it can be pressed again.
+      setOtherPerson(prev => [...prev, asked]);
+    } finally { setChosen({ files: 1, keeping: false }); }
+  }, [handleResults]);
 
   const onDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -538,14 +585,15 @@ export default function Upload() {
 
       </>)}
 
-      {zips.length > 0 && (
-        <div role="status" className="mt-4 bg-brand-50 border border-brand-200 rounded-lg p-3 text-sm text-brand-900 space-y-1">
-          {zips.map((z, i) => (
-            <p key={i}>
-              {z.kind === 'spine'
-                ? t('{name} is a Spine export: {restored} restored, {duplicates} already in your archive.', { name: z.filename ?? 'ZIP', restored: z.restored ?? 0, duplicates: z.duplicates })
-                : t('{name}: {accepted} added, {duplicates} already in your archive, {refused} skipped.', { name: z.filename ?? 'ZIP', accepted: z.accepted ?? 0, duplicates: z.duplicates, refused: z.refused ?? 0 })}
-            </p>
+      <ImportReports reports={reports} onSeen={seenReport} />
+
+      {otherPerson.length > 0 && (
+        <div role="alert" className="mt-4 bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-900 space-y-2">
+          {otherPerson.map((o, i) => (
+            <div key={`${i}-${o.file.name}`}>
+              <p>{t('{name} is an export of {person}’s records, and the records open now are {here}’s. Nothing was added.', { name: o.file.name, person: o.person, here: o.here })}</p>
+              <button type="button" onClick={() => void addAnyway(o)} className="mt-1 text-amber-900 underline">{t('Add it to {here}’s records anyway', { here: o.here })}</button>
+            </div>
           ))}
         </div>
       )}
@@ -570,21 +618,14 @@ export default function Upload() {
                 ? t('Too many photos for one document: choose fewer, or add them as separate documents.')
                 : r.reason === 'too_large'
                 ? t('{name} was not added: it is too large.', { name: r.name })
-                : r.reason === 'zip_unreadable'
-                ? t('{name} could not be opened as a ZIP.', { name: r.name })
-                : r.reason === 'zip_empty'
-                ? t('{name} has no files to add.', { name: r.name })
-                : r.reason === 'export_invalid'
-                ? t('{name} looks like a Spine export, but its contents are not valid.', { name: r.name })
-                : r.reason === 'export_version'
-                ? t('{name} was made by a newer version of Spine, which this one cannot read.', { name: r.name })
-                : r.reason === 'export_file_missing'
+                : zipRefusal(t, r.name, r.reason)
+                ?? (r.reason === 'export_file_missing'
                 ? t('{name}: a file the export lists is missing from the ZIP.', { name: r.name })
                 : r.reason === 'photo_needs_ai'
                 ? t('{name} was not added: reading photos is not available here yet. You can upload a PDF.', { name: r.name })
                 : photos?.enabled
                   ? t('{name} was not added: it is not a PDF, a photo, a Word document or a text file.', { name: r.name })
-                  : t('{name} was not added: it is not a PDF, a Word document or a text file.', { name: r.name })}
+                  : t('{name} was not added: it is not a PDF, a Word document or a text file.', { name: r.name }))}
             </p>
           ))}
         </div>
@@ -616,6 +657,7 @@ export default function Upload() {
           </div>
         );
       })()}
+      <KeptFiles />
       {jobs.length > 0 && (
         <div className="mt-8">
           <SpineLog

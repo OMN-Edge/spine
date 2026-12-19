@@ -6,7 +6,7 @@ import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
 import { refOf, type DocRef } from './proposals.js';
 import { suggestDuplicates } from '../doctors.js';
-import { openQuestions, testsIntroduced } from '../matching/index.js';
+import { arrivedAt, openQuestions, testsIntroduced } from '../matching/index.js';
 import { documentsOfUpload, pagesOf } from '../ingestion/upload-documents.js';
 
 /**
@@ -86,7 +86,7 @@ export async function announceUpload(userId: string, sourceFileId: string, stage
   const unreadExtras = {
     doctors_added: [] as string[], doctors_matched: 0, possible_duplicates: [] as Array<[string, string]>, tests_new: [] as string[], matches_open: 0,
   };
-  const extras = file.status === 'done' && waiting ? unreadExtras : file.status === 'done' ? await whatItFound(userId, sourceFileId, file.uploaded_at, docs, pages) : { doctors_added: [], doctors_matched: 0, possible_duplicates: [] as Array<[string, string]>, tests_new: [], matches_open: 0 };
+  const extras = file.status === 'done' && waiting ? unreadExtras : file.status === 'done' ? await whatItFound(userId, sourceFileId, arrivedAt(file), docs, pages) : { doctors_added: [], doctors_matched: 0, possible_duplicates: [] as Array<[string, string]>, tests_new: [], matches_open: 0 };
   const data: UploadNoticeData = {
     upload_id: sourceFileId,
     state: file.status === 'done' ? 'done' : 'failed',

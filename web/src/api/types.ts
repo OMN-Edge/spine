@@ -16,6 +16,11 @@ export type TranslationStop = 'plan' | 'allowance' | 'fair_use' | 'service';
 export interface Document extends Omit<CoreDocument, 'to_check' | 'needs_reading' | 'read_failure'> {
   /** Values read with low confidence and not yet confirmed or edited; 0 once the document is reviewed. */
   to_check?: number;
+  /** Who sent it, where a clinic's app did (GET /api/documents/:id). */
+  sent_by?: string | null;
+  /** A visit a clinic's app corrected: the versions this one replaced, and the one that replaced this (GET /api/documents/:id). */
+  earlier_versions?: Array<{ id: string; title: string | null; doc_date: string | null; provider?: string | null; doc_type?: string | null }>;
+  later_version?: { id: string; title: string | null; doc_date: string | null; provider?: string | null; doc_type?: string | null } | null;
   // populated by GET /api/documents/:id
   episode?: Pick<Episode, 'id' | 'title' | 'state' | 'first_date' | 'last_date' | 'provider' | 'kinds' | 'papers'> | null;
   fields?: ExtractedField[];
@@ -199,6 +204,8 @@ export interface UploadSummary {
   /** Its documents are being read now (the grouping was confirmed), and how far that is. */
   reading_now?: boolean;
   reading_progress?: { read: number; documents: number } | null;
+  /** A restore from an export that failed, which can be run again from what the export said of the file, with no model. */
+  restorable?: boolean;
 }
 
 /** The analysis of a mixed upload, while it runs (`regroup/jobs.ts`). */
@@ -504,6 +511,10 @@ export interface SharedDocument {
   document: {
     id: string; title: string | null; doc_date: string | null; provider: string | null; doc_type: string | null;
     ai_summary: string | null; user_notes: string | null; language: string | null; page_start: number; page_end: number;
+    /** `clinic`: the summary is a clinic's record's own words. */
+    summary_by?: 'clinic' | null;
+    /** Who sent it, where a clinic's app did. */
+    sent_by?: string | null;
   };
   fields: Array<{ id: string; label: string; value: string; group_no: number | null } & SharedPlace>;
   measurements: Array<{
@@ -677,7 +688,7 @@ export interface ArchivedInvoice {
 /** The admin checklist: each setup step done or not, and the issues present now (`count` is a number, a percentage or days, as the issue says). */
 export interface AdminChecklist {
   steps: Array<{ id: 'seller' | 'vat' | 'efactura' | 'catalog' | 'live_payments' | 'mail' | 'ai'; done: boolean; detail?: string | null; /** The service asked has not answered yet. */ checking?: boolean }>;
-  issues: Array<{ id: 'settings' | 'prices_differ' | 'model_prices' | 'invoices_stopped' | 'efactura_rejected' | 'efactura_expiring' | 'withdrawals' | 'approvals' | 'vat_ceiling' | 'eu_threshold' | 'ai_above_alert' | 'ai_budget' | 'check_failed'; count?: number; detail?: string | null }>;
+  issues: Array<{ id: 'settings' | 'prices_differ' | 'model_prices' | 'invoices_stopped' | 'efactura_rejected' | 'efactura_expiring' | 'withdrawals' | 'approvals' | 'apps_waiting' | 'practices_waiting' | 'vat_ceiling' | 'eu_threshold' | 'ai_above_alert' | 'ai_budget' | 'check_failed'; count?: number; detail?: string | null }>;
   can_act: boolean;
 }
 
@@ -748,4 +759,24 @@ export interface CatalogView {
     id: string; name: string; description: string | null; on_sale: boolean; in_step: boolean; periods: Array<'month' | 'year' | 'once'>;
     prices: Array<{ period: 'month' | 'year' | 'once'; currency: string; amount_minor: number; version: number; sent: boolean; earlier: Array<{ version: number; amount_minor: number }> }>;
   }>;
+}
+
+/** What became of one file of a zip, or of one of its documents (`spine-core` store/types/records.ts, ImportItem). */
+export interface ImportItem {
+  file: string | null;
+  outcome: 'restored' | 'added' | 'unread' | 'already' | 'set_aside' | 'repeated' | 'skipped' | 'failed';
+  reason?: string | null;
+  documents?: number;
+  document?: string | null;
+  also?: string | null;
+}
+
+/** What an uploaded zip turned out to be and what became of its files, shown until the person ticks it as seen. */
+export interface ImportReport {
+  id: string;
+  filename: string | null;
+  kind: 'spine' | 'plain' | 'refused';
+  summary: { restored?: number; accepted?: number; duplicates?: number; refused?: number; failed?: number; linking?: boolean; reason?: string };
+  items: ImportItem[];
+  created_at: string;
 }
