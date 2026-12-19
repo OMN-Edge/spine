@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 1.2.0
+
 ### For whoever runs an instance
 
 - A clinic app outlives the account that registered it. Deleting that account used to delete the app, and with it every clinic run through it became unreachable; now the app stays, keeps working for its clinics and patients, and waits until the support job gives it to another account: Support › Clinic apps, "Give it to an account", or `npm run cli -- give-app <client_id> <email>`. The database is changed by itself at the first start (`clinic_apps.user_id` may be empty; on SQLite the table is made again with its rows).
@@ -36,6 +38,7 @@ These change what an app sends; [@omn-edge/spine-client](https://github.com/OMN-
 ### Security and privacy
 
 - `GET /api/practice/asks/:share`, which tells a doctor reading a link whether its patient is connected with them, answers at most sixty times a minute from one address.
+- Reviewed before release: each change was read by a code review; the drop box's certificate and the deposit's secret by a security review too, which found a way round the pin through a clinic's inbox (closed: an app's inbox is never pinned on first use, and the browser remembers its pin), and a final review of the whole found three places where the pieces met (links to a practice declined as a fraud kept open, a drop box left trusted after an app's new keys, this changelog missing what apps must change), fixed here with a test each. A browser check now drives the doctor's side end to end (`check:doctors`).
 
 ## 1.1.0
 
