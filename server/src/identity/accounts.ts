@@ -4,7 +4,7 @@ import { objects } from '../objects/index.js';
 import { removeShare } from '../shared-files.js';
 import { removeCertificateOf } from '../practices/certificates.js';
 import { handOverClinicsOf } from '../backbone/erase.js';
-import { discardStudiesOfAppsOf, discardStudiesOfUser } from '../inbox-studies.js';
+import { discardStudiesOfUser } from '../inbox-studies.js';
 import { noteAccountGone, noteInboxesWiped } from '../apps/events.js';
 import fs from 'fs';
 import path from 'path';
@@ -206,9 +206,9 @@ export async function deleteAccount(userId: string): Promise<DeletedAccount> {
   await removeCertificateOf(userId);
   // A clinic the account owns on the backbone passes to its next member, or goes when nobody else is in it.
   await handOverClinicsOf(userId);
-  // What clinics were sending the account, and what waits for it, and what waits in the inboxes of the apps it registered: the bytes go with the rows.
+  // What clinics were sending the account, and what waits for it: the bytes go with the rows. The apps it registered stay, with what waits in their
+  // inboxes for other people, until the support job gives them to another account (docs/integrations.md, "When its developer's account is deleted").
   await discardStudiesOfUser(userId);
-  await discardStudiesOfAppsOf(userId);
   // Each clinic app it allowed learns it is gone, from its feed, by the identifier it knew; nothing else of the account is kept for it.
   await noteAccountGone(userId);
   await getAccountsStore().users.delete(userId);

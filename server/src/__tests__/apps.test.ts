@@ -1,8 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob } from './helpers/seed.js';
+import { deleteAccount } from '../identity/index.js';
+import { resetMailer, type MailMessage } from '../mail/index.js';
+import { runCli } from '../cli.js';
 
 /**
  * "Sign in with Spine" through the composed app, played from a clinic app's side as docs/integrations.md tells it (SECURITY.md M-61): an app is
@@ -203,5 +206,86 @@ describe('Sign in with Spine', () => {
     expect((await getAccountsStore().inboxes.list(sofiaId)).find(i => i.id === inbox(900).id)?.state).toBe('ended');
     expect((await call('GET', '/api/oauth/userinfo', null, undefined, { authorization: `Bearer ${tokens.access_token}` })).statusCode).toBe(401);
     expect((await call('GET', `/api/oauth/apps/${appId}?redirect_uri=${encodeURIComponent(BACK)}`, null)).statusCode).toBe(404);
+  });
+});
+
+/**
+ * A clinic app outlives the account that registered it (docs/integrations.md, "When its developer's account is deleted"): the account goes, the app
+ * keeps signing its people in with the keys its server holds, nobody can change it, and the support job gives it to another account, on the admin
+ * page or the command line, which is told by mail and changes it from then on. Every address and name is invented.
+ */
+describe('a clinic app whose developer’s account is deleted', () => {
+  let app: Awaited<ReturnType<typeof buildTestApp>>;
+  let dev: string, ana: string, desk: string, mkt: string, next: string;
+  let appId = '';
+  let secret = '';
+  const sent: MailMessage[] = [];
+  const lines: string[] = [];
+  const io = { out: (l: string) => lines.push(l), err: (l: string) => lines.push(l), readPassword: async () => '' };
+  beforeAll(async () => {
+    resetMailer({ enabled: true, async send(message) { sent.push(message); } });
+    app = await buildTestApp({ admin: { admins: () => new Set(), secondStep: false } });
+    for (const e of ['dev-gone@example.com', 'ana-gone@example.com', 'desk-gone@example.com', 'mkt-gone@example.com', 'next-gone@example.com', 'later-gone@example.com']) await createTestUser(e);
+    await giveJob('desk-gone@example.com', { support: true }, false);
+    await giveJob('mkt-gone@example.com', { marketing: 'change' }, false);
+    [dev, ana, desk, mkt, next] = await Promise.all(['dev-gone@example.com', 'ana-gone@example.com', 'desk-gone@example.com', 'mkt-gone@example.com', 'next-gone@example.com'].map(e => loginAs(app, e)));
+    const made = (await call('POST', '/api/clinic-apps', dev, { name: 'Clinica Rămasă', contact: 'dev@example.com', redirect_uris: [BACK], sign_key: b64(32), box_key: b64(32), confidential: true })).json();
+    appId = made.app.id;
+    secret = made.client_secret;
+    expect((await call('POST', `/api/admin/clinic-apps/${appId}/decision`, desk, { decision: 'open' })).statusCode).toBe(200);
+  });
+  afterAll(async () => { await app.close(); resetMailer(null); });
+  const call = (method: 'GET' | 'POST' | 'PUT', url: string, cookie: string | null, payload?: unknown) =>
+    app.inject({ method, url, headers: cookie ? { cookie } : {}, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+  let n = 0;
+  /** Ana allows the app and it exchanges the code with its secret: what its server does at every sign-in. */
+  const signIn = async () => {
+    const version = (await call('GET', `/api/oauth/apps/${appId}?redirect_uri=${encodeURIComponent(BACK)}`, ana)).json().app?.version ?? 0;
+    const inbox = { id: `inbox-gone-${String(n++).padStart(10, '0')}`, profile_id: 'profile-1', public_key: b64(32), sealed_private_key: b64(60), token_hash: createHash('sha256').update(`g${n}`).digest('hex'), clinic_pin: b64(80) };
+    const consent = await call('POST', '/api/oauth/consent', ana, { version, client_id: appId, redirect_uri: BACK, scope: ['openid', 'visits'], code_challenge: challenge, code_challenge_method: 'S256', sealed: b64(100), inbox });
+    const code = new URL(consent.json().redirect).searchParams.get('code')!;
+    return app.inject({ method: 'POST', url: '/api/oauth/token', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: appId, redirect_uri: BACK, code_verifier: verifier, client_secret: secret }).toString() });
+  };
+
+  it('keeps the app working, with what people allowed it, and lets nobody change it', async () => {
+    expect((await signIn()).statusCode).toBe(200);
+    const devId = (await getAccountsStore().users.findByEmail('dev-gone@example.com'))!.id;
+    const anaId = (await getAccountsStore().users.findByEmail('ana-gone@example.com'))!.id;
+    await deleteAccount(devId);
+    expect(await getAccountsStore().apps.byId(appId)).toMatchObject({ user_id: null, state: 'open' });
+    expect((await getAccountsStore().apps.grantOf(anaId, appId))?.state).toBe('open');
+    expect((await getAccountsStore().inboxes.list(anaId)).filter(i => i.state === 'open').map(i => i.app_id)).toEqual([appId]);
+    expect((await signIn()).statusCode).toBe(200);
+    expect((await call('GET', '/api/admin/clinic-apps', desk)).json().apps).toEqual([expect.objectContaining({ id: appId, owner_email: null, needs_developer: true })]);
+    expect((await call('GET', '/api/clinic-apps', next)).json().apps).toEqual([]);
+    expect((await call('PUT', `/api/clinic-apps/${appId}`, next, { name: 'Taken', redirect_uris: [BACK] })).statusCode).toBe(404);
+  });
+
+  it('is given by the support job to an account with a confirmed address, which is told and changes it from then on', async () => {
+    expect((await call('POST', `/api/admin/clinic-apps/${appId}/developer`, mkt, { email: 'next-gone@example.com' })).statusCode).toBe(403);
+    expect((await call('POST', `/api/admin/clinic-apps/${appId}/developer`, desk, { email: 'nobody-gone@example.com' })).json()).toMatchObject({ code: 'no_account' });
+    await getAccountsStore().users.create({ id: 'unconfirmed-gone', email: 'unconfirmed-gone@example.com', passwordHash: 'x', createdAt: new Date().toISOString(), verifiedAt: null });
+    expect((await call('POST', `/api/admin/clinic-apps/${appId}/developer`, desk, { email: 'unconfirmed-gone@example.com' })).json()).toMatchObject({ code: 'no_account' });
+    sent.length = 0;
+    expect((await call('POST', `/api/admin/clinic-apps/${appId}/developer`, desk, { email: 'Next-Gone@example.com' })).statusCode).toBe(200);
+    await vi.waitFor(() => expect(sent.map(m => m.to)).toEqual(['next-gone@example.com']));
+    expect(sent[0].text).toContain('Clinica Rămasă');
+    expect((await call('POST', `/api/admin/clinic-apps/${appId}/developer`, desk, { email: 'later-gone@example.com' })).json()).toMatchObject({ code: 'has_developer' });
+    expect((await call('GET', '/api/clinic-apps', next)).json().apps).toEqual([expect.objectContaining({ id: appId, name: 'Clinica Rămasă' })]);
+    expect((await call('PUT', `/api/clinic-apps/${appId}`, next, { name: 'Clinica Rămasă Nord', redirect_uris: [BACK] })).statusCode).toBe(200);
+    expect((await call('GET', '/api/admin/clinic-apps', desk)).json().apps).toEqual([expect.objectContaining({ id: appId, owner_email: 'next-gone@example.com', needs_developer: false })]);
+  });
+
+  it('is given from the command line too, once its developer’s account is gone again', async () => {
+    await deleteAccount((await getAccountsStore().users.findByEmail('next-gone@example.com'))!.id);
+    lines.length = 0;
+    expect(await runCli(['give-app', 'not-an-id', 'later-gone@example.com'], io)).toBe(2);
+    expect(await runCli(['give-app', appId, 'nobody-gone@example.com'], io)).toBe(1);
+    expect(await runCli(['give-app', appId, 'later-gone@example.com'], io)).toBe(0);
+    expect(await runCli(['give-app', appId, 'later-gone@example.com'], io)).toBe(1);
+    expect(lines.join('\n')).toContain(`gave ${appId} to later-gone@example.com`);
+    const laterId = (await getAccountsStore().users.findByEmail('later-gone@example.com'))!.id;
+    expect((await getAccountsStore().apps.mine(laterId)).map(a => a.id)).toEqual([appId]);
   });
 });

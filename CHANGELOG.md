@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+### For whoever runs an instance
+
+- A clinic app outlives the account that registered it. Deleting that account used to delete the app, and with it every clinic run through it became unreachable; now the app stays, keeps working for its clinics and patients, and waits until the support job gives it to another account: Support › Clinic apps, "Give it to an account", or `npm run cli -- give-app <client_id> <email>`. The database is changed by itself at the first start (`clinic_apps.user_id` may be empty; on SQLite the table is made again with its rows).
+- `SPINE_INBOX_STUDY_MB` is now the one limit on the size of a single large scan a clinic's app sends: the patient's device no longer stops at 2 GiB of its own. The totals (`SPINE_INBOX_STUDY_ACCOUNT_MB`, `SPINE_INBOX_STUDY_APP_MB`) and the patient's storage still apply.
+- **Everyone is asked to agree again** at their next sign-in: the privacy notice says what deleting the account of a clinic app's developer keeps (`HEALTH_CONSENT_VERSION` is 2026-12-20).
+
 ## 1.1.0
 
 ### For whoever runs an instance

@@ -231,6 +231,10 @@ const ro: Record<string, string> = {
   "Something arrived in your Spine": "A sosit ceva în Spine",
   "A clinic’s software you connected sent something to your Spine. It is sealed, and your device takes it in the next time you open Spine.": "Programul unei clinici pe care l-ai conectat a trimis ceva în Spine. E sigilat, iar dispozitivul tău îl preia data viitoare când deschizi Spine.",
   "Open Spine": "Deschide Spine",
+  'A clinic app was given to you': 'Ți-a fost dată o aplicație de clinică',
+  'A person at Spine gave you the clinic app “{name}”, whose developer’s account was deleted. You can now change its name, contact, addresses, keys and secret from your Clinic apps page.': 'O persoană de la Spine ți-a dat aplicația de clinică „{name}”, al cărei dezvoltator și-a șters contul. De acum îi poți schimba numele, contactul, adresele, cheile și secretul din pagina Aplicații de clinică.',
+  'Spine keeps only the public halves of its keys: the private keys and the secret are on the app’s server. If you do not have them, replace the keys and the secret from that page; everyone who allowed the app signs in to it again after new keys.': 'Spine păstrează doar jumătățile publice ale cheilor ei: cheile private și secretul sunt pe serverul aplicației. Dacă nu le ai, înlocuiește cheile și secretul din acea pagină; după chei noi, toți cei care au permis aplicația se conectează din nou la ea.',
+  'Open Clinic apps': 'Deschide Aplicații de clinică',
 };
 
 const fr: Record<string, string> = {
@@ -465,6 +469,10 @@ const fr: Record<string, string> = {
   "Something arrived in your Spine": "Quelque chose est arrivé dans votre Spine",
   "A clinic’s software you connected sent something to your Spine. It is sealed, and your device takes it in the next time you open Spine.": "Le logiciel d’une clinique que vous avez connecté a envoyé quelque chose à votre Spine. C’est scellé, et votre appareil le récupère la prochaine fois que vous ouvrez Spine.",
   "Open Spine": "Ouvrir Spine",
+  'A clinic app was given to you': 'Une app de clinique vous a été confiée',
+  'A person at Spine gave you the clinic app “{name}”, whose developer’s account was deleted. You can now change its name, contact, addresses, keys and secret from your Clinic apps page.': 'Une personne de Spine vous a confié l’app de clinique « {name} », dont le compte du développeur a été supprimé. Vous pouvez désormais changer son nom, son contact, ses adresses, ses clés et son secret depuis votre page Applications de clinique.',
+  'Spine keeps only the public halves of its keys: the private keys and the secret are on the app’s server. If you do not have them, replace the keys and the secret from that page; everyone who allowed the app signs in to it again after new keys.': 'Spine ne garde que les moitiés publiques de ses clés : les clés privées et le secret sont sur le serveur de l’app. Si vous ne les avez pas, remplacez les clés et le secret depuis cette page ; après de nouvelles clés, chaque personne qui a autorisé l’app s’y connecte de nouveau.',
+  'Open Clinic apps': 'Ouvrir Applications de clinique',
 };
 
 const de: Record<string, string> = {
@@ -699,6 +707,10 @@ const de: Record<string, string> = {
   "Something arrived in your Spine": "Etwas ist in Ihrem Spine angekommen",
   "A clinic’s software you connected sent something to your Spine. It is sealed, and your device takes it in the next time you open Spine.": "Die Software einer Klinik, die Sie verbunden haben, hat etwas an Ihr Spine gesendet. Es ist versiegelt, und Ihr Gerät nimmt es beim nächsten Öffnen von Spine auf.",
   "Open Spine": "Spine öffnen",
+  'A clinic app was given to you': 'Ihnen wurde eine Klinik-App übergeben',
+  'A person at Spine gave you the clinic app “{name}”, whose developer’s account was deleted. You can now change its name, contact, addresses, keys and secret from your Clinic apps page.': 'Eine Person bei Spine hat Ihnen die Klinik-App „{name}“ übergeben, deren Entwicklerkonto gelöscht wurde. Sie können jetzt ihren Namen, Kontakt, ihre Adressen, Schlüssel und ihr Geheimnis auf Ihrer Seite Klinik-Apps ändern.',
+  'Spine keeps only the public halves of its keys: the private keys and the secret are on the app’s server. If you do not have them, replace the keys and the secret from that page; everyone who allowed the app signs in to it again after new keys.': 'Spine bewahrt nur die öffentlichen Hälften ihrer Schlüssel auf: Die privaten Schlüssel und das Geheimnis liegen auf dem Server der App. Wenn Sie sie nicht haben, ersetzen Sie Schlüssel und Geheimnis auf dieser Seite; nach neuen Schlüsseln melden sich alle, die die App erlaubt haben, erneut bei ihr an.',
+  'Open Clinic apps': 'Klinik-Apps öffnen',
 };
 
 export const DICTIONARIES = { ro, fr, de } as const;

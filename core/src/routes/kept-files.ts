@@ -66,10 +66,9 @@ export async function keptFileRoutes(app: HttpApp) {
     const { id, name, type, size, sent_by: sentBy, sent_at: sentAt, offer } = req.body ?? {};
     if (typeof id !== 'string' || !ID.test(id) || typeof name !== 'string' || !safeName(name) || typeof size !== 'number' || !Number.isSafeInteger(size) || size < 1 || size > MAX_KEPT_BYTES
       || typeof sentAt !== 'string' || Number.isNaN(Date.parse(sentAt))) {
-      return reply.status(400).send({ error: 'an id, a name, a size of at least one byte and at most 2 GiB, and when it was sent', code: 'invalid' });
+      return reply.status(400).send({ error: `an id, a name, a size of at least one byte and at most ${MAX_PIECES} pieces of ${PIECE_BYTES} bytes, and when it was sent`, code: 'invalid' });
     }
     const pieces = Math.ceil(size / PIECE_BYTES);
-    if (pieces > MAX_PIECES) return reply.status(400).send({ error: 'too large', code: 'invalid' });
     // Offered: what the visit said of it is kept (sealed in the vault with the rest), so the person can take it in or decline it later, after the visit is gone.
     const kept = offer === undefined ? null : offerOf(offer, size);
     if (offer !== undefined && !kept) return reply.status(400).send({ error: 'the offer: the inbox and the study, the key and the hash, how many chunks and the sealed size', code: 'invalid' });

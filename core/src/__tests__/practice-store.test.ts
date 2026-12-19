@@ -197,7 +197,7 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.practices.certificateHeld('certificates/c1')).toBe(false);
     });
 
-    it('keeps a clinic app for a person to look at, what people allow it, and codes that are taken once', async () => {
+    it('keeps a clinic app for a person to look at, what people allow it, codes that are taken once, and the app when its developer’s account goes', async () => {
       const app = { name: 'Clinica Exemplu', contact: 'dev@example.com', redirect_uris: ['https://app.example.com/back'], sign_key: 'sk', box_key: 'bk' };
       await store.apps.register('radu', { ...app, id: 'app-1', secret_hash: null }, T(1));
       expect(await store.apps.byId('app-1')).toMatchObject({ state: 'review', redirect_uris: ['https://app.example.com/back'], user_id: 'radu' });
@@ -231,16 +231,25 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.apps.endGrant('radu', 'g1', T(9))).toBeNull();
       expect(await store.apps.endGrant('sofia', 'g1', T(9))).toMatchObject({ inbox_id: 'in-2' });
       expect((await store.apps.grantOf('sofia', 'app-1'))?.state).toBe('ended');
-      // The account that registered it goes, and the app with it, with every grant, code and inbox made for it.
+      // The account that registered it goes, and the app stays, with what people allowed it and the inboxes made for it: it waits for a new developer,
+      // and nobody can change it meanwhile. The key file sealed under the gone account's key goes, since nobody else could open it.
       await store.inboxes.create('sofia', { id: 'in-3', label: 'Clinica', profile_id: 'p1', public_key: 'k', sealed_private_key: 's', token_hash: 'th-3', created_at: T(9), app_id: 'app-1' });
       await store.apps.allow('sofia', { id: 'g3', app_id: 'app-1', scopes: ['openid'], profile_id: null, inbox_id: 'in-3' }, T(10));
+      expect(await store.apps.keepSealedKeys('radu', 'app-1', 'sealed-again', T(10))).toBe(true);
       await store.users.delete('radu');
-      expect(await store.apps.byId('app-1')).toBeNull();
-      expect(await store.apps.grants('sofia')).toEqual([]);
-      expect((await store.inboxes.list('sofia')).find(i => i.id === 'in-3')?.state).toBe('ended');
+      expect(await store.apps.byId('app-1')).toMatchObject({ user_id: null, state: 'open', sign_key: 'sk2', has_sealed_keys: false });
+      expect(await store.apps.grantOf('sofia', 'app-1')).toMatchObject({ id: 'g1', state: 'open', inbox_id: 'in-3' });
+      expect((await store.inboxes.list('sofia')).find(i => i.id === 'in-3')?.state).toBe('open');
+      expect(await store.apps.change('radu', 'app-1', { ...app, name: 'Taken' }, T(11))).toBe(false);
+      // The support job gives it to another account, once: that account changes it from then on.
+      expect(await store.apps.give('app-1', 'ioana', T(11))).toBe(true);
+      expect(await store.apps.give('app-1', 'staff', T(11))).toBe(false);
+      expect((await store.apps.mine('ioana')).map(a => a.id)).toEqual(['app-1']);
+      expect(await store.apps.change('ioana', 'app-1', { ...app, name: 'Clinica Exemplu Sud' }, T(12))).toBe(true);
+      expect(await store.apps.give('no-such-app', 'ioana', T(12))).toBe(false);
     });
 
-    it('counts what an app used, month by month, each person once a month, and forgets it with the app', async () => {
+    it('counts what an app used, month by month, each person once a month, and keeps it when its developer’s account goes', async () => {
       const app = { name: 'Clinica Exemplu', contact: '', redirect_uris: ['https://app.example.com/back'], sign_key: 'sk', box_key: 'bk' };
       await store.apps.register('radu', { ...app, id: 'app-1', secret_hash: null }, T(1));
       await store.apps.decide('app-1', 'open', null, 'staff', T(2));
@@ -263,11 +272,11 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.apps.prunePeople('2027-01')).toBe(1);
       expect(await store.apps.countPerson('app-1', '2026-12', 'g1')).toBe(true);
       expect(await store.apps.standing('app-1', '2026-12-01T00:00:00.000Z')).toEqual({ connected: 1, clinics: 0, stored_bytes: 0, patients: 0, treated: 0 });
-      // The person's account goes: what counted them this month goes with it, the counts stay. The app's account goes: the counts go with the app.
+      // The person's account goes: what counted them this month goes with it, the counts stay. The app's developer's account goes: the app stays, with its counts.
       await store.users.delete('sofia');
       expect(await store.apps.countPerson('app-1', '2026-12', 'g1')).toBe(true);
       await store.users.delete('radu');
-      expect(await store.apps.usage('app-1', '2026-01')).toEqual([]);
+      expect((await store.apps.usage('app-1', '2026-01')).map(m => m.month)).toEqual(['2026-12', '2026-11']);
     });
 
     it('takes both sides away when either account is deleted', async () => {

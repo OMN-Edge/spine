@@ -190,10 +190,12 @@ CREATE TABLE IF NOT EXISTS clinic_replies (
 CREATE INDEX IF NOT EXISTS idx_clinic_replies_inbox ON clinic_replies(inbox_id);
 
 -- A clinic's app registered with Spine (docs/integrations.md): its name, the addresses it may send a person back to, its signing and box keys, and
--- a person's review (support). user_id is the account that registered it. Its id is the client_id of "Sign in with Spine".
+-- a person's review (support). user_id is the account that registered it, or the one the support job gave it to; empty while it waits for a new developer,
+-- its developer's account having been deleted: it keeps working for its clinics and patients, and nobody can change it until it is given to another.
+-- Its id is the client_id of "Sign in with Spine".
 CREATE TABLE IF NOT EXISTS clinic_apps (
   id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES users(id),
+  user_id TEXT REFERENCES users(id),
   name TEXT NOT NULL,
   contact TEXT NOT NULL DEFAULT '',
   redirect_uris TEXT NOT NULL DEFAULT '[]',
@@ -317,17 +319,15 @@ export const PRACTICE_ERASE = [
   'DELETE FROM backbone_care WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
   'DELETE FROM backbone_asks WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
   'DELETE FROM backbone_members WHERE user_id = $1',
-  // The apps the account registered go, with every code and grant of theirs, and every inbox made for them stops taking anything.
-  "UPDATE clinic_inboxes SET state = 'ended' WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)",
-  'DELETE FROM oauth_codes WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
-  'DELETE FROM app_usage_people WHERE grant_id IN (SELECT id FROM app_grants WHERE user_id = $1) OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
-  'DELETE FROM app_usage WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
-  // The account's own log of what apps did, and every row of the apps it registered (the "ended" rows kept without an account for others' apps stay).
-  'DELETE FROM app_events WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
-  'DELETE FROM app_grants WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
-  // The drop-box sessions its apps' servers opened.
-  'DELETE FROM backbone_deposit_sessions WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
-  'DELETE FROM clinic_apps WHERE user_id = $1',
+  // The apps the account registered outlive it: each keeps its keys, grants, clinics, inboxes and counts, and waits for the support job to give it to another
+  // account (docs/integrations.md, "When its developer's account is deleted"). Only the account goes from it, with the key file sealed under that account's key,
+  // which nobody else could open.
+  'UPDATE clinic_apps SET user_id = NULL, sealed_keys = NULL WHERE user_id = $1',
+  // The account as a person: its codes, who it counted as for an app this month, its own log of what apps did (the "ended" rows kept without an account stay) and what it allowed.
+  'DELETE FROM oauth_codes WHERE user_id = $1',
+  'DELETE FROM app_usage_people WHERE grant_id IN (SELECT id FROM app_grants WHERE user_id = $1)',
+  'DELETE FROM app_events WHERE user_id = $1',
+  'DELETE FROM app_grants WHERE user_id = $1',
   'DELETE FROM inbox_studies WHERE user_id = $1',
   'DELETE FROM clinic_replies WHERE user_id = $1',
   'DELETE FROM clinic_deliveries WHERE user_id = $1',

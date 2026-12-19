@@ -3,6 +3,8 @@ import { createAccountKeys } from './keys';
 import { sodium, toB64, fromB64 } from './sodium';
 import { fileOf, newInbox, openDelivery, openInboxKey, pinAppKey, recordFile, sealReply, sealToClinic, visitItems, CERTIFICATE_SKEW_MS, type Envelope, type InboxCode, type Signed } from './inbox';
 import { sealForApp } from './apps';
+import { chunksOf } from './study';
+import { MAX_KEPT_BYTES } from 'spine-core/kept-files';
 
 /**
  * SECURITY.md M-60, M-61 and docs/integrations.md: a clinic's app, played here from the guide alone, opens what the person's device sealed to it when
@@ -194,7 +196,11 @@ describe('a clinic’s inbox', () => {
     const send = (studies: unknown) => clinic.send(inbox.code, { kind: 'visit', visit: { date: '2026-12-09', title: 'Control', files: [], studies } as never });
     const open = (body: string) => openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: null }, key, body);
     expect(await open(send([study]))).toMatchObject({ ok: true, envelope: { visit: { studies: [study] } } });
-    for (const bad of [{ ...study, inbox: 'inbox-of-another-0001' }, { ...study, inbox: undefined }, { ...study, chunks: 2 }, { ...study, key: 'short' }, { ...study, size: 0 }, { ...study, size: 3 * 1024 ** 3 }, { ...study, id: 'x' }, { ...study, name: '' }, 'not an object']) {
+    // How large a study may be is the server's setting, which refused a larger one before it was sent: one past 2 GiB is taken, up to what a kept file can be.
+    const large = { ...study, size: 3 * 1024 ** 3, chunks: chunksOf(3 * 1024 ** 3) };
+    expect(await open(send([large]))).toMatchObject({ ok: true, envelope: { visit: { studies: [large] } } });
+    const past = MAX_KEPT_BYTES + 1;
+    for (const bad of [{ ...study, inbox: 'inbox-of-another-0001' }, { ...study, inbox: undefined }, { ...study, chunks: 2 }, { ...study, key: 'short' }, { ...study, size: 0 }, { ...study, size: past, chunks: chunksOf(past) }, { ...study, id: 'x' }, { ...study, name: '' }, 'not an object']) {
       expect(await open(send([bad]))).toEqual({ ok: false, why: 'malformed' });
     }
     expect(await open(send(Array.from({ length: 6 }, () => study)))).toEqual({ ok: false, why: 'malformed' });

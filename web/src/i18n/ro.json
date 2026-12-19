@@ -3840,5 +3840,11 @@
  "Some of what you shared with {name} could not be ended. Check your connection and try again, or end it from Share.": "O parte din ce ai împărtășit cu {name} nu a putut fi încheiată. Verifică conexiunea și încearcă din nou, sau încheie-o din Împărtășește.",
  "The connection was not ended. Check your connection and try again.": "Conexiunea nu s-a încheiat. Verifică conexiunea și încearcă din nou.",
  "This practice is not open now. Answer again once it is.": "Acest cabinet nu e deschis acum. Răspunde din nou după ce se deschide.",
- "Your answer was sent. The request goes from this list once Spine has it marked as answered.": "Răspunsul tău s-a trimis. Cererea dispare din listă după ce Spine o marchează ca răspunsă."
+ "Your answer was sent. The request goes from this list once Spine has it marked as answered.": "Răspunsul tău s-a trimis. Cererea dispare din listă după ce Spine o marchează ca răspunsă.",
+ "No account of that address can take it: it must exist, with its address confirmed.": "Niciun cont cu această adresă nu o poate primi: trebuie să existe și să aibă adresa confirmată.",
+ "Nobody now: its developer’s account was deleted. It keeps working for its clinics and patients, and nobody can change it until you give it to an account.": "Nimeni acum: contul dezvoltatorului ei a fost șters. Continuă să funcționeze pentru clinicile și pacienții ei, și nimeni nu o poate schimba până nu o dai unui cont.",
+ "The address of the account to give it to": "Adresa contului căruia i-o dai",
+ "Give it": "Dă-o",
+ "Give it to an account": "Dă-o unui cont",
+ "Someone gave it to an account already.": "Cineva a dat-o deja unui cont."
 }

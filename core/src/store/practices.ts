@@ -329,7 +329,6 @@ export function inboxRepository(q: Query): InboxRepository {
     async studiesOfInbox(userId, inboxId) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE user_id = $1 AND inbox_id = $2 ORDER BY created_at, id`, [owner(userId), inboxId])).map(r => asStudy(r)!); },
     async studiesOfUser(userId) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE user_id = $1 ORDER BY created_at, id`, [userId])).map(r => asStudy(r)!); },
     async studiesOfApp(appId) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE inbox_id IN (SELECT id FROM clinic_inboxes WHERE app_id = $1)`, [appId])).map(r => asStudy(r)!); },
-    async studiesOfAppsOf(ownerId) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE inbox_id IN (SELECT id FROM clinic_inboxes WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1))`, [ownerId])).map(r => asStudy(r)!); },
     async expiredStudies(now, limit) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE expires_at < $1 ORDER BY expires_at LIMIT ${Math.max(1, Math.floor(limit))}`, [now])).map(r => asStudy(r)!); },
     async studyIds() { return (await many(q, 'SELECT id FROM inbox_studies', [])).map(r => String(r.id)); },
     async deliveriesPage(userId, inboxId, maxBytes) {
@@ -428,6 +427,9 @@ export function appRepository(q: Query): AppRepository {
     async decide(appId, state, note, reviewerId, now) {
       return (await changed(q, "UPDATE clinic_apps SET state = $2, review_note = $3, reviewed_by = $4, reviewed_at = $5, updated_at = $5 WHERE id = $1 AND state = 'review'",
         [appId, state, note, owner(reviewerId), now])) === 1;
+    },
+    async give(appId, userId, now) {
+      return (await changed(q, 'UPDATE clinic_apps SET user_id = $2, updated_at = $3 WHERE id = $1 AND user_id IS NULL', [appId, owner(userId), now])) === 1;
     },
     async close(appId, note, reviewerId, now) {
       // Open, or back in review after a change (it was open before, and what people allowed it is still there): either way everything it was allowed ends (S-152).
