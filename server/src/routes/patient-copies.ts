@@ -4,6 +4,7 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import type { BackboneClinic, BackboneCopy, BackboneFile, BackboneMember, BackboneRecord, BackboneRole, NewBackboneRecord } from 'spine-core/store/types.js';
 import { countUse } from '../apps/usage.js';
 import { recordKey } from '../backbone/erase.js';
+import { beforeOf, LIST_PAGE, nextOf } from '../backbone/paging.js';
 import { spaceFor } from '../disk-space.js';
 import { bodyHash, onlyOnce } from '../idempotency.js';
 import { objects } from '../objects/index.js';
@@ -192,8 +193,9 @@ export async function copyRoutes(app: FastifyInstance, c: CopyContext): Promise<
   app.get<{ Params: { copy: string }; Querystring: { before?: string } }>('/api/backbone/copies/:copy/versions', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
     const found = await readable(req, reply);
     if (!found) return reply;
-    const before = typeof req.query.before === 'string' && !Number.isNaN(Date.parse(req.query.before)) ? req.query.before : null;
-    return reply.send({ current: found.copy.version_id, versions: (await store().backbone.copyVersions(found.copy.id, before)).map(r => ({ id: r.id, size: r.size, created_at: r.created_at })) });
+    const before = beforeOf(req.query.before);
+    const versions = await store().backbone.copyVersions(found.copy.id, before);
+    return reply.send({ current: found.copy.version_id, versions: versions.map(r => ({ id: r.id, size: r.size, created_at: r.created_at })), next: nextOf(versions.map(r => ({ id: r.id, at: r.created_at })), LIST_PAGE) });
   });
 
   app.get<{ Params: { copy: string; version: string } }>('/api/backbone/copies/:copy/versions/:version', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {

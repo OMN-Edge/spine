@@ -108,7 +108,7 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.backbone.files('c1', { memberId: 'm-ana', allCare: true, now: T(5) }, 10, null)).toEqual([{ file_id: 'file-7', kind: 'shared', key_version: 0, stale: false, records: 1, state_id: null, updated_at: T(5) }, { file_id: 'file-8', kind: 'shared', key_version: 0, stale: false, records: 1, state_id: null, updated_at: T(5) }]);
       expect((await store.backbone.files('c1', { memberId: 'm-ana', allCare: true, now: T(5) }, 10, 'file-7')).map(f => f.file_id)).toEqual(['file-8']);
       expect((await store.backbone.records('c1', 'file-7', null)).map(r => r.id)).toEqual(['r1']);
-      expect(await store.backbone.records('c1', 'file-7', T(5))).toEqual([]);
+      expect(await store.backbone.records('c1', 'file-7', { at: T(5), id: '' })).toEqual([]);
       // Sizes past 2 GB, the default ceiling of 1 GB and more: BIGINT on Postgres.
       expect(await store.backbone.putRecord('c1', rec('big', 3 * 2 ** 30, 'file-9'), 5 * 2 ** 30, 'shared')).toBe('ok');
       expect((await store.backbone.memberOf('ana', 'c1'))?.clinic.bytes).toBe(3 * 2 ** 30 + 1000);
@@ -117,7 +117,12 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       await store.backbone.log({ id: 'l1', clinic_id: 'c1', member_id: 'm-ana', action: 'read', target_id: null, file_id: 'file-7', record_id: 'r1', at: T(6) });
       await store.backbone.log({ id: 'l2', clinic_id: 'c1', member_id: 'm-ana', action: 'write', target_id: null, file_id: 'file-8', record_id: 'r3', at: T(7) });
       expect((await store.backbone.logOf('c1', null, 10)).map(l => l.id)).toEqual(['l2', 'l1']);
-      expect((await store.backbone.logOf('c1', T(7), 10)).map(l => l.id)).toEqual(['l1']);
+      expect((await store.backbone.logOf('c1', { at: T(7), id: '' }, 10)).map(l => l.id)).toEqual(['l1']);
+      // Two lines of the same millisecond at a page's edge: the next page, from the last line's time and id, has the other.
+      await store.backbone.log({ id: 'l3', clinic_id: 'c1', member_id: 'm-ana', action: 'read', target_id: null, file_id: 'file-7', record_id: 'r1', at: T(8) });
+      await store.backbone.log({ id: 'l4', clinic_id: 'c1', member_id: 'm-ana', action: 'read', target_id: null, file_id: 'file-8', record_id: 'r3', at: T(8) });
+      expect((await store.backbone.logOf('c1', null, 1)).map(l => l.id)).toEqual(['l4']);
+      expect((await store.backbone.logOf('c1', { at: T(8), id: 'l4' }, 2)).map(l => l.id)).toEqual(['l3', 'l2']);
     });
 
     it('keeps care files to their care team, marks them stale when someone who held a key leaves, and gives an ask once', async () => {

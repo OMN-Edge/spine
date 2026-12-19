@@ -285,4 +285,24 @@ describe('a patient’s copy of a care file', () => {
     expect(free).toBe(maxConcurrentReads());
     expect((await read(`/api/backbone/copies/${copy.id}`, '10.7.6.1')).statusCode).toBe(200);
   });
+
+  it('pages the clinic’s log by time and then id, so two lines of the same millisecond at a page’s edge are both read, and a time alone still pages as before', async () => {
+    const base = Date.UTC(2099, 0, 1);
+    // 199 lines newer than two of the same millisecond: the page of 200 ends between those two.
+    for (let i = 0; i < 199; i++) await getAccountsStore().backbone.log({ id: `edge-later-${String(i).padStart(3, '0')}`, clinic_id: clinicId, member_id: ids.owner, action: 'list', target_id: null, file_id: null, record_id: null, at: new Date(base + 1000 + i).toISOString() });
+    for (const id of ['edge-a', 'edge-b']) await getAccountsStore().backbone.log({ id, clinic_id: clinicId, member_id: ids.owner, action: 'list', target_id: null, file_id: null, record_id: null, at: new Date(base).toISOString() });
+    const first = (await bb('owner', 'GET', `${c}/log`)).json();
+    expect(first.log).toHaveLength(200);
+    expect(first.next).toBe(`${new Date(base).toISOString()}~edge-b`);
+    const second = (await bb('owner', 'GET', `${c}/log?before=${encodeURIComponent(first.next)}`)).json();
+    expect(second.log[0].at).toBe(new Date(base).toISOString());
+    expect(second.log.filter((e: { at: string }) => e.at === new Date(base).toISOString())).toHaveLength(1);
+    // A time alone reads what is before it, as it did.
+    expect((await bb('owner', 'GET', `${c}/log?before=${encodeURIComponent(new Date(base).toISOString())}`)).json().log[0].at < new Date(base).toISOString()).toBe(true);
+    // A page that is not full has no next; a copy's versions and a file's records answer the same way.
+    expect(second.next).toBeNull();
+    const copy = (await sealed('doc', 'POST', `${c}/files/${care}/copies`, randomBytes(50))).json().copy;
+    expect((await read(`/api/backbone/copies/${copy.id}/versions`)).json()).toMatchObject({ versions: [expect.objectContaining({ id: copy.version_id })], next: null });
+    expect((await bb('doc', 'GET', `${c}/files/${shared}/records`)).json()).toMatchObject({ next: null });
+  });
 });
