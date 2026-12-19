@@ -4,12 +4,6 @@
 
 ## Unreleased
 
-## 1.1.1
-
-### For whoever runs an instance
-
-- **The container image builds again.** 1.1.0's image could not be built: the build's last check, that no built file names the folder it was built in, took a piece of the app keys' code (`spine/v1/app/`) for the container's folder `/app`. The check now counts the folder only where a path starts with it. Nothing else changed: 1.1.0's web build, its tables and its settings are 1.1.1's.
-
 ## 1.1.0
 
 ### For whoever runs an instance
