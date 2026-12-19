@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { ConfigError } from 'spine-core/config.js';
-import { backboneDepositLimits, backboneStateBytes, loadConfig } from '../config.js';
+import { backboneClinicBytes, backboneDepositLimits, backboneStateBytes, loadConfig } from '../config.js';
 
 /**
  * P3 / S-3: `index.ts` read
@@ -50,6 +50,13 @@ describe('loadConfig — secrets (P3, S-3)', () => {
       expect((err as Error).message).toContain('SESSION_SECRET is not set');
       expect((err as Error).message).toContain('PORT');
     }
+  });
+
+  it('holds SPINE_OIDC_SECRET, when it is set, to the same rules as SESSION_SECRET', () => {
+    expect(() => loadConfig({ ...valid, SPINE_OIDC_SECRET: 'b'.repeat(31) })).toThrow(/SPINE_OIDC_SECRET is 31 chars; needs at least 32/);
+    expect(() => loadConfig({ ...valid, SPINE_OIDC_SECRET: 'change-this-to-a-random-64-char-string' })).toThrow(/SPINE_OIDC_SECRET is a placeholder published in this repository/);
+    expect(() => loadConfig({ ...valid, SPINE_OIDC_SECRET: 'b'.repeat(32) })).not.toThrow();
+    expect(() => loadConfig({ ...valid, SPINE_OIDC_SECRET: '' })).not.toThrow();
   });
 
   it('rejects a non-numeric PORT', () => {
@@ -145,5 +152,14 @@ describe('SPINE_BACKBONE_DEPOSIT_*', () => {
     expect(() => loadConfig({ ...valid, SPINE_BACKBONE_DEPOSIT_CLINIC_MB: '30000' })).toThrow(/SPINE_BACKBONE_CLINIC_MB/);
     expect(() => loadConfig({ ...valid, SPINE_BACKBONE_CLINIC_MB: '3000', SPINE_BACKBONE_DEPOSIT_CLINIC_MB: '2000' })).toThrow(/twice/);
     expect(() => loadConfig({ ...valid, SPINE_BACKBONE_CLINIC_MB: '4001', SPINE_BACKBONE_DEPOSIT_CLINIC_MB: '2000' })).not.toThrow();
+  });
+
+  it('read the clinic’s room once, as a whole number of megabytes, and stop the start on anything else rather than fall back to the default unseen', () => {
+    expect(backboneClinicBytes({})).toBe(51_200 * 1024 * 1024);
+    expect(backboneClinicBytes({ SPINE_BACKBONE_CLINIC_MB: '30000' })).toBe(30_000 * 1024 * 1024);
+    for (const raw of ['50GB', '0', '-5', '1.5', '104857601']) {
+      expect(() => loadConfig({ ...valid, SPINE_BACKBONE_CLINIC_MB: raw }), raw).toThrow(/SPINE_BACKBONE_CLINIC_MB is ".*"; needs an integer 1-104857600/);
+    }
+    expect(() => loadConfig({ ...valid, SPINE_BACKBONE_CLINIC_MB: '30000' })).not.toThrow();
   });
 });

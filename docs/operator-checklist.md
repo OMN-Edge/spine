@@ -1,6 +1,6 @@
 # Operator checklist
 
-What the person who runs an instance has to do or confirm that the software cannot do or check for them. The software refuses to start on a missing, short or placeholder `SESSION_SECRET`, on open registration without a mailer, on page images without the second switch and on a Vertex model without its endpoint, region and project; everything below is what it does not catch. Each line says where the detail is, so this page does not repeat it.
+What the person who runs an instance has to do or confirm that the software cannot do or check for them. The software refuses to start on a missing, short or placeholder `SESSION_SECRET` (and a short or placeholder `SPINE_OIDC_SECRET` when it is set), on open registration without a mailer, on page images without the second switch and on a Vertex model without its endpoint, region and project; everything below is what it does not catch. Each line says where the detail is, so this page does not repeat it.
 
 Tick these before the first real user, and again after changing provider, host or domain.
 

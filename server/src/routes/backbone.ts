@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Transform } from 'node:stream';
 import { publicUrl } from 'spine-core/config.js';
-import { backboneDepositLimits, backboneStateBytes, type DepositLimits } from '../config.js';
+import { backboneClinicBytes, backboneDepositLimits, backboneStateBytes, type DepositLimits } from '../config.js';
 import { depositRoutes } from './deposits.js';
 import { copyRoutes } from './patient-copies.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
@@ -55,12 +55,6 @@ const clinicOut = (c: BackboneClinic) => ({ id: c.id, name: c.name, key_version:
 const uploadOut = (u: BackboneUpload, received: number) => ({ id: u.id, file_id: u.file_id, record_id: u.record_id, key_version: u.key_version, size: u.size, received, expires_at: u.expires_at });
 const memberOut = (m: BackboneMember) => ({ id: m.id, role: m.role, public_key: m.public_key, state: m.state, created_at: m.created_at, removed_at: m.removed_at });
 
-/** How much one clinic may keep, until clinics have plans: `SPINE_BACKBONE_CLINIC_MB` megabytes, 50 GB unless set. */
-const CLINIC_MB = 50 * 1024;
-export const clinicBytes = (env: NodeJS.ProcessEnv = process.env): number => {
-  const mb = Number(env.SPINE_BACKBONE_CLINIC_MB ?? CLINIC_MB);
-  return (Number.isFinite(mb) && mb > 0 ? Math.floor(mb) : CLINIC_MB) * 1024 * 1024;
-};
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
 /** Requests refused for want of a session or a token, from one address: counted before any body is read, so none sends heavy bodies without one. */
@@ -86,7 +80,7 @@ export interface BackboneRouteOptions {
 export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOptions) {
   const store = () => getAccountsStore();
   const signer = signerFrom(opts.secret);
-  const maxBytes = opts.maxClinicBytes ?? clinicBytes();
+  const maxBytes = opts.maxClinicBytes ?? backboneClinicBytes();
   const stateBytes = opts.maxStateBytes ?? backboneStateBytes();
 
   app.addHook('onRequest', async (req, reply) => { if (req.url.startsWith('/api/backbone/')) openToApps(reply); });
