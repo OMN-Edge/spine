@@ -12,7 +12,7 @@ import { objects } from '../objects/index.js';
 import { RangeNotSatisfiable, spanOf } from '../objects/types.js';
 import { bytesSent, rangeAsked, rangeRefused, streamedHeaders } from '../ranges.js';
 import { abandonUpload, discardUpload, recordKey, removeDepositBytes } from '../backbone/erase.js';
-import { PIECE_UNIT, UPLOAD_MS, registerPieceRoute } from '../uploads/pieces.js';
+import { PIECE_UNIT, UPLOAD_MS, receivedOfUpload, registerPieceRoute } from '../uploads/pieces.js';
 import { windowCounter, type WindowLimit } from '../rate-limit.js';
 import { readSlots } from '../read-slots.js';
 import { backboneReadBytesPerHour, readBudget } from '../read-budget.js';
@@ -674,10 +674,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     return null;
   };
   /** How many bytes of an upload the store holds; null when the store no longer has it (a bucket's session that ended). */
-  const receivedOf = async (u: BackboneUpload): Promise<number | null> => {
-    const r = objects().resumable;
-    return r.kind === 'direct' ? (u.session ? r.received(u.session, u.size) : null) : r.received(recordKey(u.clinic_id, u.record_id));
-  };
+  const receivedOf = (u: BackboneUpload): Promise<number | null> => receivedOfUpload(recordKey(u.clinic_id, u.record_id), u);
   /** The member's own upload in this clinic, still in its time. */
   const ownUpload = async (req: FastifyRequest<{ Params: { id: string; uid: string } }>, found: { clinic: BackboneClinic; member: BackboneMember }) => {
     const u = ID.test(req.params.uid) ? await store().backbone.upload(req.params.uid) : null;

@@ -8,7 +8,7 @@ import { spaceFor } from '../disk-space.js';
 
 /**
  * The pieces of a large upload to Spine's own storage (docs/clinic-backbone.md, "Large records"; docs/integrations.md, "A large file in a visit"), shared by
- * the two that take one: a clinic's large record and a large file in a visit. On a bucket the app sends its pieces to the bucket's own session; on a disk
+ * the three that take one: a clinic's large record, a large file in a visit and a patient's deposit. On a bucket the app sends its pieces to the bucket's own session; on a disk
  * Spine takes them, with the same requests (`Content-Range`, `308` with `Range` until the last), authorised by the upload's token in `X-Upload-Token`.
  */
 /** How long a large upload may take to arrive: a slow connection has a day; a bucket's own session would last a week, so Spine ends it sooner. */
@@ -24,6 +24,18 @@ const ID = /^[A-Za-z0-9_-]{16,64}$/;
 const REFUSALS: WindowLimit = { max: 60, windowMs: MINUTE };
 
 export interface PieceUpload { id: string; size: number; token_hash: string | null; expires_at: string }
+
+/**
+ * How many bytes of a large upload the store holds; null when it no longer has it (a bucket's session that ended). On a disk, what is staged, or, for an
+ * upload whose bytes were put in their place and whose row was not marked after (a finish cut off between the two), the object: a finish sent again then
+ * finds it whole, not empty.
+ */
+export async function receivedOfUpload(key: string, u: { session: string | null; size: number }): Promise<number | null> {
+  const r = objects().resumable;
+  if (r.kind === 'direct') return u.session ? r.received(u.session, u.size) : null;
+  const staged = await r.received(key);
+  return staged > 0 ? staged : ((await objects().size(key)) ?? 0);
+}
 
 /** One piece at a time for an upload: two copies of a piece sent at once (a retry) would otherwise both be written. */
 const writing = new Map<string, Promise<unknown>>();

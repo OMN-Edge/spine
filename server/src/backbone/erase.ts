@@ -4,7 +4,7 @@ import type { BackboneDeposit, BackboneUpload } from 'spine-core/store/types.js'
 import { objects } from '../objects/index.js';
 import { logger } from 'spine-core/logger.js';
 import { reasonOf } from '../failure.js';
-import { UPLOAD_MS } from '../uploads/pieces.js';
+import { receivedOfUpload, UPLOAD_MS } from '../uploads/pieces.js';
 import { noteMembersGone, tellMember } from './members.js';
 
 /**
@@ -118,21 +118,21 @@ export async function discardDeposit(d: BackboneDeposit, why: 'cancelled' | 'exp
 }
 
 /** How many bytes of an unfinished deposit the store holds; null when it no longer has it (a bucket's session that ended). */
-export async function receivedOfDeposit(d: BackboneDeposit): Promise<number | null> {
-  const r = objects().resumable;
-  return r.kind === 'direct' ? (d.session ? r.received(d.session, d.size) : null) : r.received(depositKey(d.clinic_id, d.id));
+export function receivedOfDeposit(d: BackboneDeposit): Promise<number | null> {
+  return receivedOfUpload(depositKey(d.clinic_id, d.id), d);
 }
 
 /**
  * An upload that has received no byte lives a short time (`emptyMs`, from its start); one that has received some lives on, to the day. The deposit as it
- * stands (its time moved on when it had bytes and its short time had passed), or null when its time is over.
+ * stands (its time moved on when it had bytes and its short time had passed), or null when its time is over. A store that cannot say what it received
+ * throws: that is not "nothing received", and the upload is not ended for it.
  */
 export async function liveUpload(d: BackboneDeposit, now: Date): Promise<BackboneDeposit | null> {
   const at = now.toISOString();
   if (d.state !== 'uploading' || d.expires_at > at) return d;
   const until = new Date(Date.parse(d.created_at) + UPLOAD_MS).toISOString();
   if (until <= at) return null;
-  const got = await receivedOfDeposit(d).catch(() => null);
+  const got = await receivedOfDeposit(d);
   if (!got) return null;
   await getAccountsStore().backbone.extendDeposit(d.id, until);
   return { ...d, expires_at: until };
@@ -157,7 +157,13 @@ export async function sweepDeposits(now = new Date()): Promise<number> {
   const s = getAccountsStore();
   let n = 0;
   for (const d of await s.backbone.expiredDeposits(now.toISOString())) {
-    const live = await liveUpload(d, now).catch(() => d);
+    let live: BackboneDeposit | null;
+    try {
+      live = await liveUpload(d, now);
+    } catch (err) {
+      logger.warn('could not tell what a deposit’s upload received; it is looked at again', { deposit: d.id, key: depositKey(d.clinic_id, d.id), reason: reasonOf(err) });
+      continue;
+    }
     if (live && live.expires_at !== d.expires_at) continue;
     if (await discardOne(d, 'expired')) n++;
   }
