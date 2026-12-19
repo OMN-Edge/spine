@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, type PatientConnection, type PublicPractice } from '../api';
 import { useAuth } from '../auth';
-import { doctorName, keyPrintFromAddress, keyForConnection } from '../practice';
+import { doctorName, handOver, keyPrintFromAddress, keyForConnection, LinkLeftLive } from '../practice';
 import { practiceKeyCode, practiceKeyPrint, sealLinkKeyFor, sealPracticeMessage } from '../crypto/practice';
 import { vaultState } from '../crypto/vault-state';
 import { useI18n } from '../i18n';
@@ -20,21 +20,27 @@ import { ProfileCard } from './Practice';
 function useProfile(slug: string | undefined) {
   const [practice, setPractice] = useState<PublicPractice | null | undefined>(undefined);
   const [code, setCode] = useState('');
-  const [print, setPrint] = useState('');
+  // Undefined until the key's fingerprint is worked out (sodium's first load), '' for a practice with no key.
+  const [print, setPrint] = useState<string | undefined>(undefined);
   useEffect(() => {
     if (!slug) return;
     void api.practice.profile(slug).then(async r => {
       setPractice(r.practice);
-      if (r.practice.public_key) { setCode(await practiceKeyCode(r.practice.public_key)); setPrint(await practiceKeyPrint(r.practice.public_key)); }
-    }).catch(() => setPractice(null));
+      if (r.practice.public_key) { setCode(await practiceKeyCode(r.practice.public_key)); setPrint(await practiceKeyPrint(r.practice.public_key)); } else setPrint('');
+    }).catch(() => { setPractice(null); setPrint(''); });
   }, [slug]);
   return { practice, code, print };
 }
 
-/** What the scanned code said of the key, against the key the server gives: none to compare, the same, or not (the whole fingerprint is compared). */
-export function keyCheck(hash: string, print: string): 'none' | 'same' | 'different' {
+/**
+ * What the scanned code said of the key, against the key the server gives: none to compare, the same, or not (the whole fingerprint is compared);
+ * `pending` while the fingerprint of the server's key is still worked out (`print` undefined), when nothing may be connected yet.
+ */
+export function keyCheck(hash: string, print: string | undefined): 'none' | 'pending' | 'same' | 'different' {
   const scanned = keyPrintFromAddress(hash);
-  if (!scanned || !print) return 'none';
+  if (!scanned) return 'none';
+  if (print === undefined) return 'pending';
+  if (!print) return 'none';
   return scanned === print ? 'same' : 'different';
 }
 
@@ -96,14 +102,20 @@ export function ConnectWithDoctor() {
 
   const connect = async () => {
     const unlocked = vaultState.session()?.unlocked;
-    if (!unlocked || !slug) return;
+    if (!unlocked || !slug || check === 'pending' || check === 'different') return;
     setBusy(true);
     setError('');
     try {
       const { connection } = await api.connections.connect(slug, keyPrintFromAddress(location.hash) ? 'code' : 'profile');
       const trusted = await keyForConnection(connection.id, connection.pin, practice.public_key);
       if (!trusted || trusted.key === null) { setError(t('The key Spine gives for {name} is not the one this account kept. Nothing was shared.', { name })); return; }
-      if (choice === 'visit') await shareTheVisit(connection, trusted.key, name, t('Today’s visit: everything, for 2 hours.'), unlocked, questions);
+      if (choice === 'visit') {
+        // Connected by now: a visit that was not shared says so, not "You were not connected".
+        try { await shareTheVisit(connection, trusted.key, name, t('Today’s visit: everything, for 2 hours.'), unlocked, questions); } catch (err) {
+          setError(err instanceof LinkLeftLive ? t('It was not shared, but the link made for it is still open. End it from Share.') : t('You are connected with {name}, but today’s visit was not shared. Check your connection and try again.', { name }));
+          return;
+        }
+      }
       navigate(`/?talk=${connection.id}${choice === 'more' ? '&share=1' : ''}`);
     } catch (err) {
       setError((err as { code?: string }).code === 'own' ? t('This is your own practice.') : (err as { code?: string }).code === 'ended_by_doctor' ? t('This doctor ended the connection with you.') : t('You were not connected. Check your connection and try again.'));
@@ -136,7 +148,7 @@ export function ConnectWithDoctor() {
       {choice === 'visit' && <AssistantTick name={name} checked={questions} onChange={setQuestions} />}
       <p className="mt-3 text-sm text-gray-600">{t('What they can see ends on its own. You can end it sooner, or disconnect, from the conversation. What they have already read may have been copied.')}</p>
       {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
-      <button type="button" disabled={busy || check === 'different'} onClick={() => void connect()} className={`mt-5 ${action({ size: 'lg', full: true })}`}>{t('Connect')}</button>
+      <button type="button" disabled={busy || check === 'pending' || check === 'different'} onClick={() => void connect()} className={`mt-5 ${action({ size: 'lg', full: true })}`}>{t('Connect')}</button>
       <p className="mt-2 text-center text-xs text-gray-500">{t('Not for emergencies: call 112.')}</p>
     </div>
   );
@@ -145,7 +157,10 @@ export function ConnectWithDoctor() {
 /** Today's visit: everything in the open records, for two hours, addressed to the doctor alone and said in the conversation. */
 async function shareTheVisit(connection: PatientConnection, doctorKey: Uint8Array, name: string, text: string, unlocked: NonNullable<ReturnType<typeof vaultState.session>>['unlocked'], questions: boolean) {
   const made = await api.share.create({ label: name, scope: 'all', expires_hours: 2, include_scans: true, require_approval: false, allow_chat: questions });
-  const key = new URL(made.url).hash.slice(1);
-  await api.connections.grant(made.id, connection.id, await sealLinkKeyFor(unlocked, doctorKey, key), made.expires_at);
-  await api.connections.write(connection.id, await sealPracticeMessage(unlocked, doctorKey, { by: 'patient', kind: 'shared', text, ask: null, documents: 0, until: made.expires_at }));
+  await handOver(made.id, async () => {
+    const key = new URL(made.url).hash.slice(1);
+    if (!key) throw new Error('the new link carries no key');
+    await api.connections.grant(made.id, connection.id, await sealLinkKeyFor(unlocked, doctorKey, key), made.expires_at);
+    await api.connections.write(connection.id, await sealPracticeMessage(unlocked, doctorKey, { by: 'patient', kind: 'shared', text, ask: null, documents: 0, until: made.expires_at }));
+  });
 }

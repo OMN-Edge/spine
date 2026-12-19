@@ -72,6 +72,13 @@ export function DoctorRows({ connections, asks, current, onOpen, onAsk }: {
   );
 }
 
+/** Ends each link shared with a doctor, every one tried; false when one could not be ended (it stays live, and the screen must say so). */
+export async function endSharesWith(grants: Array<{ share_id: string }>, revoke: (id: string) => Promise<unknown> = id => api.share.revoke(id)): Promise<boolean> {
+  let all = true;
+  for (const g of grants) await revoke(g.share_id).catch(() => { all = false; });
+  return all;
+}
+
 /** A doctor's conversation, the sheet to share with them, and ending the connection. */
 export function DoctorView({ connection, startSharing, onChanged }: { connection: PatientConnection; startSharing: boolean; onChanged: () => void }) {
   const { t } = useI18n();
@@ -79,7 +86,24 @@ export function DoctorView({ connection, startSharing, onChanged }: { connection
   const [sharing, setSharing] = useState<{ ask: { seq: number; text: string } | null } | null>(startSharing ? { ask: null } : null);
   const [ending, setEnding] = useState(false);
   const [round, setRound] = useState(0);
+  const [error, setError] = useState('');
   const name = doctorName(connection.doctor);
+  // The links shared with this doctor ended; what could not be ended is said, and stays listed as live once the panel asks again.
+  const endShares = async () => {
+    if (!(await endSharesWith(connection.grants))) setError(t('Some of what you shared with {name} could not be ended. Check your connection and try again, or end it from Share.', { name }));
+  };
+  const end = async () => {
+    setError('');
+    try { await api.connections.end(connection.id); } catch { setError(t('The connection was not ended. Check your connection and try again.')); return; }
+    setEnding(false);
+    await endShares();
+    onChanged();
+  };
+  const endNow = async () => {
+    setError('');
+    await endShares();
+    onChanged();
+  };
   if (sharing) {
     return <ShareWithDoctor connection={{ id: connection.id, pin: connection.pin, doctorKey: connection.doctor.public_key }} doctorName={name} ask={sharing.ask}
       onDone={() => { setSharing(null); setRound(r => r + 1); onChanged(); }} onCancel={() => setSharing(null)} />;
@@ -94,7 +118,7 @@ export function DoctorView({ connection, startSharing, onChanged }: { connection
         </span>
         {connection.state === 'open' && (ending ? (
           <span className="flex items-center gap-2">
-            <button type="button" onClick={async () => { await api.connections.end(connection.id); for (const g of connection.grants) await api.share.revoke(g.share_id).catch(() => undefined); setEnding(false); onChanged(); }} className="font-medium text-red-600 hover:underline">{t('End the connection')}</button>
+            <button type="button" onClick={() => void end()} className="font-medium text-red-600 hover:underline">{t('End the connection')}</button>
             <button type="button" onClick={() => setEnding(false)} className="text-gray-500 hover:underline">{t('Cancel')}</button>
           </span>
         ) : <button type="button" onClick={() => setEnding(true)} className="text-gray-500 hover:underline">{t('Disconnect')}</button>)}
@@ -102,9 +126,10 @@ export function DoctorView({ connection, startSharing, onChanged }: { connection
       {connection.grants.length > 0 && connection.state === 'open' && (
         <p className="flex items-center gap-2 bg-sky-50 px-4 py-2 text-xs text-sky-900">
           <span className="flex-1">{t('{name} can see what you shared until {when}.', { name, when: format.dateTime(connection.grants.map(g => g.ends_at).sort().at(-1)!) })}</span>
-          <button type="button" onClick={async () => { for (const g of connection.grants) await api.share.revoke(g.share_id).catch(() => undefined); onChanged(); }} className="underline">{t('End it now')}</button>
+          <button type="button" onClick={() => void endNow()} className="underline">{t('End it now')}</button>
         </p>
       )}
+      {error && <p role="alert" className="px-4 py-2 text-sm text-red-600">{error}</p>}
       <Thread key={`${connection.id}-${round}`} side="patient"
         connection={{ id: connection.id, state: connection.state, pin: connection.pin, otherKey: connection.doctor.public_key, otherName: name }}
         onShare={ask => setSharing({ ask })} />
@@ -117,9 +142,13 @@ export function AskView({ ask, onAnswered }: { ask: ConnectionAsk; onAnswered: (
   const { t } = useI18n();
   const format = useFormat();
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   const answer = async (a: 'yes' | 'no' | 'never') => {
     setBusy(true);
-    try { const r = await api.connections.answer(ask.id, a); onAnswered(r.connection?.id ?? null); } finally { setBusy(false); }
+    setError('');
+    try { const r = await api.connections.answer(ask.id, a); onAnswered(r.connection?.id ?? null); } catch (err) {
+      setError((err as { code?: string }).code === 'closed' ? t('This practice is not open now. Answer again once it is.') : (err as { code?: string }).code === 'ended_by_doctor' ? t('This doctor ended the connection with you.') : t('Your answer was not sent. Check your connection and try again.'));
+    } finally { setBusy(false); }
   };
   const name = doctorName(ask.doctor);
   return (
@@ -137,6 +166,7 @@ export function AskView({ ask, onAnswered }: { ask: ConnectionAsk; onAnswered: (
         <a href={`/dr/${ask.doctor.slug}`} target="_blank" rel="noreferrer" className="text-sm text-brand-700 underline">{t('Profile')}</a>
         {ask.note && <p className="mt-3 border-t border-gray-100 pt-3 text-[15px] text-gray-900"><span className="mb-1 block text-xs text-gray-500">{t('Their note')}</span>{ask.note}</p>}
       </div>
+      {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
       <div className="mt-4 flex flex-col gap-2">
         <button type="button" disabled={busy} onClick={() => void answer('yes')} className={action({ full: true })}>{t('Say yes')}</button>
         <button type="button" disabled={busy} onClick={() => void answer('no')} className={action({ kind: 'outlined', full: true })}>{t('Not now')}</button>

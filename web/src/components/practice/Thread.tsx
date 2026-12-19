@@ -39,13 +39,15 @@ export default function Thread({ connection, side, onShare, onOpenRecords }: {
   const last = useRef(0);
 
   const loading = useRef<Promise<void> | null>(null);
+  // The load of this render: the one `load` runs, so it reads the connection as it is now (its pin arrives after the first load), not as it was.
+  const latest = useRef<() => Promise<void>>(async () => undefined);
   const load = useCallback(async () => {
     // One load at a time: two that started from the same last message would both add what came after it.
     if (loading.current) { await loading.current; return; }
-    loading.current = loadOnce().finally(() => { loading.current = null; });
+    loading.current = latest.current().finally(() => { loading.current = null; });
     await loading.current;
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const loadOnce = async () => {
+  }, []);
+  latest.current = async () => {
     const unlocked = vaultState.session()?.unlocked;
     if (!unlocked) return;
     if (!theirs.current) {

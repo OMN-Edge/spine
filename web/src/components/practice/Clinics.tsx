@@ -4,6 +4,7 @@ import { device } from '../../core/client';
 import { vaultState } from '../../crypto/vault-state';
 import { openInboxKey, sealReply, sealToClinic } from '../../crypto/inbox';
 import { takeInWaiting, type LinkRequest } from '../../inbox-intake';
+import { handOver, LinkLeftLive } from '../../practice';
 import { useI18n } from '../../i18n';
 import { useFormat } from '../../format';
 import { action } from '../buttons';
@@ -82,7 +83,7 @@ export function ClinicRows({ inboxes, requests, onOpen }: { inboxes: ClinicInbox
 
 /** One connected clinic: what it asks now, and disconnecting it. */
 export function ClinicView({ inbox, requests, onChanged }: { inbox: ClinicInbox; requests: LinkRequest[]; onChanged: () => void }) {
-  const { t } = useI18n();
+  const { t, tn } = useI18n();
   const format = useFormat();
   const [busy, setBusy] = useState(false);
   const [ending, setEnding] = useState(false);
@@ -96,24 +97,33 @@ export function ClinicView({ inbox, requests, onChanged }: { inbox: ClinicInbox;
       // The link is made of the records open now: only those the clinic was connected to may be given.
       if (yes && (await device.profiles()).current !== inbox.profile_id) { setError(t('Open the records this clinic was connected to first, then give the link.')); return; }
       const key = await openInboxKey(unlocked, inbox.id, inbox.sealed_private_key);
-      if (!key) return;
+      if (!key) { setError(t('This clinic’s connection could not be opened on this device. Nothing was sent.')); return; }
       if (yes && inbox.app_id) {
         // An app's inbox (SECURITY.md M-61): the link is for one of the app's clinics, and its address goes sealed to that clinic's drop box, so the app's server
         // carries it and cannot open it. A request that names no clinic of the app, or one whose drop box takes nothing now, is not given a link.
         const found = r.clinicId ? await api.apps.clinic(inbox.app_id, r.clinicId).catch(() => null) : null;
         if (!found?.dropbox) { setError(t('This clinic cannot take a link now. Nothing was shared. Tell the clinic, or answer No.')); return; }
         const made = await api.share.create({ label: found.clinic.name, scope: 'all', expires_hours: r.hours, include_scans: true, require_approval: false });
-        const sealedAddress = await sealToClinic(made.url, found.dropbox.public_key);
-        await api.inboxes.reply(inbox.id, await sealReply(key, r.clinic.box_key, { v: 2, kind: 'link', clinic: found.clinic.id, dropbox_version: found.dropbox.version, sealed_address: sealedAddress, until: made.expires_at }));
+        // The link is live once made: if the clinic is not sent it, it is ended again.
+        await handOver(made.id, async () => {
+          const sealedAddress = await sealToClinic(made.url, found.dropbox!.public_key);
+          await api.inboxes.reply(inbox.id, await sealReply(key, r.clinic.box_key, { v: 2, kind: 'link', clinic: found.clinic.id, dropbox_version: found.dropbox!.version, sealed_address: sealedAddress, until: made.expires_at }));
+        });
       } else if (yes) {
         const made = await api.share.create({ label: r.clinic.name, scope: 'all', expires_hours: r.hours, include_scans: true, require_approval: false });
-        await api.inboxes.reply(inbox.id, await sealReply(key, r.clinic.box_key, { v: 1, kind: 'link', address: made.url, until: made.expires_at }));
+        await handOver(made.id, async () => { await api.inboxes.reply(inbox.id, await sealReply(key, r.clinic.box_key, { v: 1, kind: 'link', address: made.url, until: made.expires_at })); });
       } else {
         await api.inboxes.reply(inbox.id, await sealReply(key, r.clinic.box_key, { v: 1, kind: 'declined' }));
       }
       await api.inboxes.take(inbox.id, r.delivery);
       onChanged();
+    } catch (err) {
+      setError(err instanceof LinkLeftLive ? t('It was not shared, but the link made for it is still open. End it from Share.') : t('Your answer was not sent. Check your connection and try again.'));
     } finally { setBusy(false); }
+  };
+  const disconnect = async () => {
+    setError('');
+    try { await api.inboxes.end(inbox.id); onChanged(); } catch { setError(t('It was not disconnected. Check your connection and try again.')); }
   };
   const mine = requests.filter(r => r.inbox.id === inbox.id);
   // For an app's inbox, the name of the clinic each request is for, as Spine has it: the person sees who will open the link.
@@ -134,7 +144,7 @@ export function ClinicView({ inbox, requests, onChanged }: { inbox: ClinicInbox;
       {inbox.waiting > 0 && mine.length === 0 && <p className="mt-3 text-sm text-gray-700">{t('Something waits from this clinic. It is taken in when the records it was connected to are open.')}</p>}
       {mine.map(r => (
         <div key={r.delivery} className="mt-4 rounded-lg border border-dashed border-brand-200 bg-white p-3">
-          <p className="text-sm font-medium text-gray-900">{t('{clinic} asks for a link for the visit, for {hours} hours', { clinic: (r.clinicId && clinicNames[r.clinicId]) || r.clinic.name, hours: r.hours })}</p>
+          <p className="text-sm font-medium text-gray-900">{tn(r.hours, '{clinic} asks for a link for the visit, for {n} hour', '{clinic} asks for a link for the visit, for {n} hours', { clinic: (r.clinicId && clinicNames[r.clinicId]) || r.clinic.name })}</p>
           {r.note && <p className="mt-1 text-sm text-gray-700">{r.note}</p>}
           <p className="mt-1 text-xs text-gray-500">{t('The link holds everything in these records and ends on its own. You can end it sooner from Share.')}</p>
           <div className="mt-3 flex gap-2">
@@ -146,7 +156,7 @@ export function ClinicView({ inbox, requests, onChanged }: { inbox: ClinicInbox;
       <div className="mt-6 text-sm">
         {ending ? (
           <span className="flex items-center gap-3">
-            <button type="button" onClick={async () => { await api.inboxes.end(inbox.id); onChanged(); }} className="font-medium text-red-600 hover:underline">{t('Disconnect it')}</button>
+            <button type="button" onClick={() => void disconnect()} className="font-medium text-red-600 hover:underline">{t('Disconnect it')}</button>
             <button type="button" onClick={() => setEnding(false)} className="text-gray-500 hover:underline">{t('Cancel')}</button>
           </span>
         ) : <button type="button" onClick={() => setEnding(true)} className="text-gray-500 hover:underline">{t('Disconnect this clinic’s software')}</button>}

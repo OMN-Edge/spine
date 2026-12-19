@@ -36,9 +36,20 @@ export default function Practice() {
 
 const PAGE = 'mx-auto max-w-5xl px-4 py-6 sm:px-6';
 
+/** The practice could not be read: said, with a way to ask again, and never the form that opens one (saving it would write over the profile). */
+function NotRead() {
+  const { t } = useI18n();
+  return (
+    <div className={PAGE}>
+      <p role="alert" className="text-sm text-red-600">{t('Your practice could not be loaded. Check your connection.')}</p>
+      <button type="button" onClick={practiceChanged} className={`mt-3 ${action({ kind: 'outlined' })}`}>{t('Try again')}</button>
+    </div>
+  );
+}
+
 function Home() {
-  const { practice } = usePractice();
-  if (practice === undefined) return <div className={PAGE}><Loading /></div>;
+  const { practice, failed } = usePractice();
+  if (practice === undefined) return failed ? <NotRead /> : <div className={PAGE}><Loading /></div>;
   if (!practice || !practice.register?.body) return <OpenPractice practice={practice} />;
   if (practice.state !== 'open') return <Waiting practice={practice} />;
   return <Patients practice={practice} />;
@@ -177,8 +188,8 @@ function RegisterForm({ practice }: { practice: OwnPractice }) {
 }
 
 function RegisterPage() {
-  const { practice } = usePractice();
-  if (practice === undefined) return <div className={PAGE}><Loading /></div>;
+  const { practice, failed } = usePractice();
+  if (practice === undefined) return failed ? <NotRead /> : <div className={PAGE}><Loading /></div>;
   if (!practice) return <OpenPractice practice={null} />;
   return <div className={`${PAGE} max-w-2xl`}><RegisterForm practice={practice} /></div>;
 }
@@ -212,8 +223,26 @@ function Waiting({ practice }: { practice: OwnPractice }) {
 
 // ---- Patients ----
 
-function Patients({ practice }: { practice: OwnPractice }) {
+/**
+ * "Open records", the same from the patients' list and a conversation: opens what the patient shares now (the share that ends last), and says
+ * why when it does not open (the patient's key is not the one kept, or the link does not open here).
+ */
+function useOpenRecords(): { open: (p: PracticePatient) => Promise<void>; failure: string } {
   const { t } = useI18n();
+  const [failure, setFailure] = useState('');
+  const open = async (p: PracticePatient) => {
+    setFailure('');
+    const grant = [...p.grants].sort((a, b) => b.ends_at.localeCompare(a.ends_at))[0];
+    if (!grant) return;
+    const done = await openAddressedLink(p.id, p.pin, p.public_key, grant).catch(() => 'broken' as const);
+    if (done === 'changed') setFailure(t('The key Spine gives for this patient is not the one kept when you connected. Nothing was opened.'));
+    if (done === 'broken') setFailure(t('This link could not be opened. Ask the patient to share it again.'));
+  };
+  return { open, failure };
+}
+
+function Patients({ practice }: { practice: OwnPractice }) {
+  const { t, tn } = useI18n();
   const format = useFormat();
   const [list, setList] = useState<{ patients: PracticePatient[]; asks: Array<{ id: string; created_at: string }> } | null>(null);
   const [error, setError] = useState('');
@@ -221,13 +250,7 @@ function Patients({ practice }: { practice: OwnPractice }) {
   useEffect(() => { void api.practice.patients().then(setList).catch(() => setError(t('The list could not be loaded. Check your connection.'))); }, [t]);
   const [print, setPrint] = useState('');
   useEffect(() => { if (practice.public_key) { void practiceKeyCode(practice.public_key).then(setCode); void practiceKeyPrint(practice.public_key).then(setPrint); } }, [practice.public_key]);
-  const open = async (p: PracticePatient) => {
-    const grant = [...p.grants].sort((a, b) => b.ends_at.localeCompare(a.ends_at))[0];
-    if (!grant) return;
-    const done = await openAddressedLink(p.id, p.pin, p.public_key, grant);
-    if (done === 'changed') setError(t('The key Spine gives for this patient is not the one kept when you connected. Nothing was opened.'));
-    if (done === 'broken') setError(t('This link could not be opened. Ask the patient to share it again.'));
-  };
+  const { open, failure } = useOpenRecords();
   const address = practiceAddress(practice.slug, print);
   const [showing, setShowing] = useState(false);
   return (
@@ -260,7 +283,7 @@ function Patients({ practice }: { practice: OwnPractice }) {
           <p className="mb-2 mt-5 text-sm text-gray-700">{t('Or send patients your profile’s address.')}</p>
           <InviteLink url={practiceAddress(practice.slug)} size="sm" />
         </div>
-        {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
+        {(error || failure) && <p role="alert" className="mt-3 text-sm text-red-600">{error || failure}</p>}
         {list === null ? <Loading className="mt-6 text-sm text-gray-500" /> : list.patients.length === 0 ? (
           <p className="mt-6 rounded-lg border border-gray-200 bg-white p-5 text-gray-700">{t('Nobody has connected yet. Put your sign on the desk, or give patients your profile’s address.')}</p>
         ) : (
@@ -296,7 +319,7 @@ function Patients({ practice }: { practice: OwnPractice }) {
           </ol>
         )}
         {list && list.asks.length > 0 && (
-          <p className="mt-2 text-sm text-gray-600">{t('You asked {n} people who sent you a link to connect. They appear here if they say yes.', { n: list.asks.length })}</p>
+          <p className="mt-2 text-sm text-gray-600">{tn(list.asks.length, 'You asked {n} person who sent you a link to connect. They appear here if they say yes.', 'You asked {n} people who sent you a link to connect. They appear here if they say yes.')}</p>
         )}
         <p className="mt-4 max-w-xl text-sm text-gray-500">{t('You cannot look a patient up. Someone appears here when they scan your sign, connect from your profile, or say yes after you ask.')}</p>
       </div>
@@ -322,12 +345,12 @@ function Patients({ practice }: { practice: OwnPractice }) {
 /** The sign for the desk, on a page of its own to print. */
 function Sign() {
   const { t } = useI18n();
-  const { practice } = usePractice();
+  const { practice, failed } = usePractice();
   const [code, setCode] = useState('');
   const [print, setPrint] = useState('');
   const [showing, setShowing] = useState(false);
   useEffect(() => { if (practice?.public_key) { void practiceKeyCode(practice.public_key).then(setCode); void practiceKeyPrint(practice.public_key).then(setPrint); } }, [practice?.public_key]);
-  if (!practice) return <div className={PAGE}><Loading /></div>;
+  if (!practice) return failed ? <NotRead /> : <div className={PAGE}><Loading /></div>;
   return (
     <div className={`${PAGE} max-w-xl text-center`}>
       {showing && print && <CodeScreen name={doctorName(practice)} practises={practice.practises} address={practiceAddress(practice.slug, print)} code={code} onClose={() => setShowing(false)} />}
@@ -352,7 +375,7 @@ function Sign() {
 
 function ProfilePage() {
   const { t, lang } = useI18n();
-  const { practice } = usePractice();
+  const { practice, failed } = usePractice();
   const navigate = useNavigate();
   const [f, setF] = useState<PracticeProfileFields | null>(null);
   const [languages, setLanguages] = useState<string[]>([]);
@@ -369,7 +392,7 @@ function ProfilePage() {
     setLanguages(practice.languages);
     setOwnWords(!!practice.hours && !ANSWERS.some(a => a.code === practice.hours));
   }, [practice, f]);
-  if (practice === undefined) return <div className={PAGE}><Loading /></div>;
+  if (practice === undefined) return failed ? <NotRead /> : <div className={PAGE}><Loading /></div>;
   if (!practice || !f) return <OpenPractice practice={null} />;
   const set = <K extends keyof PracticeProfileFields>(k: K, v: PracticeProfileFields[K]) => setF({ ...f, [k]: v });
   const photo = (file: File | undefined) => {
@@ -539,10 +562,7 @@ function Conversations() {
   const [list, setList] = useState<PracticePatient[] | null>(null);
   useEffect(() => { void api.practice.patients().then(r => setList(r.patients)).catch(() => setList([])); }, [id]);
   const current = list?.find(p => p.id === id) ?? null;
-  const open = async (p: PracticePatient) => {
-    const grant = [...p.grants].sort((a, b) => b.ends_at.localeCompare(a.ends_at))[0];
-    if (grant) await openAddressedLink(p.id, p.pin, p.public_key, grant);
-  };
+  const { open, failure } = useOpenRecords();
   return (
     <div className={`${PAGE} grid gap-6 md:grid-cols-[16rem_minmax(0,1fr)]`}>
       <nav aria-label={t('Conversations')} className={id ? 'hidden md:block' : ''}>
@@ -570,6 +590,7 @@ function Conversations() {
               <p className="flex-1 font-medium text-gray-900">{current.name || t('A patient')}</p>
               {current.grants.length > 0 && current.state === 'open' && <button type="button" onClick={() => void open(current)} className={action({ kind: 'outlined', size: 'sm' })}>{t('Open records')}</button>}
             </header>
+            {failure && <p role="alert" className="border-b border-gray-100 px-4 py-2 text-sm text-red-600">{failure}</p>}
             <Thread key={current.id} side="doctor" connection={{ id: current.id, state: current.state, pin: current.pin, otherKey: current.public_key, otherName: current.name || t('the patient') }} onOpenRecords={() => void open(current)} />
           </>
         ) : <p className="m-auto p-6 text-sm text-gray-500">{t('Choose a conversation.')}</p>}

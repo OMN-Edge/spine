@@ -12,8 +12,9 @@ export const PRACTICE_CHANGED = 'spine:practice-changed';
 let held: OwnPractice | null | undefined;
 let reading: Promise<OwnPractice | null> | null = null;
 
-async function read(): Promise<OwnPractice | null> {
-  reading ??= api.practice.mine().then(r => { held = r.practice; return held; }).catch(() => null).finally(() => { reading = null; });
+/** The account's practice, null when it has none; a failed read rejects, so a screen says so and never takes it for "no practice". */
+export async function readPractice(): Promise<OwnPractice | null> {
+  reading ??= api.practice.mine().then(r => { held = r.practice; return held; }).finally(() => { reading = null; });
   return reading;
 }
 
@@ -23,19 +24,29 @@ export function practiceChanged(): void {
   window.dispatchEvent(new Event(PRACTICE_CHANGED));
 }
 
-/** The account's practice: undefined while it is read, null when it has none. */
-export function usePractice(enabled = true): { practice: OwnPractice | null | undefined; refresh: () => Promise<void> } {
+/**
+ * The account's practice: undefined while it is read, null when it has none. `failed` when it could not be read: `practice` stays as it was
+ * (undefined at first), and `practiceChanged()` asks again.
+ */
+export function usePractice(enabled = true): { practice: OwnPractice | null | undefined; failed: boolean; refresh: () => Promise<void> } {
   const [practice, setPractice] = useState<OwnPractice | null | undefined>(enabled ? held : null);
-  const refresh = useCallback(async () => { held = undefined; setPractice(await read()); }, []);
+  const [failed, setFailed] = useState(false);
+  const refresh = useCallback(async () => {
+    held = undefined;
+    try { setPractice(await readPractice()); setFailed(false); } catch { setFailed(true); }
+  }, []);
   useEffect(() => {
     if (!enabled) return;
     let live = true;
-    const load = () => { void read().then(p => { if (live) setPractice(p); }); };
+    const load = () => {
+      setFailed(false);
+      readPractice().then(p => { if (live) setPractice(p); }, () => { if (live) setFailed(true); });
+    };
     if (held === undefined) load();
     window.addEventListener(PRACTICE_CHANGED, load);
     return () => { live = false; window.removeEventListener(PRACTICE_CHANGED, load); };
   }, [enabled]);
-  return { practice, refresh };
+  return { practice, failed, refresh };
 }
 
 /** A doctor's name as patients read it: the title they gave and their name ("Dr. Ioana Mureșan"). */
@@ -74,8 +85,9 @@ export async function keyForConnection(connectionId: string, pin: string | null,
   if (!unlocked) return null;
   const trusted = await trustedKey(unlocked, connectionId, pin, serverKey, pinnedHere(connectionId));
   if (trusted && 'pinned' in trusted) {
-    if (!trusted.pinned && serverKey) await api.connections.pin(connectionId, await pinKey(unlocked, connectionId, serverKey)).catch(() => undefined);
-    rememberPinned(connectionId);
+    // Remembered only once the server holds the pin: a memory of a pin the server never had would refuse this connection from now on.
+    const stored = trusted.pinned || (!!serverKey && await api.connections.pin(connectionId, await pinKey(unlocked, connectionId, serverKey)).then(() => true, () => false));
+    if (stored) rememberPinned(connectionId);
   }
   return trusted;
 }
@@ -90,4 +102,22 @@ export async function openAddressedLink(connectionId: string, pin: string | null
   if (!key) return 'broken';
   window.open(`/share/${grant.share_id}#${key}`, '_blank', 'noopener');
   return 'opened';
+}
+
+/** A link made for someone is still live although giving it to them failed: ending it failed too (`handOver`). */
+export class LinkLeftLive extends Error {
+  constructor() { super('the link made for it is still live'); this.name = 'LinkLeftLive'; }
+}
+
+/**
+ * Gives a link just made to whoever it is for (`give`: its key sealed to them, a message, a reply to a clinic). When that fails the link is ended,
+ * so no live link is left that nobody was given, and the failure is passed on: as `LinkLeftLive` when the link could not be ended either.
+ */
+export async function handOver(linkId: string, give: () => Promise<void>, revoke: (id: string) => Promise<unknown> = id => api.share.revoke(id)): Promise<void> {
+  try {
+    await give();
+  } catch (err) {
+    try { await revoke(linkId); } catch { throw new LinkLeftLive(); }
+    throw err;
+  }
 }
