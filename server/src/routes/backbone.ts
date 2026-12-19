@@ -542,8 +542,15 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     }
     opened.body.once('close', release);
     opened.body.on('error', err => req.log.error({ err }, 'a backbone record could not be read to the end'));
-    await o.logged();
-    await countUse(req.log, req.backbone!.appId, { records_read: 1, bytes_read: bytesSent(opened) });
+    try {
+      await o.logged();
+      await countUse(req.log, req.backbone!.appId, { records_read: 1, bytes_read: bytesSent(opened) });
+    } catch (err) {
+      // Nothing is sent: the file is closed and the slot given back, or the person would hold it for good.
+      opened.body.destroy();
+      release();
+      throw err;
+    }
     for (const [k, v] of Object.entries(o.headers)) reply.header(k, v);
     return streamedHeaders(reply.type('application/octet-stream'), opened, o.etag).send(opened.body);
   };
