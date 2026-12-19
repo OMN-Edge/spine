@@ -93,6 +93,9 @@ const IN_PLACE: InPlace[] = [
   ['backbone_log', 'role_before', 'TEXT'],
   ['backbone_log', 'role_after', 'TEXT'],
   ['backbone_deposits', 'opened_by', 'TEXT'],
+  // A deposit's own secret, by its hash, and the app's certificate of a drop-box key (docs/clinic-backbone.md, step 9): none for those from before.
+  ['backbone_deposits', 'secret_hash', 'TEXT'],
+  ['backbone_dropbox', 'certificate', 'TEXT'],
   // A passkey that opens the vault holds the account key sealed under a key its PRF output makes; the server cannot open it.
   ['user_passkeys', 'wrapped_key', 'TEXT'],
   // The sign-up a confirmation link is for (S-98): links from before are for the account's own.

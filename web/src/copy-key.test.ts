@@ -5,7 +5,7 @@ import { copyKeyFor, sealForApp } from './crypto/apps';
 import { requestOf } from './app-requests';
 import { rememberable } from './remembered';
 import { copyKeyParts, NotPinned, unlockable, unlockRedirect, type UnlockDeps } from './copy-key';
-import { appKeyState, pageKeyMessage, pageKeySigned, pinnedKeysHold, rememberAppKey, sealAppPin } from './crypto/app-pin';
+import { appKeyState, pageKeyMessage, pageKeySigned, pinnedSignKey, rememberAppKey, sealAppPin } from './crypto/app-pin';
 
 /**
  * The key for a clinic app's copies of a patient's chart (docs/clinic-backbone.md, step 10; SECURITY.md M-62), played from the app's side: its page makes a key
@@ -195,9 +195,9 @@ describe('the key for an app’s copies of the chart', () => {
     const sofia = await account();
     const w = await appAndPage();
     const pin = await sealAppPin(sofia, w.app);
-    expect(await pinnedKeysHold(sofia, w.app, pin)).toBe(true);
-    expect(await pinnedKeysHold(sofia, { ...w.app, box_key: toB64(w.s, w.other.publicKey) }, pin)).toBe(false);
-    expect(await pinnedKeysHold(sofia, { ...w.app, sign_key: toB64(w.s, w.otherSign.publicKey) }, pin)).toBe(false);
-    expect(await pinnedKeysHold(sofia, w.app, null)).toBe(false);
+    expect(await pinnedSignKey(sofia, w.app, pin)).toBe(w.app.sign_key);
+    expect(await pinnedSignKey(sofia, { ...w.app, box_key: toB64(w.s, w.other.publicKey) }, pin)).toBeNull();
+    expect(await pinnedSignKey(sofia, { ...w.app, sign_key: toB64(w.s, w.otherSign.publicKey) }, pin)).toBeNull();
+    expect(await pinnedSignKey(sofia, w.app, null)).toBeNull();
   });
 });

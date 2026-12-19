@@ -72,6 +72,8 @@ export interface BackboneDeposit {
   /** The file's name, type, size and key, sealed to the drop box's key: Spine reads none of it. Empty once the deposit was rejected or expired. */
   header: string;
   session: string | null; token_hash: string | null; file_id: string | null; record_id: string | null; decided_by: string | null; decided_at: string | null; created_at: string; expires_at: string;
+  /** The hash of the deposit's own secret, which the patient's side sends with every call after the start; null for a deposit started before there were secrets. */
+  secret_hash: string | null;
 }
 /**
  * The bounds a deposit's start is held to: within one drop-box session (`sessionBytes` and `sessionCount` waiting or on their way, `sessionUploading`
@@ -223,15 +225,16 @@ export interface BackboneRepository {
   record(clinicId: string, recordId: string): Promise<BackboneRecord | null>;
 
   // The drop box (docs/clinic-backbone.md, "Deposits from patients").
-  /** The public half of the drop box's latest key pair, if there is one. */
-  dropboxKey(clinicId: string): Promise<{ version: number; public_key: string } | null>;
+  /** The public half of the drop box's latest key pair, if there is one, with the app's certificate of it (null for a version made before certificates). */
+  dropboxKey(clinicId: string): Promise<{ version: number; public_key: string; certificate: string | null } | null>;
   /** The drop box's private key of each version, as sealed to one member who may review. */
   dropboxKeysOf(clinicId: string, memberId: string): Promise<Array<{ version: number; wrapped: string }>>;
   /**
    * Sets the drop box's key pair up (version 1) or moves it on (the next version): sealed to each active member whose role may review, and to no one else;
-   * refused unless it names exactly them. A new version ends the wait a reviewer's leaving made.
+   * refused unless it names exactly them. A new version ends the wait a reviewer's leaving made. `certificate` is the app's signature over the key, checked by the route
+   * (null is a version as one made before certificates was kept: the tests make one so).
    */
-  setDropbox(clinicId: string, version: number, publicKey: string, wrapped: Array<{ member_id: string; wrapped: string }>, by: string, now: string): Promise<'ok' | 'stale' | 'members'>;
+  setDropbox(clinicId: string, version: number, publicKey: string, certificate: string | null, wrapped: Array<{ member_id: string; wrapped: string }>, by: string, now: string): Promise<'ok' | 'stale' | 'members'>;
   /** Who may review and the size above which accepting is confirmed. A role taken off takes its members' keys of the drop box, and the drop box waits for a new version. */
   setDepositSettings(clinicId: string, s: { roles?: BackboneRole[]; confirm_mb?: number }, now: string): Promise<void>;
   /** Keeps a deposit's row and the room for its bytes in one go (room within `caps.maxBytes`, then this patient's and the clinic's bounds): `room` or `caps` says which refused, and nothing is kept. */
@@ -241,6 +244,8 @@ export interface BackboneRepository {
   deposit(depositId: string): Promise<BackboneDeposit | null>;
   setDepositSession(depositId: string, session: string): Promise<void>;
   setDepositToken(depositId: string, tokenHash: string): Promise<void>;
+  /** A new secret for a deposit still uploading, by its hash: the start sent again gives one, and the one before stops working. False when it was no longer uploading. */
+  setDepositSecret(depositId: string, secretHash: string): Promise<boolean>;
   /** Its bytes are all there: from uploading to pending (taken once, in one statement), the room becoming stored bytes, and waiting until `reviewUntil`. Null when it was not uploading or its time had passed. */
   finishDeposit(depositId: string, now: string, reviewUntil: string): Promise<BackboneDeposit | null>;
   /** Pending to accepted, once: a care file's record (`recordId`) names its bytes now, and the sealed header goes (the record holds what it said). False when it was not pending. */

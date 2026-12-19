@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob } from './helpers/seed.js';
-import { appKeys, assertionOf } from './helpers/app-keys.js';
+import { appKeys, assertionOf, dropboxCertificateOf } from './helpers/app-keys.js';
 import { auth, codeOf, openSession, redeemClinic } from './helpers/dpop.js';
 import { deleteAccount } from '../identity/index.js';
 import { resetMailer, type Mailer, type MailMessage } from '../mail/index.js';
@@ -126,7 +126,8 @@ describe('who works at an app’s clinics', () => {
     // A care file with Rita on its care team (opened by the owner and the admin too), and the drop box sealed to its reviewers.
     const openers = [ids.oana, ids.paul, ids.rita];
     const file = (await bb('oana', 'POST', `${c}/files`, { care_team: [ids.rita], keys: openers.map(m => ({ member_id: m, wrapped: b64(80) })), recovery_wrapped: b64(80) })).json().file;
-    expect((await bb('oana', 'POST', `${c}/dropbox`, { version: 1, public_key: b64(32), wrapped: [ids.oana, ids.paul, ids.rita, ids.sorin].map(m => ({ member_id: m, wrapped: b64(80) })) })).statusCode).toBe(200);
+    const dropKey = b64(32);
+    expect((await bb('oana', 'POST', `${c}/dropbox`, { version: 1, public_key: dropKey, certificate: dropboxCertificateOf(keys.main.privateKey, apps['Clinica Membrilor'], clinicId, 1, dropKey), wrapped: [ids.oana, ids.paul, ids.rita, ids.sorin].map(m => ({ member_id: m, wrapped: b64(80) })) })).statusCode).toBe(200);
     sent = [];
     const changed = await bb('paul', 'PUT', `${c}/members/${ids.rita}/role`, { role: 'desk' });
     expect(changed.json()).toEqual({ ok: true, role: 'desk' });

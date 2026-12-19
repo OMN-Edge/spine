@@ -1,4 +1,5 @@
 import { generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
+import { dropboxKeyMessage } from 'spine-core/dropbox-certificate.js';
 
 /** An app's own signing key pair, as its builder's browser makes it: `x` is the public half it registers as `sign_key`. */
 export const appKeys = (): { privateKey: KeyObject; x: string } => {
@@ -12,3 +13,7 @@ export function assertionOf(key: KeyObject, appId: string, issuer: string, path:
   const body = `${Buffer.from(JSON.stringify({ alg: 'EdDSA', typ: 'JWT' })).toString('base64url')}.${Buffer.from(JSON.stringify({ iss: appId, sub: appId, aud: `${issuer}${path}`, iat: now, exp: now + 120, jti: randomBytes(18).toString('base64url'), ...over })).toString('base64url')}`;
   return `${body}.${sign(null, Buffer.from(body), key).toString('base64url')}`;
 }
+
+/** The app's certificate of a version of a clinic's drop-box key, as its server signs it (docs/clinic-backbone.md, "The drop box's keys"). */
+export const dropboxCertificateOf = (key: KeyObject, appId: string, clinic: string, version: number, publicKey: string): string =>
+  sign(null, Buffer.from(dropboxKeyMessage({ app: appId, clinic, version, public_key: publicKey })), key).toString('base64url');

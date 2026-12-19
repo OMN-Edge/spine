@@ -6,6 +6,7 @@ import {
   backboneCall, deleteFile, listCopies, makeCopy, newCareFile, newClinic, openCopy, openRecord, patientKeyPair, readCopy, recordReader,
   saveCopy, sealCopy, sealRecord, sealedSize, sendPieces, spineApp, studySource, toB64, type AppConfig, type BackboneAt, type SpineApp,
   codeFromFragment, finishClinicSignIn, openBackbone, pageKey, startClinicSignIn, clinicsOf,
+  keyPair, setDropbox, depositPlace, sealDepositHeader, startDeposit, depositState, finishDeposit,
 } from '@omn-edge/spine-client';
 import { resolveDataDir } from 'spine-core/config.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
@@ -13,7 +14,7 @@ import { createTestUser, giveJob } from './helpers/seed.js';
 import { createFilesystemObjects } from '../objects/filesystem.js';
 import { createObjects, useObjects } from '../objects/index.js';
 import { createAccountKeys } from '../../../web/src/crypto/keys.js';
-import { newInbox, openDelivery, openInboxKey, pinAppKey } from '../../../web/src/crypto/inbox.js';
+import { certifiedDropbox, newInbox, openDelivery, openInboxKey, pinAppKey } from '../../../web/src/crypto/inbox.js';
 import { sealForApp } from '../../../web/src/crypto/apps.js';
 import { sodium, type Sodium } from '../../../web/src/crypto/sodium.js';
 import { openStudyChunk, openStudyHeader, STUDY_HEAD } from '../../../web/src/crypto/study.js';
@@ -194,6 +195,34 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     expect(box.statusCode, box.body).toBe(200);
     expect(box.json().clinic.id).toBe(clinicId);
     await expect(spine.depositSession('no-such-clinic')).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('sets the drop box with the app\'s certificate of its key, and sends a deposit to it that is followed by its own secret', async () => {
+    // The owner's page makes the key pair; the app's server vouches for it; the page sends both (docs/clinic-backbone.md, "The drop box's keys").
+    const dropbox = keyPair(s);
+    const certificate = spine.dropboxCertificate(clinicId, 1, dropbox.publicKey);
+    const set = await setDropbox(s, at, clinicId, 1, dropbox, [{ id: ownerId, public_key: clinic.me.publicKey }], certificate);
+    expect(set.status, JSON.stringify(set.body)).toBe(200);
+    const unvouched = await setDropbox(s, at, clinicId, 2, keyPair(s), [{ id: ownerId, public_key: clinic.me.publicKey }], certificate);
+    expect([unvouched.status, unvouched.body.code]).toEqual([400, 'certificate']);
+    // A patient's device checks the same certificate with the app's key it pinned, before it seals a link's address to the key.
+    expect(await certifiedDropbox(config.keys.sign.public, { app: appId, clinic: clinicId }, { version: 1, public_key: dropbox.publicKey, certificate })).not.toBeNull();
+    // The app's page, for its patient: the key only once the app's own key checked it, the header sealed to it, and the deposit followed by its secret.
+    const dat = { server: issuer, session: (await spine.depositSession(clinicId)).session, fetch: bridge };
+    const place = await depositPlace(s, dat, clinicId, { clientId: appId, signKey: config.keys.sign.public });
+    expect(place.why).toBeNull();
+    const header = sealDepositHeader(s, place.dropbox!, { name: 'trimitere.pdf', type: 'application/pdf', size: 3000, chunks: 1, key: s.randombytes_buf(32), record: 'record-of-the-browser-1', patient: 'patient-0042' });
+    const sealedBytes = s.randombytes_buf(3000);
+    const started = await startDeposit(dat, clinicId, { size: sealedBytes.length, header, dropboxVersion: place.dropbox!.version }, 'deposit-one');
+    await sendPieces(started.upload, new Blob([sealedBytes]), { fetch: bridge });
+    // A later drop-box session of the clinic follows it with the secret; without it, the deposit is not there.
+    const later = { ...dat, session: (await spine.depositSession(clinicId)).session };
+    await expect(depositState(later, started.deposit.id, 'not-its-secret-at-all')).rejects.toMatchObject({ status: 404 });
+    expect((await finishDeposit(later, started.deposit.id, started.secret)).state).toBe('pending');
+    expect((await depositState(dat, started.deposit.id, started.secret)).state).toBe('pending');
+    const waiting = await backboneCall<{ deposits: Array<{ id: string; header: string }> }>(at, 'GET', `/clinics/${clinicId}/deposits`);
+    const mine = waiting.body.deposits.find(d => d.id === started.deposit.id)!;
+    expect(JSON.parse(s.to_string(s.crypto_box_seal_open(s.from_base64(mine.header, s.base64_variants.URLSAFE_NO_PADDING), s.from_base64(dropbox.publicKey, s.base64_variants.URLSAFE_NO_PADDING), s.from_base64(dropbox.privateKey, s.base64_variants.URLSAFE_NO_PADDING))))).toMatchObject({ name: 'trimitere.pdf', patient: 'patient-0042' });
   });
 
   it('seals a patient\'s copy of a care file to the key their device made, and the app\'s page opens it with no session until the file is deleted', async () => {
