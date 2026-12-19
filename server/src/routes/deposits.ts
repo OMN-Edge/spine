@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { randomBytes } from 'node:crypto';
+import { createPublicKey, randomBytes, timingSafeEqual, verify } from 'node:crypto';
 import { publicUrl } from 'spine-core/config.js';
+import { DROPBOX_CERTIFICATE, dropboxKeyMessage } from 'spine-core/dropbox-certificate.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import type { BackboneClinic, BackboneDeposit, BackboneDepositState, BackboneFile, BackboneMember, BackboneRole } from 'spine-core/store/types.js';
 import { appOfAssertion } from '../apps/assertion.js';
@@ -66,6 +67,26 @@ export interface DepositContext {
 }
 
 const mayReview = (f: Found) => f.clinic.deposit_roles.includes(f.member.role);
+/** Two hashes compared in a time that does not tell how much of them matched. */
+const sameHash = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+/** Whether `certificate` is the Ed25519 signature of `message` by the app's registered signing key (`signKey`, its public half in base64url). */
+function certifiedBy(signKey: string, message: string, certificate: string): boolean {
+  if (!DROPBOX_CERTIFICATE.test(certificate)) return false;
+  try {
+    return verify(null, Buffer.from(message), createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: signKey }, format: 'jwk' }), Buffer.from(certificate, 'base64url'));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A drop-box key's certificate while the app's current signing key verifies it, and null otherwise: a version made before certificates, or before the app
+ * replaced its keys. A patient's device pins the app's current key and spine-client checks with it, so a certificate of the old key is one neither takes,
+ * and Spine hands it to nobody as if it were good (the clinic is told it `needs_certificate` instead: a new version, signed with the new key).
+ */
+export function certificateNow(app: { id: string; sign_key: string } | null, clinicId: string, key: { version: number; public_key: string; certificate: string | null }): string | null {
+  return app && key.certificate !== null && certifiedBy(app.sign_key, dropboxKeyMessage({ app: app.id, clinic: clinicId, version: key.version, public_key: key.public_key }), key.certificate) ? key.certificate : null;
+}
 
 export async function depositRoutes(app: FastifyInstance, c: DepositContext): Promise<void> {
   const { store, limits } = c;
@@ -118,9 +139,12 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     const clinic = await clinicOf(req);
     if (!clinic) return gone(reply);
     const key = await store().backbone.dropboxKey(clinic.id);
+    const certificate = key ? certificateNow(await store().apps.byId(clinic.app_id), clinic.id, key) : null;
     return reply.send({
       clinic: { id: clinic.id, name: clinic.name },
-      dropbox: key && clinic.dropbox_version > 0 ? { version: key.version, public_key: key.public_key, stale: clinic.dropbox_stale } : null,
+      // The app's certificate of the key goes with it: the app's page checks it with the app's own key before it seals anything to the key (null: made before
+      // certificates, or before the app's keys were replaced).
+      dropbox: key && clinic.dropbox_version > 0 ? { version: key.version, public_key: key.public_key, stale: clinic.dropbox_stale, certificate } : null,
       limits: { max_bytes: limits.maxBytes, per_session_bytes: limits.sessionBytes, per_session_count: limits.sessionCount, days: limits.days },
     });
   });
@@ -144,11 +168,15 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     if (!Number.isSafeInteger(size) || size < 1 || size > limits.maxBytes || !Number.isInteger(version) || version < 1 || typeof header !== 'string' || header.length === 0 || header.length > HEADER_MAX || !B64.test(header)) {
       return reply.status(400).send({ error: `the file's size in bytes (at most ${limits.maxBytes}), the drop box's key version, and the sealed header`, code: 'invalid' });
     }
-    // Sent again (its answer was lost): the same deposit, with a new token for a disk's pieces, since a token is kept only as its hash.
+    // Sent again (its answer was lost): the same deposit, with a new secret and a new token for a disk's pieces, since each is kept only as its hash; the
+    // ones the lost answer carried stop working. Only the session that started it, with the same key and body, gets this.
     const again = await onlyOnce(req, reply, `deposit:${clinic.id}:${req.deposit!.tokenHash}`, bodyHash(req, String(size), String(version), header), async kept => {
       const earlier = await store().backbone.deposit(String((JSON.parse(kept) as { deposit_id?: unknown }).deposit_id ?? ''));
       const received = earlier && earlier.opened_by === req.deposit!.tokenHash && earlier.state === 'uploading' && earlier.expires_at > new Date().toISOString() ? await receivedOf(earlier) : null;
       if (!earlier || received === null) { reply.status(404).send({ error: 'the upload this request started has ended: start another', code: 'not_found' }); return; }
+      const secret = randomBytes(32).toString('base64url');
+      // Finished or ended since it was read: the secret before still follows it, and this one would not.
+      if (!(await store().backbone.setDepositSecret(earlier.id, hashOf(secret)))) { reply.status(404).send({ error: 'the upload this request started has ended: start another', code: 'not_found' }); return; }
       let more: { url: string; headers: Record<string, string> };
       if (earlier.session) more = { url: earlier.session, headers: {} };
       else {
@@ -156,7 +184,7 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
         await store().backbone.setDepositToken(earlier.id, hashOf(token));
         more = { url: publicUrl(`/api/backbone/deposit-uploads/${earlier.id}`), headers: { 'X-Upload-Token': token } };
       }
-      reply.send({ deposit: out(earlier, received), upload: { ...more, piece_multiple: PIECE_UNIT } });
+      reply.send({ deposit: out(earlier, received), upload: { ...more, piece_multiple: PIECE_UNIT }, secret });
     });
     if (again) return reply;
     if (clinic.dropbox_version < 1) return reply.status(409).send({ error: 'this clinic has not set its drop box up', code: 'no_dropbox' });
@@ -164,9 +192,11 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     if (version !== clinic.dropbox_version) return reply.status(409).send({ error: 'seal the header to the latest version of the drop box key', code: 'dropbox_version', version: clinic.dropbox_version });
     if (resumable().kind === 'pieces' && !(await spaceFor(size))) return reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
     const now = new Date();
+    // The deposit's own secret, told once to whoever started it: what follows the deposit after this, never a session alone (Spine keeps its hash).
+    const secret = randomBytes(32).toString('base64url');
     const d: BackboneDeposit = {
       id: randomBytes(16).toString('base64url'), clinic_id: clinic.id, opened_by: req.deposit!.tokenHash, size, state: 'uploading', dropbox_version: version, header, session: null, token_hash: null, file_id: null, record_id: null, decided_by: null, decided_at: null,
-      created_at: now.toISOString(), expires_at: new Date(now.getTime() + limits.emptyMs).toISOString(),
+      created_at: now.toISOString(), expires_at: new Date(now.getTime() + limits.emptyMs).toISOString(), secret_hash: hashOf(secret),
     };
     let headers: Record<string, string> = {};
     if (resumable().kind === 'pieces') {
@@ -196,16 +226,21 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     }
     // What a retry gets back is made again from the row: its token is not kept, nor a bucket's address twice.
     if (req.idempotency) req.idempotency.keep = JSON.stringify({ deposit_id: d.id });
-    return reply.send({ deposit: out(d, 0), upload: { url, headers, piece_multiple: PIECE_UNIT } });
+    return reply.send({ deposit: out(d, 0), upload: { url, headers, piece_multiple: PIECE_UNIT }, secret });
   });
 
   /**
-   * A deposit sent to the clinic this session was opened for, by its id (16 random bytes, which only the browser that started it and the app were told):
-   * any session of that clinic follows it, so a deposit whose session ended (they last two hours, an upload a day) is still finished or followed.
+   * A deposit sent to the clinic this session was opened for, by its id and its own secret (`X-Deposit-Secret`, told once to whoever started it): a session
+   * of that clinic with the secret follows it, so a deposit whose session ended (they last two hours, an upload a day) is still finished or followed, and
+   * one without it, whoever opened it, is told the deposit is not there. A deposit started before secrets (none kept) is followed by the clinic's sessions alone,
+   * as it was, until it goes.
    */
   const ownDeposit = async (req: FastifyRequest<{ Params: { dep: string } }>) => {
     const d = ID.test(req.params.dep) ? await store().backbone.deposit(req.params.dep) : null;
-    return d && d.clinic_id === req.deposit!.clinicId ? d : null;
+    if (!d || d.clinic_id !== req.deposit!.clinicId) return null;
+    if (d.secret_hash === null) return d;
+    const given = req.headers['x-deposit-secret'];
+    return typeof given === 'string' && sameHash(hashOf(given), d.secret_hash) ? d : null;
   };
 
   app.get<{ Params: { dep: string } }>('/api/backbone/deposits/:dep', { onRequest: patient, config: { rateLimit: { max: 6000, timeWindow: '1 minute' }, perSession: { max: 120, windowMs: MINUTE } } }, async (req, reply) => {
@@ -288,15 +323,21 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
   });
 
   // The drop box's key pair of a new version (or the first), made on a reviewer's device: its public half for patients, its private half sealed to each who may review.
-  app.post<{ Params: { id: string }; Body: { version?: unknown; public_key?: unknown; wrapped?: unknown } }>('/api/backbone/clinics/:id/dropbox', { onRequest: c.session, config: { rateLimit: { max: 100, timeWindow: '1 hour' }, perSession: { max: 20, windowMs: HOUR } } }, async (req, reply) => {
+  app.post<{ Params: { id: string }; Body: { version?: unknown; public_key?: unknown; certificate?: unknown; wrapped?: unknown } }>('/api/backbone/clinics/:id/dropbox', { onRequest: c.session, config: { rateLimit: { max: 100, timeWindow: '1 hour' }, perSession: { max: 20, windowMs: HOUR } } }, async (req, reply) => {
     const found = await c.member(req, ['owner', 'admin']);
     if ('error' in found) return c.refuse(reply, found.error);
-    const { version, public_key: pk, wrapped } = req.body ?? {};
+    const { version, public_key: pk, certificate, wrapped } = req.body ?? {};
     const list = Array.isArray(wrapped) && wrapped.length <= 500 && wrapped.every(w => w && typeof w.member_id === 'string' && typeof w.wrapped === 'string' && w.wrapped.length > 0 && w.wrapped.length <= WRAPPED && B64.test(w.wrapped)) ? wrapped as Array<{ member_id: string; wrapped: string }> : null;
     if (typeof version !== 'number' || !Number.isInteger(version) || version < 1 || typeof pk !== 'string' || !KEY.test(pk) || !list) {
       return reply.status(400).send({ error: 'the next version, the drop box’s public key, and its private key sealed to every member who may review', code: 'invalid' });
     }
-    const done = await store().backbone.setDropbox(found.clinic.id, version, pk, list, found.member.id, new Date().toISOString());
+    // The app vouches for the key with its registered signing key, which a patient's device pinned: a key the app did not sign is not one a patient's device seals to,
+    // so none is kept (M-62). The app's server signs; the person's page, which made the key, sends it.
+    const owner = await store().apps.byId(found.clinic.app_id);
+    if (typeof certificate !== 'string' || !owner || !certifiedBy(owner.sign_key, dropboxKeyMessage({ app: owner.id, clinic: found.clinic.id, version, public_key: pk }), certificate)) {
+      return reply.status(400).send({ error: 'the app’s certificate of this key: its signature, with the key it registered, over the app, the clinic, the version and the key', code: 'certificate' });
+    }
+    const done = await store().backbone.setDropbox(found.clinic.id, version, pk, certificate, list, found.member.id, new Date().toISOString());
     if (done !== 'ok') return reply.status(409).send({ error: done === 'stale' ? 'not the next version' : 'not every member who may review, or someone else', code: done });
     await c.log(found.clinic.id, found.member.id, 'dropbox_keyed');
     // Told to the owner and to everyone it was sealed to, by Spine and not the app: a key someone keeps for themselves is seen (M-62).
@@ -310,8 +351,12 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     const key = await store().backbone.dropboxKey(found.clinic.id);
     const review = mayReview(found);
     const mine = review ? await store().backbone.dropboxKeysOf(found.clinic.id, found.member.id) : [];
+    const certificate = key ? certificateNow(await store().apps.byId(found.clinic.app_id), found.clinic.id, key) : null;
     return reply.send({ dropbox: {
-      version: found.clinic.dropbox_version, public_key: key?.public_key ?? null, stale: found.clinic.dropbox_stale, roles: found.clinic.deposit_roles, confirm_mb: found.clinic.deposit_confirm_mb,
+      version: found.clinic.dropbox_version, public_key: key?.public_key ?? null, certificate, stale: found.clinic.dropbox_stale, roles: found.clinic.deposit_roles, confirm_mb: found.clinic.deposit_confirm_mb,
+      // A version made before the app certified its keys, or whose certificate the app's current key does not verify (its keys were replaced since): a patient's
+      // device gives it no link, so the owner or an admin makes the next version, with a certificate of the app's current key.
+      needs_certificate: !!key && certificate === null,
       may_review: review, keys: mine,
       // A reviewer who holds no key of the current version waits for a new version made for them.
       needs_key: review && found.clinic.dropbox_version > 0 && !mine.some(k => k.version === found.clinic.dropbox_version),

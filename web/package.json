@@ -1,6 +1,6 @@
 {
   "name": "spine-web",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
@@ -12,6 +12,7 @@
     "check:webkit": "BROWSER=webkit node browser-check/run.mjs",
     "check:app": "node browser-check/app.mjs",
     "check:clinic-app": "node browser-check/clinic-app.mjs",
+    "check:doctors": "node browser-check/doctors.mjs",
     "check:admin-ai": "node browser-check/admin-ai.mjs",
     "check:buy-flow": "node browser-check/buy-flow.mjs",
     "screens": "node browser-check/screens.mjs",

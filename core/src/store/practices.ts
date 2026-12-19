@@ -1,6 +1,7 @@
 import type { Query } from './postgres/query.js';
 import { changed, countOf, many, one } from './postgres/query.js';
 import { owner } from './owner.js';
+import { PRACTICE_END_SHARES } from './practice-schema.js';
 import { APP_METRICS } from './types.js';
 import type { AppEventKind, AppEventRecord, AppGrantRecord, AppMetric, AppRepository, AppUsageMonth, ClinicAppRecord, OAuthCodeRecord, InboxDeliveryRecord, InboxRecord, InboxReplyRecord, InboxRepository, InboxStudyRecord, PracticeAskRecord, PracticeCertificateRecord, PracticeFields, PracticeGrantRecord, PracticeLinkRecord, PracticeMessageRecord, PracticeRecord, PracticeRepository, PracticeTrailRecord } from './types.js';
 
@@ -97,6 +98,8 @@ export function practiceRepository(q: Query): PracticeRepository {
       if (n !== 1) return false;
       // Nobody stays connected with it, nothing addressed to it opens, and no patient can connect again on their own (ended by the practice).
       await q("UPDATE practice_links SET state = 'ended', ended_at = $2, ended_by = practice_user_id WHERE practice_user_id = $1 AND state = 'open'", [id, now]);
+      // The links patients shared with it end here, before their grants go: a patient's device ends only the links it is still shown.
+      for (const text of PRACTICE_END_SHARES) await q(text, [id, now]);
       await q('DELETE FROM practice_grants WHERE practice_user_id = $1', [id]);
       // A practice that never gave a register entry has no row yet: one is made, so what is kept is kept.
       const p = await one<{ name: string; register_body: string | null; register_number: string | null }>(q, 'SELECT name, register_body, register_number FROM practices WHERE user_id = $1', [id]);
@@ -329,7 +332,6 @@ export function inboxRepository(q: Query): InboxRepository {
     async studiesOfInbox(userId, inboxId) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE user_id = $1 AND inbox_id = $2 ORDER BY created_at, id`, [owner(userId), inboxId])).map(r => asStudy(r)!); },
     async studiesOfUser(userId) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE user_id = $1 ORDER BY created_at, id`, [userId])).map(r => asStudy(r)!); },
     async studiesOfApp(appId) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE inbox_id IN (SELECT id FROM clinic_inboxes WHERE app_id = $1)`, [appId])).map(r => asStudy(r)!); },
-    async studiesOfAppsOf(ownerId) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE inbox_id IN (SELECT id FROM clinic_inboxes WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1))`, [ownerId])).map(r => asStudy(r)!); },
     async expiredStudies(now, limit) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE expires_at < $1 ORDER BY expires_at LIMIT ${Math.max(1, Math.floor(limit))}`, [now])).map(r => asStudy(r)!); },
     async studyIds() { return (await many(q, 'SELECT id FROM inbox_studies', [])).map(r => String(r.id)); },
     async deliveriesPage(userId, inboxId, maxBytes) {
@@ -428,6 +430,9 @@ export function appRepository(q: Query): AppRepository {
     async decide(appId, state, note, reviewerId, now) {
       return (await changed(q, "UPDATE clinic_apps SET state = $2, review_note = $3, reviewed_by = $4, reviewed_at = $5, updated_at = $5 WHERE id = $1 AND state = 'review'",
         [appId, state, note, owner(reviewerId), now])) === 1;
+    },
+    async give(appId, userId, now) {
+      return (await changed(q, 'UPDATE clinic_apps SET user_id = $2, updated_at = $3 WHERE id = $1 AND user_id IS NULL', [appId, owner(userId), now])) === 1;
     },
     async close(appId, note, reviewerId, now) {
       // Open, or back in review after a change (it was open before, and what people allowed it is still there): either way everything it was allowed ends (S-152).

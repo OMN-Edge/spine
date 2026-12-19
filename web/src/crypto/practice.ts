@@ -54,7 +54,8 @@ export async function trustedKey(unlocked: UnlockedKeys, connectionId: string, p
 export type PracticeMessage = { by: 'patient' | 'doctor' } & (
   | { kind: 'text'; text: string }
   | { kind: 'ask'; text: string }
-  | { kind: 'shared'; text: string; ask: number | null; documents: number; until: string });
+  // `visit`: today's visit, shared on connecting (everything, for two hours); a message written before it was kept reads as everything.
+  | { kind: 'shared'; text: string; ask: number | null; documents: number; until: string; visit?: boolean });
 
 export async function sealPracticeMessage(unlocked: UnlockedKeys, theirKey: Uint8Array, message: PracticeMessage): Promise<string> {
   const s = await sodium();

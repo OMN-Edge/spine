@@ -1,8 +1,8 @@
 import { auth, codeOf, openSession as openStaffSession, redeemClinic } from './helpers/dpop.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, type KeyObject } from 'node:crypto';
 import { APP_FEED_KINDS, APP_LOG_KINDS } from 'spine-core/store/types.js';
-import { appKeys, assertionOf } from './helpers/app-keys.js';
+import { appKeys, assertionOf, dropboxCertificateOf } from './helpers/app-keys.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { resolveDataDir } from 'spine-core/config.js';
 import { deleteAccount } from '../identity/index.js';
@@ -75,6 +75,7 @@ describe('deposits from patients', () => {
       const made = (await app.inject({ method: 'POST', url: '/api/clinic-apps', headers: { cookie: cookies.dev }, payload: { name, redirect_uris: [BACK], sign_key: (name === 'Alta' ? keys.other : keys.main).x, box_key: b64(32) } })).json();
       await app.inject({ method: 'POST', url: `/api/admin/clinic-apps/${made.app.id}/decision`, headers: { cookie: cookies.desk }, payload: { decision: 'open' } });
       if (name === 'Clinica Mare') appId = made.app.id; else otherAppId = made.app.id;
+      signers[made.app.id] = (name === 'Alta' ? keys.other : keys.main).privateKey;
     }
     issuer = (await app.inject({ method: 'GET', url: '/.well-known/openid-configuration' })).json().issuer;
     for (const who of ['ana', 'bogdan', 'carol', 'erin']) sessions[who] = await staffSession(who, appId);
@@ -85,10 +86,33 @@ describe('deposits from patients', () => {
   });
   afterAll(async () => { useObjects(() => createObjects()); await app.close(); });
 
-  const bb = (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) =>
-    app.inject({ method, url, headers: { ...auth(sessions[who], method, url), origin: ORIGIN, ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
-  const pt = async (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) =>
-    app.inject({ method, url, headers: { authorization: `Bearer ${await sessionOf(who, await clinicIn(url))}`, origin: ORIGIN, ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+  /** Each app's signing key, by its id, as its server holds it. */
+  const signers: Record<string, KeyObject> = {};
+  /** The app's certificate of a drop-box key, as its server signs it for one of its clinics, with its own key. */
+  const certify = async (clinicId: string, version: unknown, publicKey: unknown) => {
+    const owner = (await getAccountsStore().backbone.clinicById(clinicId))?.app_id ?? appId;
+    return dropboxCertificateOf(signers[owner] ?? keys.main.privateKey, owner, clinicId, Number(version), String(publicKey));
+  };
+  /** A clinic person's call. A new drop-box version carries the app's certificate, made here as the app's server makes it, unless the call names its own. */
+  const bb = async (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) => {
+    const keyed = method === 'POST' && payload && typeof payload === 'object' && !('certificate' in payload) ? /^\/api\/backbone\/clinics\/([^/]+)\/dropbox$/.exec(url) : null;
+    if (keyed) payload = { ...(payload as Record<string, unknown>), certificate: await certify(keyed[1], (payload as { version?: unknown }).version, (payload as { public_key?: unknown }).public_key) };
+    return app.inject({ method, url, headers: { ...auth(sessions[who], method, url), origin: ORIGIN, ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+  };
+  /** Each deposit's own secret, as the start told it: the patient's browser sends it with every call about the deposit after that. */
+  const secrets: Record<string, string> = {};
+  /**
+   * A patient's call, with their session. A call about a deposit carries its secret, unless the call names its own (an empty one: none); a start's answer
+   * is kept, so a deposit started here is followed as the browser that started it follows it.
+   */
+  const pt = async (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) => {
+    const dep = /^\/api\/backbone\/deposits\/([A-Za-z0-9_-]{16,64})(\/finish)?$/.exec(url);
+    const sent: Record<string, string> = { ...(dep && secrets[dep[1]] ? { 'x-deposit-secret': secrets[dep[1]] } : {}), ...headers };
+    if (sent['x-deposit-secret'] === '') delete sent['x-deposit-secret'];
+    const res = await app.inject({ method, url, headers: { authorization: `Bearer ${await sessionOf(who, await clinicIn(url))}`, origin: ORIGIN, ...sent }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+    if (method === 'POST' && url.endsWith('/uploads') && res.statusCode === 200) secrets[res.json().deposit.id] = res.json().secret;
+    return res;
+  };
   const piece = (upload: { url: string; headers: Record<string, string> }, range: string, body: Buffer = Buffer.alloc(0)) =>
     app.inject({ method: 'PUT', url: new URL(upload.url).pathname, headers: { ...upload.headers, 'content-range': range, 'content-type': 'application/octet-stream' }, payload: body });
 
@@ -164,13 +188,14 @@ describe('deposits from patients', () => {
     expect(mine).toEqual([expect.objectContaining({ id: listed[0].id, size: 4 * UNIT, state: 'pending' })]);
     expect(JSON.stringify(mine)).not.toContain('header');
     expect((await pt('pat2', 'GET', `${d}/mine`)).json().deposits).toEqual([]);
-    // A later session of the same clinic (the first lasts two hours, an upload a day) follows a deposit by its id, which only the app was told: its state alone.
+    // A later session of the same clinic (the first lasts two hours, an upload a day) follows a deposit by its id and its secret, which only the browser
+    // that started it was told: its state alone.
     const later = (await pt('pat2', 'GET', `/api/backbone/deposits/${listed[0].id}`)).json().deposit;
     expect(Object.keys(later).sort()).toEqual(['created_at', 'expires_at', 'id', 'size', 'state']);
     // A session of another clinic does not.
     const elsewhere = await clinic();
     current = id;
-    expect((await app.inject({ method: 'GET', url: `/api/backbone/deposits/${listed[0].id}`, headers: { authorization: `Bearer ${await sessionOf('pat1', elsewhere.id)}` } })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'GET', url: `/api/backbone/deposits/${listed[0].id}`, headers: { authorization: `Bearer ${await sessionOf('pat1', elsewhere.id)}`, 'x-deposit-secret': secrets[listed[0].id] } })).statusCode).toBe(404);
   });
 
   it('gives a patient’s session this and nothing else, and a clinic person’s session none of it', async () => {
@@ -468,6 +493,7 @@ describe('deposits from patients', () => {
     const made = (await app.inject({ method: 'POST', url: '/api/clinic-apps', headers: { cookie: cookies.dev }, payload: { name: 'Trei', redirect_uris: [BACK], sign_key: third.x, box_key: b64(32) } })).json();
     await app.inject({ method: 'POST', url: `/api/admin/clinic-apps/${made.app.id}/decision`, headers: { cookie: cookies.desk }, payload: { decision: 'open' } });
     sessions.trei = await staffSession('erin', made.app.id);
+    signers[made.app.id] = third.privateKey;
     const clinicMade = (await bb('trei', 'POST', '/api/backbone/clinics', { name: 'Trei', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) })).json();
     const id = clinicMade.clinic.id as string;
     expect((await bb('trei', 'POST', `/api/backbone/clinics/${id}/dropbox`, { version: 1, public_key: b64(32), wrapped: [{ member_id: clinicMade.member.id, wrapped: b64(80) }] })).statusCode).toBe(200);
@@ -476,7 +502,7 @@ describe('deposits from patients', () => {
     const d = `/api/backbone/deposits/clinics/${id}`;
     const first = (await as('POST', `${d}/uploads`, { size: 1000, header: b64(220), dropbox_version: 1 })).json();
     expect((await piece(first.upload, 'bytes 0-999/1000', randomBytes(1000))).statusCode).toBe(200);
-    expect((await as('POST', `/api/backbone/deposits/${first.deposit.id}/finish`)).statusCode).toBe(200);
+    expect((await app.inject({ method: 'POST', url: `/api/backbone/deposits/${first.deposit.id}/finish`, headers: { authorization: `Bearer ${session}`, 'x-deposit-secret': first.secret } })).statusCode).toBe(200);
     const going = (await as('POST', `${d}/uploads`, { size: 2 * UNIT, header: b64(220), dropbox_version: 1 })).json();
     expect(await getAccountsStore().backbone.pendingBytes(id)).toBe(2 * UNIT);
     const admin = (await getAccountsStore().users.findByEmail('desk-dep@example.com'))!.id;
@@ -502,7 +528,95 @@ describe('deposits from patients', () => {
     // The first token stops working (a token is kept only as its hash); the new one takes the pieces.
     expect((await piece(first.json().upload, 'bytes 0-999/1000', Buffer.alloc(1000))).statusCode).toBe(404);
     expect((await piece(again.json().upload, 'bytes 0-999/1000', Buffer.alloc(1000))).statusCode).toBe(200);
+    // So does the secret: the answer sent again carries a new one, and the lost answer's opens nothing.
+    const id = first.json().deposit.id as string;
+    expect(again.json().secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(again.json().secret).not.toBe(first.json().secret);
+    expect((await pt('pat1', 'GET', `/api/backbone/deposits/${id}`, undefined, { 'x-deposit-secret': first.json().secret })).statusCode).toBe(404);
+    expect((await pt('pat1', 'POST', `/api/backbone/deposits/${id}/finish`, undefined, { 'x-deposit-secret': again.json().secret })).json().deposit.state).toBe('pending');
     expect((await pt('pat1', 'POST', `${d}/uploads`, { ...body, size: 1001 }, key)).json().code).toBe('idempotency_mismatch');
+  });
+
+  it('follows a deposit by its own secret, not by any session of its clinic: without it, or with another, it is not there', async () => {
+    const { d } = await clinic();
+    const started = await start('pat1', d, UNIT);
+    const { deposit: dep, upload, secret } = started.json() as { deposit: { id: string }; upload: { url: string; headers: Record<string, string> }; secret: string };
+    // Told once, kept only as its hash.
+    expect(secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const row = (await getAccountsStore().backbone.deposit(dep.id))!;
+    expect(row.secret_hash).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(row.secret_hash).not.toBe(secret);
+    const path = `/api/backbone/deposits/${dep.id}`;
+    const other = secrets[(await start('pat2', d, 1000)).json().deposit.id];
+    // The session that started it, and another of the same clinic, each without the secret, with another deposit's, or with a wrong one: 404, as for no deposit.
+    for (const who of ['pat1', 'pat2']) {
+      for (const given of ['', other, b64(32)]) {
+        for (const [method, url] of [['GET', path], ['POST', `${path}/finish`], ['DELETE', path]] as const) {
+          const r = await pt(who, method, url, undefined, { 'x-deposit-secret': given });
+          expect([r.statusCode, r.json().code], `${who} ${method} ${url} ${given ? 'another secret' : 'no secret'}`).toEqual([404, 'not_found']);
+        }
+      }
+    }
+    expect((await getAccountsStore().backbone.deposit(dep.id))!.state).toBe('uploading');
+    // With it, a later session of the same clinic follows, finishes and reads it.
+    expect((await piece(upload, `bytes 0-${UNIT - 1}/${UNIT}`, randomBytes(UNIT))).statusCode).toBe(200);
+    expect((await pt('pat2', 'GET', path, undefined, { 'x-deposit-secret': secret })).json().deposit).toMatchObject({ id: dep.id, state: 'uploading', received: UNIT });
+    expect((await pt('pat2', 'POST', `${path}/finish`, undefined, { 'x-deposit-secret': secret })).json().deposit.state).toBe('pending');
+    // Its secret opens it to no session of another clinic.
+    const elsewhere = await clinic();
+    expect((await app.inject({ method: 'GET', url: path, headers: { authorization: `Bearer ${await sessionOf('pat1', elsewhere.id)}`, 'x-deposit-secret': secret } })).statusCode).toBe(404);
+    // A browser may send the header from any origin.
+    expect((await app.inject({ method: 'OPTIONS', url: path, headers: { origin: ORIGIN, 'access-control-request-method': 'GET', 'access-control-request-headers': 'authorization, x-deposit-secret' } })).headers['access-control-allow-headers']).toMatch(/X-Deposit-Secret/);
+  });
+
+  it('follows a deposit started before deposits had secrets by its clinic’s sessions, as before, until it goes', async () => {
+    const { id } = await clinic();
+    const now = new Date();
+    const old = { id: `deposit-before-${b64(9)}`, clinic_id: id, opened_by: 'a-session-from-before', size: 1000, state: 'uploading' as const, dropbox_version: 1, header: b64(220), session: null, token_hash: null, file_id: null, record_id: null, decided_by: null, decided_at: null, created_at: now.toISOString(), expires_at: new Date(now.getTime() + 3_600_000).toISOString(), secret_hash: null };
+    expect(await getAccountsStore().backbone.startDeposit(old, { maxBytes: 50_000_000, sessionBytes: 3_000_000, sessionCount: 3, clinicBytes: 5_000_000, sessionUploading: 2, uploadingBytes: 1_000_000 })).toBe('ok');
+    current = id;
+    expect((await pt('pat9', 'GET', `/api/backbone/deposits/${old.id}`)).json().deposit).toMatchObject({ id: old.id, state: 'uploading' });
+    expect((await pt('pat9', 'DELETE', `/api/backbone/deposits/${old.id}`)).statusCode).toBe(200);
+  });
+
+  it('keeps a drop-box key only with the app’s certificate of it, and gives the certificate with the key to the patient’s side', async () => {
+    const { c, id, d, ids, o } = await clinic();
+    const key = b64(32);
+    const body = (certificate?: string) => ({ version: 2, public_key: key, wrapped: [ids[o], ids.bogdan].map(m => ({ member_id: m, wrapped: b64(80) })), ...(certificate !== undefined ? { certificate } : {}) });
+    const refused = async (certificate?: string) => {
+      const payload = body(certificate);
+      // Sent with no certificate at all: the helper would add a good one, so this one goes as it is.
+      const r = certificate === undefined
+        ? await app.inject({ method: 'POST', url: `${c}/dropbox`, headers: { ...auth(sessions[o], 'POST', `${c}/dropbox`), origin: ORIGIN }, payload })
+        : await bb(o, 'POST', `${c}/dropbox`, payload);
+      return [r.statusCode, r.json().code];
+    };
+    // None; not base64url of 64 bytes; signed by another app's key; for another version, another clinic, another key, or as another app.
+    expect(await refused()).toEqual([400, 'certificate']);
+    expect(await refused('not-a-signature')).toEqual([400, 'certificate']);
+    expect(await refused(dropboxCertificateOf(keys.other.privateKey, appId, id, 2, key))).toEqual([400, 'certificate']);
+    expect(await refused(dropboxCertificateOf(keys.main.privateKey, appId, id, 3, key))).toEqual([400, 'certificate']);
+    expect(await refused(dropboxCertificateOf(keys.main.privateKey, appId, 'clinic-of-someone-else', 2, key))).toEqual([400, 'certificate']);
+    expect(await refused(dropboxCertificateOf(keys.main.privateKey, appId, id, 2, b64(32)))).toEqual([400, 'certificate']);
+    expect(await refused(dropboxCertificateOf(keys.main.privateKey, otherAppId, id, 2, key))).toEqual([400, 'certificate']);
+    // Nothing was kept: the drop box is still at version 1.
+    expect((await bb(o, 'GET', `${c}/dropbox`)).json().dropbox).toMatchObject({ version: 1, needs_certificate: false });
+    const good = dropboxCertificateOf(keys.main.privateKey, appId, id, 2, key);
+    expect((await bb(o, 'POST', `${c}/dropbox`, body(good))).json()).toEqual({ ok: true, version: 2 });
+    expect((await bb('bogdan', 'GET', `${c}/dropbox`)).json().dropbox).toMatchObject({ version: 2, public_key: key, certificate: good, needs_certificate: false });
+    expect((await pt('pat1', 'GET', d)).json().dropbox).toEqual({ version: 2, public_key: key, stale: false, certificate: good });
+  });
+
+  it('says a drop box whose key was made before certificates needs a new version, and gives its key with no certificate', async () => {
+    const { c, id, d, ids, o } = await clinic();
+    const key = b64(32);
+    // A version as one made before this change was kept: no certificate.
+    expect(await getAccountsStore().backbone.setDropbox(id, 2, key, null, [ids[o], ids.bogdan].sort().map(m => ({ member_id: m, wrapped: b64(80) })), ids[o], new Date().toISOString())).toBe('ok');
+    expect((await bb(o, 'GET', `${c}/dropbox`)).json().dropbox).toMatchObject({ version: 2, certificate: null, needs_certificate: true });
+    expect((await pt('pat1', 'GET', d)).json().dropbox).toMatchObject({ version: 2, public_key: key, certificate: null });
+    // The next version, with the app's certificate, ends it.
+    expect((await bb(o, 'POST', `${c}/dropbox`, { version: 3, public_key: b64(32), wrapped: [ids[o], ids.bogdan].map(m => ({ member_id: m, wrapped: b64(80) })) })).statusCode).toBe(200);
+    expect((await bb(o, 'GET', `${c}/dropbox`)).json().dropbox.needs_certificate).toBe(false);
   });
 
   it('removes a clinic’s deposits with the clinic, accepted or waiting', async () => {
@@ -628,13 +742,13 @@ describe('deposits from patients', () => {
     const before = await getAccountsStore().backbone.dropboxKey(id);
     const members = [ids[o], ids.bogdan];
     const half = members.map((m, n) => ({ member_id: m, wrapped: n === 1 ? (null as unknown as string) : b64(80) })).sort((a, b) => a.member_id.localeCompare(b.member_id));
-    await expect(getAccountsStore().backbone.setDropbox(id, 2, b64(32), half, ids[o], new Date().toISOString())).rejects.toThrow();
+    await expect(getAccountsStore().backbone.setDropbox(id, 2, b64(32), b64(64), half, ids[o], new Date().toISOString())).rejects.toThrow();
     // Nothing of version 2 is seen: the key patients seal to is still version 1, and the clinic is not left waiting.
     expect(await getAccountsStore().backbone.dropboxKey(id)).toEqual(before);
     expect((await pt('pat1', 'GET', d)).json().dropbox).toMatchObject({ version: 1, public_key: before!.public_key, stale: false });
     const key = b64(32);
     expect((await bb(o, 'POST', `${c}/dropbox`, { version: 2, public_key: key, wrapped: members.map(m => ({ member_id: m, wrapped: b64(80) })) })).statusCode).toBe(200);
-    expect(await getAccountsStore().backbone.dropboxKey(id)).toEqual({ version: 2, public_key: key });
+    expect(await getAccountsStore().backbone.dropboxKey(id)).toEqual({ version: 2, public_key: key, certificate: await certify(id, 2, key) });
   });
 
   it('keeps a finish whose bytes could not be put in place a deposit still uploading, and never one waiting with its bytes not whole', async () => {
@@ -652,7 +766,7 @@ describe('deposits from patients', () => {
     expect([done.statusCode, done.json().deposit.state]).toEqual([200, 'pending']);
     const again = await pt(who, 'POST', `/api/backbone/deposits/${started.deposit.id}/finish`);
     expect([again.statusCode, again.json().deposit.state]).toEqual([200, 'pending']);
-    // Another session of the clinic is told the same: a deposit is followed by its id.
+    // Another session of the clinic is told the same: a deposit is followed by its id and its secret.
     expect((await pt('pat2', 'POST', `/api/backbone/deposits/${started.deposit.id}/finish`)).json().deposit.state).toBe('pending');
   });
 
@@ -669,7 +783,8 @@ describe('deposits from patients', () => {
     expect(allowed.statusCode).toBe(200);
     const key = await getAccountsStore().backbone.dropboxKey(id);
     const found = await ask('ana', appId, id);
-    expect(found.json()).toEqual({ clinic: { id, name: 'Clinica Mare' }, dropbox: { version: 1, public_key: key!.public_key } });
+    expect(found.json()).toEqual({ clinic: { id, name: 'Clinica Mare' }, dropbox: { version: 1, public_key: key!.public_key, certificate: key!.certificate } });
+    expect(key!.certificate).toBe(await certify(id, 1, key!.public_key));
     expect(found.headers['cache-control']).toBe('no-store');
     // A clinic of another app, or one that does not exist, is one this app does not have; and an app she did not allow gives nothing.
     const theirs = (await bb('alta', 'GET', '/api/backbone/clinics')).json().clinics[0].id as string;
@@ -805,5 +920,45 @@ describe('deposits from patients', () => {
     // Once the store answers again, the upload is looked at as before: it has bytes, so it keeps its day.
     await sweepDeposits(new Date(Date.now() + 90 * 60_000));
     expect((await getAccountsStore().backbone.deposit(up.deposit.id))!.state).toBe('uploading');
+  });
+
+  // Last: replacing the keys moves the app's version on, which the consents above name as it was (0).
+  it('says a drop box needs a new version once the app’s keys are replaced, and hands no patient the certificate of the old key', async () => {
+    const { c, id, d, ids, o } = await clinic();
+    const s = getAccountsStore();
+    const dev = (await s.users.findByEmail('dev-dep@example.com'))!.id;
+    const desk = (await s.users.findByEmail('desk-dep@example.com'))!.id;
+    // The app's builder replaces its keys, and a person opens it again: its server now signs with the new key, which patients' devices pin.
+    const [first, fresh] = [keys.main, appKeys()];
+    const rekey = async (k: { privateKey: KeyObject; x: string }) => {
+      expect(await s.apps.replaceKeys(dev, appId, { sign_key: k.x, box_key: b64(32) }, new Date().toISOString())).toBe(true);
+      expect(await s.apps.decide(appId, 'open', null, desk, new Date().toISOString())).toBe(true);
+      keys.main = k;
+      signers[appId] = k.privateKey;
+    };
+    await rekey(fresh);
+    try {
+      const old = (await s.backbone.dropboxKey(id))!;
+      expect(old.certificate).not.toBeNull();
+      // The clinic is told to make a new version; the patient's side and an appointment link's device are given the key with no certificate, as one made before certificates.
+      expect((await bb(o, 'GET', `${c}/dropbox`)).json().dropbox).toMatchObject({ version: 1, certificate: null, needs_certificate: true });
+      expect((await pt('pat1', 'GET', d)).json().dropbox).toMatchObject({ version: 1, public_key: old.public_key, certificate: null });
+      const verifier = b64(48);
+      const inbox = { id: `inbox-rekey-${b64(8)}`, profile_id: 'profile-1', public_key: b64(32), sealed_private_key: b64(80), token_hash: createHash('sha256').update(b64(32)).digest('hex'), clinic_pin: b64(80) };
+      const allowed = await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies.erin, 'x-forwarded-for': '10.8.0.19' }, payload: { version: (await s.apps.byId(appId))!.version, client_id: appId, redirect_uri: BACK, scope: ['openid', 'links'], code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null, inbox } });
+      expect(allowed.statusCode).toBe(200);
+      const link = await app.inject({ method: 'GET', url: `/api/oauth/apps/${appId}/clinics/${id}`, headers: { cookie: cookies.erin } });
+      expect(link.json().dropbox).toEqual({ version: 1, public_key: old.public_key, certificate: null });
+      // A new version, certified with the new key, ends it, and its certificate is handed out again.
+      const key = b64(32);
+      expect((await bb(o, 'POST', `${c}/dropbox`, { version: 2, public_key: key, wrapped: [ids[o], ids.bogdan].map(m => ({ member_id: m, wrapped: b64(80) })) })).statusCode).toBe(200);
+      const good = dropboxCertificateOf(fresh.privateKey, appId, id, 2, key);
+      expect((await bb(o, 'GET', `${c}/dropbox`)).json().dropbox).toMatchObject({ version: 2, certificate: good, needs_certificate: false });
+      expect((await pt('pat1', 'GET', d)).json().dropbox).toMatchObject({ version: 2, certificate: good });
+      expect((await app.inject({ method: 'GET', url: `/api/oauth/apps/${appId}/clinics/${id}`, headers: { cookie: cookies.erin } })).json().dropbox.certificate).toBe(good);
+    } finally {
+      // The other tests' clinics were certified with the first key.
+      await rekey(first);
+    }
   });
 });

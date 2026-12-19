@@ -638,6 +638,8 @@ CREATE TABLE IF NOT EXISTS family_left (
   left_at TEXT NOT NULL
 );
 ${practiceSchema}
+-- A clinic app outlives the account that registered it: \`user_id\` is emptied when that account is deleted, until the support job gives the app to another.
+ALTER TABLE clinic_apps ALTER COLUMN user_id DROP NOT NULL;
 ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS pending BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS dropbox_version INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS dropbox_stale INTEGER NOT NULL DEFAULT 0;
@@ -650,6 +652,8 @@ ALTER TABLE backbone_records ADD COLUMN IF NOT EXISTS created_by_role TEXT;
 ALTER TABLE backbone_log ADD COLUMN IF NOT EXISTS role_before TEXT;
 ALTER TABLE backbone_log ADD COLUMN IF NOT EXISTS role_after TEXT;
 ALTER TABLE backbone_deposits ADD COLUMN IF NOT EXISTS opened_by TEXT;
+ALTER TABLE backbone_deposits ADD COLUMN IF NOT EXISTS secret_hash TEXT;
+ALTER TABLE backbone_dropbox ADD COLUMN IF NOT EXISTS certificate TEXT;
 ALTER TABLE backbone_deposits DROP COLUMN IF EXISTS user_id;
 ALTER TABLE backbone_deposits DROP COLUMN IF EXISTS grant_id;
 ALTER TABLE backbone_deposits DROP COLUMN IF EXISTS sub;

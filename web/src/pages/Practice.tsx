@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { api, type OwnPractice, type PracticePatient, type PracticeProfileFields, type PracticeRegisterBody, type RegisterEntry } from '../api';
-import { doctorName, openAddressedLink, practiceAddress, practiceChanged, usePractice } from '../practice';
+import { doctorName, openAddressedLink, practiceAddress, practiceChanged, readShares, sharesOf, usePractice, type ShareChoice } from '../practice';
 import { practiceKeyCode, practiceKeyPrint } from '../crypto/practice';
 import { useI18n, msg } from '../i18n';
 import { useFormat } from '../format';
@@ -12,6 +12,8 @@ import VertebraMark from '../components/VertebraMark';
 import CardQr from '../components/CardQr';
 import Thread from '../components/practice/Thread';
 import CodeScreen from '../components/practice/CodeScreen';
+import ChooseRecords from '../components/practice/ChooseRecords';
+import EndConnection from '../components/practice/EndConnection';
 import InviteLink from '../components/InviteLink';
 import PickList from '../components/PickList';
 import { ANSWERS, answersText, languageChoices, spokenText } from '../practice-words';
@@ -227,21 +229,38 @@ function Waiting({ practice }: { practice: OwnPractice }) {
 // ---- Patients ----
 
 /**
- * "Open records", the same from the patients' list and a conversation: opens what the patient shares now (the share that ends last), and says
- * why when it does not open (the patient's key is not the one kept, or the link does not open here).
+ * "Open records", the same from the patients' list and a conversation: opens what the patient shares now when it is one share, and lists each
+ * share (what it holds, until when) for the doctor to choose when there are more (`chooser`, shown under that patient); says why when it does not
+ * open (the patient's key is not the one kept, or the link does not open here).
  */
-function useOpenRecords(): { open: (p: PracticePatient) => Promise<void>; failure: string } {
+function useOpenRecords(): { open: (p: PracticePatient) => Promise<void>; failure: string; chooser: (p: PracticePatient) => ReactNode; reset: () => void } {
   const { t } = useI18n();
   const [failure, setFailure] = useState('');
-  const open = async (p: PracticePatient) => {
-    setFailure('');
-    const grant = [...p.grants].sort((a, b) => b.ends_at.localeCompare(a.ends_at))[0];
-    if (!grant) return;
+  const [choosing, setChoosing] = useState<{ patient: PracticePatient; shares: ShareChoice[] } | null>(null);
+  // Counted up by every open and reset: what an earlier one finds after it is dropped, so it never lands on another patient or after an ending.
+  const turn = useRef(0);
+  const openGrant = async (p: PracticePatient, grant: PracticePatient['grants'][number]) => {
+    const mine = turn.current;
     const done = await openAddressedLink(p.id, p.pin, p.public_key, grant).catch(() => 'broken' as const);
+    if (mine !== turn.current) return;
     if (done === 'changed') setFailure(t('The key Spine gives for this patient is not the one kept when you connected. Nothing was opened.'));
     if (done === 'broken') setFailure(t('This link could not be opened. Ask the patient to share it again.'));
   };
-  return { open, failure };
+  const reset = useCallback(() => { turn.current += 1; setFailure(''); setChoosing(null); }, []);
+  const open = async (p: PracticePatient) => {
+    reset();
+    const mine = turn.current;
+    if (p.grants.length === 0) return;
+    if (p.grants.length === 1) { await openGrant(p, p.grants[0]); return; }
+    // What each holds is read from the patient's sealed messages; when they cannot be read, the shares are still listed, by their end.
+    const shares = await readShares(p).catch(() => sharesOf(p.grants, []));
+    if (mine === turn.current) setChoosing({ patient: p, shares });
+  };
+  const chooser = (p: PracticePatient) => choosing?.patient.id !== p.id || p.state !== 'open' ? null : (
+    <ChooseRecords name={p.name || t('the patient')} shares={choosing.shares} onClose={() => setChoosing(null)}
+      onPick={grant => { setChoosing(null); void openGrant(p, grant); }} />
+  );
+  return { open, failure, chooser, reset };
 }
 
 function Patients({ practice }: { practice: OwnPractice }) {
@@ -253,7 +272,7 @@ function Patients({ practice }: { practice: OwnPractice }) {
   useEffect(() => { void api.practice.patients().then(setList).catch(() => setError(t('The list could not be loaded. Check your connection.'))); }, [t]);
   const [print, setPrint] = useState('');
   useEffect(() => { if (practice.public_key) { void practiceKeyCode(practice.public_key).then(setCode); void practiceKeyPrint(practice.public_key).then(setPrint); } }, [practice.public_key]);
-  const { open, failure } = useOpenRecords();
+  const { open, failure, chooser } = useOpenRecords();
   const address = practiceAddress(practice.slug, print);
   const [showing, setShowing] = useState(false);
   return (
@@ -301,20 +320,23 @@ function Patients({ practice }: { practice: OwnPractice }) {
                     <VertebraMark state={sharing ? 'done' : p.state === 'open' ? 'ahead' : 'ahead'} className="h-[14px] w-[24px]" />
                     <div className={`w-px flex-1 border-l-2 border-dotted border-brand-300 ${i === list.patients.length - 1 ? 'opacity-0' : ''}`} />
                   </div>
-                  <div className={`mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white p-4 sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_auto] ${p.state === 'ended' ? 'opacity-70' : ''}`}>
-                    <div className="w-full sm:w-auto">
-                      <p className="font-medium text-gray-900">{p.name || t('A patient')}</p>
-                      <p className="text-sm text-gray-500">{p.via === 'code' ? t('Connected at the desk, {date}', { date: format.date(p.created_at) }) : p.via === 'profile' ? t('Connected from your profile, {date}', { date: format.date(p.created_at) }) : t('Said yes to your ask, {date}', { date: format.date(p.created_at) })}</p>
+                  <div>
+                    <div className={`mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white p-4 sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_auto] ${p.state === 'ended' ? 'opacity-70' : ''}`}>
+                      <div className="w-full sm:w-auto">
+                        <p className="font-medium text-gray-900">{p.name || t('A patient')}</p>
+                        <p className="text-sm text-gray-500">{p.via === 'code' ? t('Connected at the desk, {date}', { date: format.date(p.created_at) }) : p.via === 'profile' ? t('Connected from your profile, {date}', { date: format.date(p.created_at) }) : t('Said yes to your ask, {date}', { date: format.date(p.created_at) })}</p>
+                      </div>
+                      <div>
+                        {p.state === 'ended' ? <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-sm text-gray-700">{t('No longer connected')}</span>
+                          : sharing ? <span className="rounded-full bg-green-50 px-2.5 py-0.5 text-sm text-green-800">{t('Shares until {when}', { when: format.dateTime(until!) })}</span>
+                            : <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-sm text-gray-700">{t('Messages only')}</span>}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {sharing && <button type="button" onClick={() => void open(p)} className={action({ kind: 'outlined', size: 'sm' })}>{t('Open records')}</button>}
+                        <Link to={`/practice/conversations/${p.id}`} className={action({ kind: 'outlined', size: 'sm' })}>{t('Write')}{p.unread && <span className="ml-1 rounded-full bg-amber-100 px-1.5 text-xs text-amber-800">•</span>}</Link>
+                      </div>
                     </div>
-                    <div>
-                      {p.state === 'ended' ? <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-sm text-gray-700">{t('No longer connected')}</span>
-                        : sharing ? <span className="rounded-full bg-green-50 px-2.5 py-0.5 text-sm text-green-800">{t('Shares until {when}', { when: format.dateTime(until!) })}</span>
-                          : <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-sm text-gray-700">{t('Messages only')}</span>}
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {sharing && <button type="button" onClick={() => void open(p)} className={action({ kind: 'outlined', size: 'sm' })}>{t('Open records')}</button>}
-                      <Link to={`/practice/conversations/${p.id}`} className={action({ kind: 'outlined', size: 'sm' })}>{t('Write')}{p.unread && <span className="ml-1 rounded-full bg-amber-100 px-1.5 text-xs text-amber-800">•</span>}</Link>
-                    </div>
+                    {sharing && chooser(p) && <div className="-mt-1 mb-3">{chooser(p)}</div>}
                   </div>
                 </li>
               );
@@ -565,9 +587,29 @@ function Conversations() {
   const format = useFormat();
   const { id } = useParams();
   const [list, setList] = useState<PracticePatient[] | null>(null);
-  useEffect(() => { void api.practice.patients().then(r => setList(r.patients)).catch(() => setList([])); }, [id]);
+  const [round, setRound] = useState(0);
+  // A list read again that fails keeps the one shown (an ending already marked in it), and only a first read that fails shows none.
+  useEffect(() => { void api.practice.patients().then(r => setList(r.patients)).catch(() => setList(l => l ?? [])); }, [id, round]);
   const current = list?.find(p => p.id === id) ?? null;
-  const { open, failure } = useOpenRecords();
+  const { open, failure, chooser, reset } = useOpenRecords();
+  // Ending the connection from the doctor's side: asked once quietly, then said and confirmed; a failure is said on the conversation's alert line.
+  const [ending, setEnding] = useState<string | null>(null);
+  const [endBusy, setEndBusy] = useState<string | null>(null);
+  const [endFailure, setEndFailure] = useState<{ id: string; text: string } | null>(null);
+  // Another conversation starts clean: no list of shares, no ending asked, no failure of the one before.
+  useEffect(() => { setEnding(null); setEndFailure(null); reset(); }, [id, reset]);
+  const end = async (p: PracticePatient) => {
+    setEndBusy(p.id);
+    setEndFailure(null);
+    try {
+      await api.connections.end(p.id);
+      reset();
+      setEnding(null);
+      setList(l => l?.map(x => (x.id === p.id ? { ...x, state: 'ended' as const, grants: [] } : x)) ?? l);
+      setRound(r => r + 1);
+    } catch { setEndFailure({ id: p.id, text: t('The connection was not ended. Check your connection and try again.') }); } finally { setEndBusy(null); }
+  };
+  const endFailed = endFailure && endFailure.id === id ? endFailure.text : '';
   return (
     <div className={`${PAGE} grid gap-6 md:grid-cols-[16rem_minmax(0,1fr)]`}>
       <nav aria-label={t('Conversations')} className={id ? 'hidden md:block' : ''}>
@@ -590,13 +632,16 @@ function Conversations() {
       <section className="flex h-[calc(100dvh-13.5rem)] min-h-[20rem] flex-col rounded-lg border border-gray-200 bg-white md:h-[min(44rem,calc(100dvh-9rem))]">
         {current ? (
           <>
-            <header className="flex items-center gap-3 border-b border-gray-100 px-4 py-3">
+            <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-gray-100 px-4 py-3">
               <Link to="/practice/conversations" className="md:hidden" aria-label={t('All conversations')}>←</Link>
-              <p className="flex-1 font-medium text-gray-900">{current.name || t('A patient')}</p>
+              <p className="min-w-0 flex-1 font-medium text-gray-900">{current.name || t('A patient')}</p>
               {current.grants.length > 0 && current.state === 'open' && <button type="button" onClick={() => void open(current)} className={action({ kind: 'outlined', size: 'sm' })}>{t('Open records')}</button>}
+              {current.state === 'open' && ending !== current.id && <button type="button" onClick={() => setEnding(current.id)} className="text-sm text-gray-600 hover:underline">{t('End the connection')}</button>}
             </header>
-            {failure && <p role="alert" className="border-b border-gray-100 px-4 py-2 text-sm text-red-600">{failure}</p>}
-            <Thread key={current.id} side="doctor" connection={{ id: current.id, state: current.state, pin: current.pin, otherKey: current.public_key, otherName: current.name || t('the patient') }} onOpenRecords={() => void open(current)} />
+            {current.state === 'open' && ending === current.id && <EndConnection busy={endBusy === current.id} onEnd={() => void end(current)} onCancel={() => setEnding(null)} />}
+            {(failure || endFailed) && <p role="alert" className="border-b border-gray-100 px-4 py-2 text-sm text-red-600">{failure || endFailed}</p>}
+            {chooser(current) && <div className="border-b border-gray-100 p-3">{chooser(current)}</div>}
+            <Thread key={current.id} side="doctor" connection={{ id: current.id, state: current.state, pin: current.pin, otherKey: current.public_key, otherName: current.name || t('the patient') }} onOpenRecords={current.state === 'open' && current.grants.length > 0 ? () => void open(current) : undefined} />
           </>
         ) : <p className="m-auto p-6 text-sm text-gray-500">{t('Choose a conversation.')}</p>}
       </section>

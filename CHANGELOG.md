@@ -4,6 +4,42 @@
 
 ## Unreleased
 
+## 1.2.0
+
+### For whoever runs an instance
+
+- A clinic app outlives the account that registered it. Deleting that account used to delete the app, and with it every clinic run through it became unreachable; now the app stays, keeps working for its clinics and patients, and waits until the support job gives it to another account: Support › Clinic apps, "Give it to an account", or `npm run cli -- give-app <client_id> <email>`. The database is changed by itself at the first start (`clinic_apps.user_id` may be empty; on SQLite the table is made again with its rows).
+- An app that never served anyone (nobody allowed it or used it, the developer included, and no clinic or inbox was made for it: one waiting for review or declined, usually) is deleted with its developer's account. When the support job gives an app to an account, the app's contact address is told by mail that it has a new developer.
+- `SPINE_INBOX_STUDY_MB` is now the one limit on the size of a single large scan a clinic's app sends: the patient's device no longer stops at 2 GiB of its own. The totals (`SPINE_INBOX_STUDY_ACCOUNT_MB`, `SPINE_INBOX_STUDY_APP_MB`) and the patient's storage still apply.
+- **Everyone is asked to agree again** at their next sign-in: the privacy notice says what deleting the account of a clinic app's developer keeps and deletes (`HEALTH_CONSENT_VERSION` is 2026-12-21).
+
+### For people who use Spine
+
+- When a doctor ends a connection, the patient's Spine ends the links the patient shared with that doctor the next time it opens, as it already did when the patient ended it; before, they stayed open until they expired, only hidden from the doctor. A link that could not be ended is said on the patient's panel, with a way to try again.
+- When a practice is declined as a fraud, or a doctor deletes their account, Spine ends the links patients shared with that doctor itself, at once; before, they stayed open until they expired. Once no link is left, the patient's panel says the connection has ended and nothing they shared opens for the doctor any more.
+
+### For doctors
+
+- A conversation's header has "End the connection". It says first what ending does: the patient can no longer write or connect again, Open records no longer opens what they shared, and what was written stays. The links themselves stop opening the next time the patient's Spine opens, and the confirmation says so.
+- When a patient shares more than one thing at once (today's visit and documents chosen for a month, say), "Open records" lists each, with what it holds and until when, and the doctor chooses which to open; before, only the one that ends last opened.
+- Reading a link of a patient already connected with you no longer offers "Ask to connect".
+- "Open records" under a patient's shared message is an outlined button, as it is everywhere else, and is offered only while the connection is open and something is shared.
+
+### For clinic apps and their developers
+
+These change what an app sends; [@omn-edge/spine-client](https://github.com/OMN-Edge/spine-client) 0.7.0 does each, and Spine's own tests run against it. An app that calls the routes itself follows [docs/integrations.md](docs/integrations.md#5-a-link-for-an-appointment-when-it-is-booked) and [docs/clinic-backbone.md](docs/clinic-backbone.md#9-deposits-from-patients).
+
+- **A new drop-box version needs the app's certificate of its key.** `POST /api/backbone/clinics/:id/dropbox` takes `certificate`: the app's server signs `spine-dropbox-key:v1`, the app, the clinic, the version and the key with the app's registered signing key (`spineApp().dropboxCertificate`), for an owner or admin of that clinic. Without one that checks, `400 certificate`. Spine gives the certificate with the key, and a patient's device seals an appointment link's address only to a key whose certificate checks with the app's key it pinned; the app's page checks it before it seals a deposit (`depositPlace`, `sealDepositHeader`).
+- **Drop boxes with no certificate that checks take no appointment links** until the clinic makes a new version: every drop box set up before this release, and every one whose certificate was signed before the app replaced its keys. `GET /api/backbone/clinics/:id/dropbox` shows `needs_certificate: true`, the patient's side gets `certificate: null`, and the person is sent back with `#error=clinic_unavailable`. Have the page of the clinic's owner or an admin make the next version, once after the update and again after new keys.
+- **Following a deposit needs its secret.** A deposit's start answers a `secret` once; reading, finishing or cancelling the deposit needs it in `X-Deposit-Secret` (`404` without it, or with another). Deposits started before this release keep the old rule until they go.
+- An app keeps working when its developer's account is deleted, and waits for the support job to give it to another account, which can then change it, keys and secret included ([docs/integrations.md](docs/integrations.md), "When its developer's account is deleted"); one that never served anyone is deleted with the account.
+- A study is limited only by the instance's `SPINE_INBOX_STUDY_MB` (and the inbox totals and the patient's storage): the patient's device no longer refuses one past 2 GiB.
+
+### Security and privacy
+
+- `GET /api/practice/asks/:share`, which tells a doctor reading a link whether its patient is connected with them, answers at most sixty times a minute from one address.
+- Reviewed before release: each change was read by a code review; the drop box's certificate and the deposit's secret by a security review too, which found a way round the pin through a clinic's inbox (closed: an app's inbox is never pinned on first use, and the browser remembers its pin), and a final review of the whole found three places where the pieces met (links to a practice declined as a fraud kept open, a drop box left trusted after an app's new keys, this changelog missing what apps must change), fixed here with a test each. A browser check now drives the doctor's side end to end (`check:doctors`).
+
 ## 1.1.0
 
 ### For whoever runs an instance

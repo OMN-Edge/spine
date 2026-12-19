@@ -190,10 +190,12 @@ CREATE TABLE IF NOT EXISTS clinic_replies (
 CREATE INDEX IF NOT EXISTS idx_clinic_replies_inbox ON clinic_replies(inbox_id);
 
 -- A clinic's app registered with Spine (docs/integrations.md): its name, the addresses it may send a person back to, its signing and box keys, and
--- a person's review (support). user_id is the account that registered it. Its id is the client_id of "Sign in with Spine".
+-- a person's review (support). user_id is the account that registered it, or the one the support job gave it to; empty while it waits for a new developer,
+-- its developer's account having been deleted: it keeps working for its clinics and patients, and nobody can change it until it is given to another.
+-- Its id is the client_id of "Sign in with Spine".
 CREATE TABLE IF NOT EXISTS clinic_apps (
   id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES users(id),
+  user_id TEXT REFERENCES users(id),
   name TEXT NOT NULL,
   contact TEXT NOT NULL DEFAULT '',
   redirect_uris TEXT NOT NULL DEFAULT '[]',
@@ -296,11 +298,40 @@ CREATE INDEX IF NOT EXISTS idx_app_events_grant ON app_events(grant_id, at);
 ${backboneSchema}`;
 
 /**
+ * The apps account `$1` registered that never served anyone: no row of any table that names an app says it was used (`practice-store.test.ts` holds
+ * this list to the schema's tables with an `app_id`). Asked before the account's own rows go, so its own tries of its app count as use.
+ */
+export const UNSERVED_APPS = `SELECT a.id FROM clinic_apps a WHERE a.user_id = $1
+  AND NOT EXISTS (SELECT 1 FROM app_grants x WHERE x.app_id = a.id)
+  AND NOT EXISTS (SELECT 1 FROM app_usage x WHERE x.app_id = a.id)
+  AND NOT EXISTS (SELECT 1 FROM app_events x WHERE x.app_id = a.id)
+  AND NOT EXISTS (SELECT 1 FROM clinic_inboxes x WHERE x.app_id = a.id)
+  AND NOT EXISTS (SELECT 1 FROM backbone_clinics x WHERE x.app_id = a.id)
+  AND NOT EXISTS (SELECT 1 FROM backbone_sessions x WHERE x.app_id = a.id)
+  AND NOT EXISTS (SELECT 1 FROM backbone_deposit_sessions x WHERE x.app_id = a.id)`;
+
+/**
+ * The links patients shared with practice `$1`, ended at `$2` as the owner's own revoke of a share ends one (and the keys kept for visitors waiting on them
+ * dropped), where the practice's grants go without its patients' devices ending them: a practice declined as a fraud, or a doctor's account deleted. When a
+ * connection ends the ordinary way, the patient's device ends its links itself, from the grants it is still shown; here none would be left to show.
+ */
+export const PRACTICE_END_SHARES = [
+  'UPDATE shared_bundles SET revoked_at = $2 WHERE revoked_at IS NULL AND id IN (SELECT g.share_id FROM practice_grants g WHERE g.practice_user_id = $1 AND g.user_id = shared_bundles.user_id)',
+  'UPDATE shared_requests SET wrapped_key = NULL WHERE bundle_id IN (SELECT b.id FROM shared_bundles b JOIN practice_grants g ON g.share_id = b.id AND g.user_id = b.user_id WHERE g.practice_user_id = $1 AND b.revoked_at = $2)',
+] as const;
+
+/**
  * What an account's deletion removes of these, both sides: a connection, its messages, an ask and a grant name the account as the patient
  * or as the practice. `$1` is the account; each store writes it in its own way. The register trail is not removed but loses the account: it is
  * what flags the same number or certificate on another account later (docs/doctors.md, "What is kept").
  */
 export const PRACTICE_ERASE = [
+  // An app the account registered that never served anyone goes with it: nobody ever allowed it (the developer included), no clinic or inbox was made for
+  // it, nothing was counted for it and nothing happened with it (an app still waiting for review, or declined, usually). Asked first, while the
+  // account's own sessions, grants and inboxes are still there to count as use. Its codes not taken go first.
+  `DELETE FROM oauth_codes WHERE app_id IN (${UNSERVED_APPS})`,
+  `DELETE FROM app_usage_people WHERE app_id IN (${UNSERVED_APPS})`,
+  `DELETE FROM clinic_apps WHERE id IN (${UNSERVED_APPS})`,
   // The clinic backbone (docs/clinic-backbone.md): the server first passes each clinic the account owns to its next member, or deletes one with nobody
   // else with its records' files (`server/src/backbone/erase.ts`); what is left is the account's own memberships and sessions.
   'DELETE FROM backbone_sessions WHERE user_id = $1',
@@ -317,17 +348,15 @@ export const PRACTICE_ERASE = [
   'DELETE FROM backbone_care WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
   'DELETE FROM backbone_asks WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
   'DELETE FROM backbone_members WHERE user_id = $1',
-  // The apps the account registered go, with every code and grant of theirs, and every inbox made for them stops taking anything.
-  "UPDATE clinic_inboxes SET state = 'ended' WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)",
-  'DELETE FROM oauth_codes WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
-  'DELETE FROM app_usage_people WHERE grant_id IN (SELECT id FROM app_grants WHERE user_id = $1) OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
-  'DELETE FROM app_usage WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
-  // The account's own log of what apps did, and every row of the apps it registered (the "ended" rows kept without an account for others' apps stay).
-  'DELETE FROM app_events WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
-  'DELETE FROM app_grants WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
-  // The drop-box sessions its apps' servers opened.
-  'DELETE FROM backbone_deposit_sessions WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
-  'DELETE FROM clinic_apps WHERE user_id = $1',
+  // The apps it registered outlive it: each keeps its keys, grants, clinics, inboxes and counts, and waits for the support job to give it to another account
+  // (docs/integrations.md, "When its developer's account is deleted"). Only the account goes from it, with the key file sealed under that account's key,
+  // which nobody else could open.
+  'UPDATE clinic_apps SET user_id = NULL, sealed_keys = NULL WHERE user_id = $1',
+  // The account as a person: its codes, who it counted as for an app this month, its own log of what apps did (the "ended" rows kept without an account stay) and what it allowed.
+  'DELETE FROM oauth_codes WHERE user_id = $1',
+  'DELETE FROM app_usage_people WHERE grant_id IN (SELECT id FROM app_grants WHERE user_id = $1)',
+  'DELETE FROM app_events WHERE user_id = $1',
+  'DELETE FROM app_grants WHERE user_id = $1',
   'DELETE FROM inbox_studies WHERE user_id = $1',
   'DELETE FROM clinic_replies WHERE user_id = $1',
   'DELETE FROM clinic_deliveries WHERE user_id = $1',

@@ -28,6 +28,7 @@ import {
 import { reasonOf } from './failure.js';
 import { isLocalInstance, onlyTestPeople } from './sandbox-host.js';
 import { makeSandboxPeople, openApp } from './sandbox.js';
+import { giveApp } from './apps/give.js';
 
 /**
  * Operator commands. Accounts are created here, not through the web app: there is
@@ -49,6 +50,7 @@ import { makeSandboxPeople, openApp } from './sandbox.js';
  *   npm run cli -- metrics [--days=N]
  *   npm run cli -- list-users
  *   npm run cli -- open-app <app-id>   opens a clinic app that waits for review, as the support job would (docs/integrations.md)
+ *   npm run cli -- give-app <app-id> <email>   gives a clinic app whose developer's account was deleted to another account, as the support job would
  *   npm run cli -- sandbox-people   on a test copy only: invented people to try a clinic app with, their passwords printed once
  *   npm run cli -- invoices [retry|settle <reference>]   the invoices that stopped for the operator, the EU consumer sales so far, and what to do about one
  *   npm run cli -- usage [--month=YYYY-MM] [--top=N]   what each account really used, and how near the hidden ceilings (estimates, numbers only)
@@ -85,6 +87,7 @@ const USAGE = `usage:
   delete-user <email> [--yes]
   list-users
   open-app <app-id>
+  give-app <app-id> <email>
   sandbox-people
   invoices [retry|settle <reference>]
   usage [--month=YYYY-MM] [--top=N]
@@ -424,6 +427,18 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       if (done === 'none') { io.err(`no app ${id}`); return 1; }
       if (done === 'declined') { io.err(`${id} was declined or closed: its owner changes it and it waits again`); return 1; }
       io.out(done === 'opened' ? `opened ${id}: people can sign in to it now` : `${id} is open already`);
+      return 0;
+    }
+
+    // The support job's "Give it to an account", for an app whose developer's account was deleted (docs/integrations.md, "When its developer's account is deleted").
+    case 'give-app': {
+      const [id = '', email = ''] = positional;
+      if (!/^[A-Za-z0-9_-]{22}$/.test(id) || !email) { io.err('give-app needs the app\'s id (its client_id) and the address of the account to give it to'); return 2; }
+      const done = await giveApp(store, id, email, null, new Date().toISOString());
+      if (done === 'none') { io.err(`no app ${id}`); return 1; }
+      if (done === 'has developer') { io.err(`${id} has a developer: only an app whose developer's account was deleted is given`); return 1; }
+      if (done === 'no account') { io.err(`no account of ${email} that can take it: it must exist, its address be confirmed and it not wait for approval`); return 1; }
+      io.out(`gave ${id} to ${email}: it can change the app from its Clinic apps page now${getMailer().enabled ? ', and was told by mail' : ' (no mailer is set up, so tell them yourself)'}`);
       return 0;
     }
 

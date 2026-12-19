@@ -161,6 +161,6 @@ async function shareTheVisit(connection: PatientConnection, doctorKey: Uint8Arra
     const key = new URL(made.url).hash.slice(1);
     if (!key) throw new Error('the new link carries no key');
     await api.connections.grant(made.id, connection.id, await sealLinkKeyFor(unlocked, doctorKey, key), made.expires_at);
-    await api.connections.write(connection.id, await sealPracticeMessage(unlocked, doctorKey, { by: 'patient', kind: 'shared', text, ask: null, documents: 0, until: made.expires_at }));
+    await api.connections.write(connection.id, await sealPracticeMessage(unlocked, doctorKey, { by: 'patient', kind: 'shared', text, ask: null, documents: 0, until: made.expires_at, visit: true }));
   });
 }

@@ -200,13 +200,15 @@ CREATE TABLE IF NOT EXISTS backbone_log (
 );
 CREATE INDEX IF NOT EXISTS idx_backbone_log_clinic ON backbone_log(clinic_id, at);
 
--- The public half of each version of a clinic's drop-box key pair: a patient's device seals the header of a deposit to the latest.
+-- The public half of each version of a clinic's drop-box key pair: a patient's device seals the header of a deposit to the latest. certificate is the
+-- app's signature over it (core/src/dropbox-certificate.ts), which a patient's device checks with the app's key it pinned; none for a version made before.
 CREATE TABLE IF NOT EXISTS backbone_dropbox (
   clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
   version INTEGER NOT NULL,
   public_key TEXT NOT NULL,
   created_by TEXT NOT NULL,
   created_at TEXT NOT NULL,
+  certificate TEXT,
   PRIMARY KEY (clinic_id, version)
 );
 
@@ -224,7 +226,8 @@ CREATE INDEX IF NOT EXISTS idx_backbone_dropbox_keys_member ON backbone_dropbox_
 -- bytes are in the object store, sealed by the patient's device under a key of the file's own; header (its name, type, size and that key) is sealed to
 -- the clinic's drop-box key, so Spine reads none of it. States: uploading (its bytes are on their way, until expires_at), pending (waiting for review,
 -- until expires_at), accepted (a care file's record names it), rejected and expired (the bytes are gone). It names no account and no patient:
--- opened_by is the hash of the drop-box session it was started in (backbone_deposit_sessions), which bounds what one session has open and waiting.
+-- opened_by is the hash of the drop-box session it was started in (backbone_deposit_sessions), which bounds what one session has open and waiting;
+-- secret_hash the hash of the deposit's own secret, told once to the browser that started it, which every later call of the patient's side carries.
 CREATE TABLE IF NOT EXISTS backbone_deposits (
   id TEXT PRIMARY KEY,
   clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
@@ -240,7 +243,8 @@ CREATE TABLE IF NOT EXISTS backbone_deposits (
   decided_by TEXT,
   decided_at TEXT,
   created_at TEXT NOT NULL,
-  expires_at TEXT NOT NULL
+  expires_at TEXT NOT NULL,
+  secret_hash TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_backbone_deposits_clinic ON backbone_deposits(clinic_id, state, created_at);
 CREATE INDEX IF NOT EXISTS idx_backbone_deposits_expires ON backbone_deposits(expires_at);

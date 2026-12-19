@@ -5,7 +5,7 @@ import { join } from 'path';
 import { randomBytes } from 'crypto';
 import { buildTestApp, loginAs, loginSession } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
-import { PIECE_BYTES } from 'spine-core/routes/kept-files.js';
+import { MAX_KEPT_BYTES, PIECE_BYTES } from 'spine-core/routes/kept-files.js';
 
 /**
  * A file kept and not read, such as a scan a clinic sent with a visit (docs/integrations.md, "A large file in a visit"): started with its size, taken a
@@ -83,9 +83,12 @@ describe('kept files', () => {
     expect((await app.inject({ method: 'GET', url: '/api/kept-files', headers: { cookie } })).json().files.map((f: { id: string }) => f.id)).not.toContain(ID);
   });
 
-  it('refuses a start that is not in form, one past two gibibytes, and an id of another file', async () => {
+  it('refuses a start that is not in form, one past what a kept file can be, and an id of another file', async () => {
     expect((await start('short', 10)).json()).toMatchObject({ code: 'invalid' });
-    expect((await start('study-toolarge-0000001', 2 * 1024 * 1024 * 1024 + 1)).json()).toMatchObject({ code: 'invalid' });
+    // How large a study may be is the server's setting (SPINE_INBOX_STUDY_MB): the device takes one past 2 GiB, in as many pieces as its size makes.
+    const large = 5 * 1024 * 1024 * 1024 + 7;
+    expect((await start('study-large-000000001', large)).json()).toMatchObject({ file: { size: large, pieces: Math.ceil(large / PIECE_BYTES), state: 'saving' } });
+    expect((await start('study-toolarge-0000001', MAX_KEPT_BYTES + 1)).json()).toMatchObject({ code: 'invalid' });
     expect((await start('study-nosize-00000001', 0)).json()).toMatchObject({ code: 'invalid' });
     await start('study-again-000000001', 1000);
     expect((await start('study-again-000000001', 2000)).json()).toMatchObject({ code: 'exists' });
