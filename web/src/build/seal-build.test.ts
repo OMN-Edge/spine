@@ -95,4 +95,12 @@ describe('a build that names its own folder', () => {
     const leaking = built({ ...FILES, 'assets/index-A.js': 'at /app/web/src/x.ts:1' });
     expect(buildPathLeaks(leaking, '/app')).toEqual(['assets/index-A.js']);
   });
+
+  it('does not take the end of a longer path for the folder: spine/v1/app/ in the code is not /app', () => {
+    const dir = built({ ...FILES, 'assets/index-A.js': 'const n=s.from_string(`spine/v1/app/${t}`)' });
+    expect(buildPathLeaks(dir, '/app')).toEqual([]);
+    for (const leak of ['"/app/web/src/x.ts"', 'file:///app/web/src/x.ts', ' /app/node_modules/y.js', '(/app/web/src/x.ts:1:2)']) {
+      expect(buildPathLeaks(built({ ...FILES, 'assets/index-A.js': leak }), '/app'), leak).toEqual(['assets/index-A.js']);
+    }
+  });
 });
