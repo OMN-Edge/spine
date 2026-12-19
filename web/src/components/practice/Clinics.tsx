@@ -17,6 +17,31 @@ import VertebraMark from '../VertebraMark';
  */
 export type { LinkRequest };
 
+/**
+ * Requests this device answered whose delivery the server has not yet marked taken (that call failed after the answer went). Kept in this browser so
+ * the request is not shown again, and a second "Give the link" cannot make a second link; best effort, storage may be off.
+ */
+const ANSWERED = 'spine.inbox-answered';
+function answeredHere(): string[] {
+  try { return JSON.parse(localStorage.getItem(ANSWERED) ?? '[]') as string[]; } catch { return []; }
+}
+function keepAnswered(list: string[]): void {
+  try { localStorage.setItem(ANSWERED, JSON.stringify(list.slice(-200))); } catch { /* storage off: the request shows again until it is taken */ }
+}
+export function rememberAnswered(delivery: string): void {
+  const held = answeredHere();
+  if (!held.includes(delivery)) keepAnswered([...held, delivery]);
+}
+
+/** The requests still to answer: one answered here is left out, and its delivery is marked taken again; once the server takes it, it is forgotten. */
+export async function unanswered(requests: LinkRequest[], take: (inbox: string, delivery: string) => Promise<unknown> = (inbox, delivery) => api.inboxes.take(inbox, delivery)): Promise<LinkRequest[]> {
+  const held = answeredHere();
+  const taken: string[] = [];
+  for (const r of requests) if (held.includes(r.delivery)) await take(r.inbox.id, r.delivery).then(() => { taken.push(r.delivery); }, () => undefined);
+  if (taken.length > 0) keepAnswered(answeredHere().filter(d => !taken.includes(d)));
+  return requests.filter(r => !held.includes(r.delivery));
+}
+
 export function useClinicInboxes(active: boolean) {
   const [inboxes, setInboxes] = useState<ClinicInbox[] | null>(null);
   const [requests, setRequests] = useState<LinkRequest[]>([]);
@@ -37,7 +62,7 @@ export function useClinicInboxes(active: boolean) {
         const done = await takeInWaiting(unlocked, inbox, text => setNotices(n => [...n, text]), { t, tn });
         waiting.push(...done.requests);
       }
-      setRequests(waiting);
+      setRequests(await unanswered(waiting));
     } catch {
       /* The next round tries again; nothing was taken out that was not taken in. */
     } finally {
@@ -88,11 +113,15 @@ export function ClinicView({ inbox, requests, onChanged }: { inbox: ClinicInbox;
   const [busy, setBusy] = useState(false);
   const [ending, setEnding] = useState(false);
   const [error, setError] = useState('');
+  const [note, setNote] = useState('');
   const answer = async (r: LinkRequest, yes: boolean) => {
     const unlocked = vaultState.session()?.unlocked;
     if (!unlocked) return;
     setBusy(true);
     setError('');
+    setNote('');
+    // Whether the answer reached the clinic's inbox: after that, a failure only leaves the delivery unmarked, and the answer is not given twice.
+    let sent = false;
     try {
       // The link is made of the records open now: only those the clinic was connected to may be given.
       if (yes && (await device.profiles()).current !== inbox.profile_id) { setError(t('Open the records this clinic was connected to first, then give the link.')); return; }
@@ -109,15 +138,24 @@ export function ClinicView({ inbox, requests, onChanged }: { inbox: ClinicInbox;
           const sealedAddress = await sealToClinic(made.url, found.dropbox!.public_key);
           await api.inboxes.reply(inbox.id, await sealReply(key, r.clinic.box_key, { v: 2, kind: 'link', clinic: found.clinic.id, dropbox_version: found.dropbox!.version, sealed_address: sealedAddress, until: made.expires_at }));
         });
+        sent = true;
       } else if (yes) {
         const made = await api.share.create({ label: r.clinic.name, scope: 'all', expires_hours: r.hours, include_scans: true, require_approval: false });
         await handOver(made.id, async () => { await api.inboxes.reply(inbox.id, await sealReply(key, r.clinic.box_key, { v: 1, kind: 'link', address: made.url, until: made.expires_at })); });
+        sent = true;
       } else {
         await api.inboxes.reply(inbox.id, await sealReply(key, r.clinic.box_key, { v: 1, kind: 'declined' }));
+        sent = true;
       }
       await api.inboxes.take(inbox.id, r.delivery);
       onChanged();
     } catch (err) {
+      if (sent) {
+        rememberAnswered(r.delivery);
+        setNote(t('Your answer was sent. The request goes from this list once Spine has it marked as answered.'));
+        onChanged();
+        return;
+      }
       setError(err instanceof LinkLeftLive ? t('It was not shared, but the link made for it is still open. End it from Share.') : t('Your answer was not sent. Check your connection and try again.'));
     } finally { setBusy(false); }
   };
@@ -125,7 +163,9 @@ export function ClinicView({ inbox, requests, onChanged }: { inbox: ClinicInbox;
     setError('');
     try { await api.inboxes.end(inbox.id); onChanged(); } catch { setError(t('It was not disconnected. Check your connection and try again.')); }
   };
-  const mine = requests.filter(r => r.inbox.id === inbox.id);
+  // One answered here leaves at once, before the list is asked again: pressed twice, it would be answered twice.
+  const held = answeredHere();
+  const mine = requests.filter(r => r.inbox.id === inbox.id && !held.includes(r.delivery));
   // For an app's inbox, the name of the clinic each request is for, as Spine has it: the person sees who will open the link.
   const [clinicNames, setClinicNames] = useState<Record<string, string>>({});
   const wanted = inbox.app_id ? [...new Set(mine.map(r => r.clinicId).filter((id): id is string => !!id))].join(',') : '';
@@ -141,6 +181,7 @@ export function ClinicView({ inbox, requests, onChanged }: { inbox: ClinicInbox;
       <h3 className="font-display text-xl text-gray-900">{inbox.label || t('A clinic’s software')}</h3>
       <p className="mt-1 text-sm text-gray-600">{t('Connected on {date}. It sends each visit’s documents to these records.', { date: format.date(inbox.created_at) })}</p>
       {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
+      {note && <p role="status" className="mt-3 text-sm text-gray-700">{note}</p>}
       {inbox.waiting > 0 && mine.length === 0 && <p className="mt-3 text-sm text-gray-700">{t('Something waits from this clinic. It is taken in when the records it was connected to are open.')}</p>}
       {mine.map(r => (
         <div key={r.delivery} className="mt-4 rounded-lg border border-dashed border-brand-200 bg-white p-3">

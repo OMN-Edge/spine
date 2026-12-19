@@ -3839,5 +3839,6 @@
  "It was not disconnected. Check your connection and try again.": "Nu s-a deconectat. Verifică conexiunea și încearcă din nou.",
  "Some of what you shared with {name} could not be ended. Check your connection and try again, or end it from Share.": "O parte din ce ai împărtășit cu {name} nu a putut fi încheiată. Verifică conexiunea și încearcă din nou, sau încheie-o din Împărtășește.",
  "The connection was not ended. Check your connection and try again.": "Conexiunea nu s-a încheiat. Verifică conexiunea și încearcă din nou.",
- "This practice is not open now. Answer again once it is.": "Acest cabinet nu e deschis acum. Răspunde din nou după ce se deschide."
+ "This practice is not open now. Answer again once it is.": "Acest cabinet nu e deschis acum. Răspunde din nou după ce se deschide.",
+ "Your answer was sent. The request goes from this list once Spine has it marked as answered.": "Răspunsul tău s-a trimis. Cererea dispare din listă după ce Spine o marchează ca răspunsă."
 }

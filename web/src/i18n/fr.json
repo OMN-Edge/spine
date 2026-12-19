@@ -3839,5 +3839,6 @@
  "It was not disconnected. Check your connection and try again.": "La déconnexion n’a pas été faite. Vérifiez votre connexion et réessayez.",
  "Some of what you shared with {name} could not be ended. Check your connection and try again, or end it from Share.": "Une partie de ce que vous avez partagé avec {name} n’a pas pu prendre fin. Vérifiez votre connexion et réessayez, ou mettez-y fin depuis Partager.",
  "The connection was not ended. Check your connection and try again.": "La connexion n’a pas pris fin. Vérifiez votre connexion et réessayez.",
- "This practice is not open now. Answer again once it is.": "Ce cabinet n’est pas ouvert pour l’instant. Répondez à nouveau quand il le sera."
+ "This practice is not open now. Answer again once it is.": "Ce cabinet n’est pas ouvert pour l’instant. Répondez à nouveau quand il le sera.",
+ "Your answer was sent. The request goes from this list once Spine has it marked as answered.": "Votre réponse a été envoyée. La demande quitte cette liste une fois que Spine l’a marquée comme répondue."
 }
