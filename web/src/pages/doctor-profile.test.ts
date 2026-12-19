@@ -12,6 +12,15 @@ describe('the key a scanned sign carries', () => {
     expect(keyCheck('', print)).toBe('none');
   });
 
+  it('has no answer while the fingerprint of the practice’s key is still worked out, and Connect waits for one', () => {
+    expect(keyCheck(`#k=${print}`, undefined)).toBe('pending');
+    expect(keyCheck('', undefined)).toBe('none');
+    expect(keyCheck(`#k=${print}`, '')).toBe('none');
+    const page = readFileSync(new URL('./DoctorProfile.tsx', import.meta.url), 'utf8');
+    expect(page).toContain("disabled={busy || check === 'pending' || check === 'different'}");
+    expect(page).toContain("if (!unlocked || !slug || check === 'pending' || check === 'different') return;");
+  });
+
   it('is compared with the fingerprint on the connect page too, not with the eight characters a person reads, which always differed and kept Connect off', () => {
     expect(keyCheck(`#k=${print}`, print.slice(0, 8))).toBe('different');
     const page = readFileSync(new URL('./DoctorProfile.tsx', import.meta.url), 'utf8');

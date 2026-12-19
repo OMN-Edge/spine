@@ -70,7 +70,7 @@ async function intake(unlocked: UnlockedKeys, inbox: ClinicInbox, said: (text: s
       if (outcome.outcome === 'taken' && largeFiles.length === 0 && got.refused === 0 && got.dropped === 0) done.clean++; else done.unclean++;
       const clinic = from;
       const text = [
-        got.taken > 0 ? t('{clinic} sent {n} documents of a visit on {date}. They are being read.', { clinic, n: got.taken, date: e.visit.date }) : null,
+        got.taken > 0 ? tn(got.taken, '{clinic} sent {n} document of a visit on {date}. It is being read.', '{clinic} sent {n} documents of a visit on {date}. They are being read.', { clinic, date: e.visit.date }) : null,
         got.already > 0 ? tn(got.already, '{n} document {clinic} sent was already in your records, and was left as it was.', '{n} documents {clinic} sent were already in your records, and were left as they were.', { clinic }) : null,
         got.refused > 0 ? tn(got.refused, '{n} file {clinic} sent could not be taken in.', '{n} files {clinic} sent could not be taken in.', { clinic }) : null,
         largeFiles.length > 0 ? tn(largeFiles.length, '{clinic} sent {n} large file to keep. Open Upload to take it in or decline it.', '{clinic} sent {n} large files to keep. Open Upload to take them in or decline them.', { clinic }) : null,

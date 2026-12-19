@@ -70,7 +70,7 @@ describe('taking in one inbox, as the chat panel does and the consent page does'
     const done = await takeInWaiting(unlocked, inboxOf() as never, t => said.push(t), words);
     expect(done).toMatchObject({ failed: 0, clean: 1, unclean: 0, requests: [] });
     expect(said).toEqual(done.notes);
-    expect(said.join(' ')).toContain('documents of a visit on');
+    expect(said.join(' ')).toContain('of a visit on');
     expect(calls).toEqual(['take in', 'take inbox-old-000001/delivery-000001 {"outcome":"taken"}']);
   });
 

@@ -633,6 +633,27 @@ describe('what the device keeps in the vault', () => {
       expect(blobs(objects)).toHaveLength(3);
     });
 
+    it('keeps what a save put once a log part naming it was sent, though the save fails after, so another device reads the file', async () => {
+      const { store, objects } = fakeVault();
+      let sent = false;
+      const flaky: ObjectStore = {
+        ...store,
+        async put(kind, id, data, base) { const seq = await store.put(kind, id, data, base); if (kind === 'log') sent = true; return seq; },
+        async list(since) { if (sent) throw new Error('the network went'); return store.list(since); },
+      };
+      const first = await device(flaky);
+      await first.p.load();
+      fs.mkdirSync('/data/originals', { recursive: true });
+      fs.writeFileSync('/data/originals/scan.pdf', big());
+      await expect(first.p.save()).rejects.toThrow(/network/);
+      expect(blobs(objects)).toHaveLength(3);
+
+      memory.clear();
+      const fresh = await device(store);
+      await fresh.p.load();
+      expect((fs.readFileSync('/data/originals/scan.pdf') as Buffer).length).toBe(PIECE_BYTES * 2 + 5);
+    });
+
     it('removes only files of these records: a row naming another kind of object does not make the device remove it', async () => {
       const { store, objects } = fakeVault();
       const seq = await store.put('profile' as never, 'profile-record-01', new Uint8Array([9]), 0);
