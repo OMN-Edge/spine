@@ -42,7 +42,7 @@ describe('a practice that could not be read', () => {
     const source = readFileSync(new URL('./Practice.tsx', import.meta.url), 'utf8');
     expect(source.match(/openAddressedLink\(/g)).toHaveLength(1);
     expect(source.match(/= useOpenRecords\(\)/g)).toHaveLength(2);
-    expect(source.match(/\{failure && <p role="alert"/g)).toHaveLength(1);
+    expect(source.match(/\{\(failure \|\| endFailed\) && <p role="alert"/g)).toHaveLength(1);
     expect(source).toContain('{(error || failure) && <p role="alert"');
   });
 });
