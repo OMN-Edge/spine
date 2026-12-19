@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type OwnPractice, type PublicPractice } from './api';
+import { api, type OwnPractice, type PracticePatient, type PublicPractice } from './api';
 import { vaultState } from './crypto/vault-state';
-import { openLinkKey, trustedKey, pinKey, type Trusted } from './crypto/practice';
+import { openLinkKey, openPracticeMessage, trustedKey, pinKey, type PracticeMessage, type Trusted } from './crypto/practice';
 import { sodium, toB64 } from './crypto/sodium';
 
 /**
@@ -117,6 +117,46 @@ export async function openAddressedLink(connectionId: string, pin: string | null
   if (!key) return 'broken';
   window.open(`/share/${grant.share_id}#${key}`, '_blank', 'noopener');
   return 'opened';
+}
+
+/**
+ * What one of a patient's shares holds, as the doctor's device reads it from the message the patient's device wrote with it (sealed, so the
+ * server never knows): today's visit, everything, or documents they chose and how many; null when no message of theirs says.
+ */
+export type SharedWhat = { kind: 'visit' | 'all' } | { kind: 'documents'; count: number } | null;
+export interface ShareChoice { grant: PracticePatient['grants'][number]; what: SharedWhat }
+type Shared = Extract<PracticeMessage, { kind: 'shared' }>;
+
+/** The shares a patient addresses to this doctor now, the one that ends last first, each with what it holds: told by the message whose end is the share's. */
+export function sharesOf(grants: PracticePatient['grants'], shared: Array<Pick<Shared, 'documents' | 'until' | 'visit'>>): ShareChoice[] {
+  // Each message tells of one share at most: two shares that end at the same moment are not both given one message's words.
+  const left = [...shared];
+  return [...grants].sort((a, b) => b.ends_at.localeCompare(a.ends_at)).map(grant => {
+    const at = left.findIndex(s => Date.parse(s.until) === Date.parse(grant.ends_at));
+    const m = at < 0 ? null : left.splice(at, 1)[0];
+    return { grant, what: !m ? null : m.visit ? { kind: 'visit' } : m.documents > 0 ? { kind: 'documents', count: m.documents } : { kind: 'all' } };
+  });
+}
+
+/** Reads the patient's messages of a connection, every page of them, for what each of their shares holds; a share no message opened for is told as unknown. */
+export async function readShares(p: PracticePatient): Promise<ShareChoice[]> {
+  const unlocked = vaultState.session()?.unlocked;
+  const trusted = await keyForConnection(p.id, p.pin, p.public_key);
+  if (!unlocked || !trusted?.key) return sharesOf(p.grants, []);
+  const shared: Shared[] = [];
+  for (let after = 0; ;) {
+    const { messages } = await api.connections.messages(p.id, after);
+    for (const r of messages) {
+      if (r.mine) continue;
+      const m = await openPracticeMessage(unlocked, trusted.key, r.body);
+      if (m?.kind === 'shared' && m.by === 'patient') shared.push(m);
+    }
+    // The server answers two hundred at most: a full page may have more after it. A page that does not move on (a server's fault) ends the reading.
+    const last = messages.length ? messages[messages.length - 1].seq : after;
+    if (messages.length < 200 || last <= after) break;
+    after = last;
+  }
+  return sharesOf(p.grants, shared);
 }
 
 /** A link made for someone is still live although giving it to them failed: ending it failed too (`handOver`). */

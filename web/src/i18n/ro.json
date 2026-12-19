@@ -3840,5 +3840,10 @@
  "Some of what you shared with {name} could not be ended. Check your connection and try again, or end it from Share.": "O parte din ce ai împărtășit cu {name} nu a putut fi încheiată. Verifică conexiunea și încearcă din nou, sau încheie-o din Împărtășește.",
  "The connection was not ended. Check your connection and try again.": "Conexiunea nu s-a încheiat. Verifică conexiunea și încearcă din nou.",
  "This practice is not open now. Answer again once it is.": "Acest cabinet nu e deschis acum. Răspunde din nou după ce se deschide.",
- "Your answer was sent. The request goes from this list once Spine has it marked as answered.": "Răspunsul tău s-a trimis. Cererea dispare din listă după ce Spine o marchează ca răspunsă."
+ "Your answer was sent. The request goes from this list once Spine has it marked as answered.": "Răspunsul tău s-a trimis. Cererea dispare din listă după ce Spine o marchează ca răspunsă.",
+ "Something they shared": "Ceva ce a împărtășit",
+ "{n} chosen document|{n} chosen documents": "{n} document ales|{n} documente alese|{n} de documente alese",
+ "What {name} shares with you": "Ce împărtășește {name} cu tine",
+ "More than one thing is shared with you now. Choose what to open.": "Ți s-au împărtășit acum mai multe lucruri. Alege ce să deschizi.",
+ "The patient will no longer be able to write to you, and Open records will no longer open what they shared. They cannot connect with you again. What was written stays here for you to read.": "Pacientul nu îți va mai putea scrie, iar Deschide documentele nu va mai deschide ce a împărtășit. Nu se va mai putea conecta cu tine. Mesajele rămân aici, ca să le poți citi."
 }

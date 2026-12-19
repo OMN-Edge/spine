@@ -3840,5 +3840,10 @@
  "Some of what you shared with {name} could not be ended. Check your connection and try again, or end it from Share.": "Ein Teil dessen, was Sie mit {name} geteilt haben, konnte nicht beendet werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut, oder beenden Sie es unter Teilen.",
  "The connection was not ended. Check your connection and try again.": "Die Verbindung wurde nicht beendet. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
  "This practice is not open now. Answer again once it is.": "Diese Praxis ist gerade nicht geöffnet. Antworten Sie erneut, sobald sie es ist.",
- "Your answer was sent. The request goes from this list once Spine has it marked as answered.": "Ihre Antwort wurde gesendet. Die Anfrage verschwindet aus dieser Liste, sobald Spine sie als beantwortet vermerkt hat."
+ "Your answer was sent. The request goes from this list once Spine has it marked as answered.": "Ihre Antwort wurde gesendet. Die Anfrage verschwindet aus dieser Liste, sobald Spine sie als beantwortet vermerkt hat.",
+ "Something they shared": "Etwas Geteiltes",
+ "{n} chosen document|{n} chosen documents": "{n} ausgewähltes Dokument|{n} ausgewählte Dokumente",
+ "What {name} shares with you": "Was {name} mit Ihnen teilt",
+ "More than one thing is shared with you now. Choose what to open.": "Mit Ihnen wird gerade mehr als eines geteilt. Wählen Sie, was Sie öffnen möchten.",
+ "The patient will no longer be able to write to you, and Open records will no longer open what they shared. They cannot connect with you again. What was written stays here for you to read.": "Der Patient kann Ihnen nicht mehr schreiben, und Unterlagen öffnen öffnet nicht mehr, was er geteilt hat. Er kann sich nicht erneut mit Ihnen verbinden. Was geschrieben wurde, bleibt hier zum Lesen."
 }

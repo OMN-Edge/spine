@@ -1383,7 +1383,7 @@ A dentist opens `/practice`, writes who they are, gives a photo of their members
 - On the patients' page and on the sign, "Show the code" puts the code alone on the whole screen, white in both themes with the screen kept on, for a doctor who holds a phone out; the profile's address is copied or, on a phone, shared.
 - A conversation between a patient and a doctor is drawn from the same parts as the one with support (the other side's card, the bubble, the field), and the panel names the open page ("Looking at") only where the assistant is, never under a doctor's name.
 
-Status: auto (`server/src/__tests__/practices.test.ts` on SQLite, Postgres, the accounts-only store and the browser's SQLite; `core/src/__tests__/practice-store.test.ts`; `server/src/__tests__/practice-register.test.ts` reads the register's answer). Screens: `web/src/practice-words.test.ts` (languages and answering in the reader's language), `components/practice/CodeScreen.test.tsx` (the code on the whole screen), `components/chats.test.tsx` (the conversations' shared parts, chat-kit's), `components/ChatPanel.test.ts` (where the open page is named), `pages/public-pages.test.tsx` (the pages for doctors and for developers show the sign, the choices, a conversation and what a patient ticks).
+Status: auto (`server/src/__tests__/practices.test.ts` on SQLite, Postgres, the accounts-only store and the browser's SQLite; `core/src/__tests__/practice-store.test.ts`; `server/src/__tests__/practice-register.test.ts` reads the register's answer). In a browser, `npm run check:doctors` (web/) drives it with the register lookup off: who the doctor is, an invented number and certificate, the support job opening it from Practices, and the code on the patients' page read as a camera would. Screens: `web/src/practice-words.test.ts` (languages and answering in the reader's language), `components/practice/CodeScreen.test.tsx` (the code on the whole screen), `components/chats.test.tsx` (the conversations' shared parts, chat-kit's), `components/ChatPanel.test.ts` (where the open page is named), `pages/public-pages.test.tsx` (the pages for doctors and for developers show the sign, the choices, a conversation and what a patient ticks).
 
 ### 20.2 Connecting with a doctor
 A patient scans the code on the doctor's sign, checks the profile and chooses what the doctor may see: nothing, today's visit, or documents they choose.
@@ -1392,7 +1392,7 @@ A patient scans the code on the doctor's sign, checks the profile and chooses wh
 - A code whose key characters are not the practice's key says not to connect, and the button does not work.
 - Today's visit is a link of everything for two hours, addressed to the doctor alone and said in the conversation; it lets the doctor ask Spine's assistant about it unless the patient takes that tick off.
 
-Status: auto for the server's part (`practices.test.ts`) and the sealing (`web/src/crypto/practice.test.ts`).
+Status: auto for the server's part (`practices.test.ts`) and the sealing (`web/src/crypto/practice.test.ts`); `check:doctors` scans the code, connects sharing today's visit, and shares a chosen document after it.
 
 ### 20.3 A doctor asks to connect after a link
 A doctor signed in to an open practice opens a link a patient sent, and the page offers to ask the patient to connect, with a note.
@@ -1406,9 +1406,11 @@ Status: auto for the server's part (`practices.test.ts`).
 Patient and doctor write in a conversation sealed between their accounts. The doctor asks to see something; the patient's device offers documents whose words match, the patient ticks them and chooses how long, and the doctor opens them from the conversation or the list of patients.
 
 - Each side pins the other's key, and a different key later opens nothing and is said.
+- A patient who shares more than one thing with the doctor at once (today's visit and documents chosen for a month, say): "Open records" lists each, with what it holds (today's visit, everything, or how many documents were chosen, read from the patient's sealed message that came with it) and until when, and the doctor chooses; one share opens with no choice.
 - Fifty messages a day for each side; ending the connection stops writing and the links listed to the doctor.
+- Either side can end it. The doctor ends it from the conversation: a quiet "End the connection" in its header, then a line that says what it does (the patient can no longer write, Open records no longer opens what they shared, they cannot connect again) and the red button. The patient's side then says the connection has ended.
 
-Status: auto for the server's part and the sealing (`practices.test.ts`, `practice.test.ts`).
+Status: auto for the server's part and the sealing (`practices.test.ts`, `practice.test.ts`); what each share holds, `web/src/practice-shares.test.ts`; the list of shares and the ending's words, `components/practice/doctor-side.test.tsx`. In a browser, `check:doctors` opens records with two shares (the list, then each share in a tab of its own), writes both ways (the server holding none of the words), and the doctor ends the connection: the patient sees it ended and connecting again is refused.
 
 ### 20.5 A clinic's app, signed in to with Spine, sends a visit
 Someone registers a clinic's app at `/clinic-apps`; a person with the support job opens it under Support, Clinic apps. A patient presses "Sign in with Spine" in the app, ticks on the consent page what it may have, and goes back to it; after a visit the app sends the documents.
