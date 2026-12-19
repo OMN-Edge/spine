@@ -44,10 +44,10 @@ export function hashLines(dir) {
 
 /**
  * The built text files that name `root`, the folder the build ran in. Only as a whole name: in the container the folder is `/app`, which is also the
- * start of `/apple-touch-icon.png`, and a longer name is not the folder.
+ * start of `/apple-touch-icon.png` and the end of `spine/v1/app/`, and neither a longer name nor the end of a longer path is the folder.
  */
 export function buildPathLeaks(dir, root) {
-  const names = new RegExp(`${root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_.-])`);
+  const names = new RegExp(`(?<![A-Za-z0-9_.-])${root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_.-])`);
   return listFiles(dir)
     .filter(f => /\.(js|mjs|css|html|json|webmanifest|txt|svg)$/.test(f))
     .filter(f => names.test(fs.readFileSync(path.join(dir, f), 'latin1')));
