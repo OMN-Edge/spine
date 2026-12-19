@@ -121,6 +121,14 @@ async function heard<T>(work: Promise<T>, silentMs: number): Promise<T> {
   } finally { clearTimeout(timer); }
 }
 
+/**
+ * A call to the relay answered with one JSON body (the embeddings): its headers and then its body each within the silence a model call is held to, so a
+ * connection lost before or during the answer is the service not answering rather than a wait for ever.
+ */
+export async function askRelay<T>(endpoint: string, path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  return answerOf<T>(await heard(postToRelay(endpoint, path, body, signal), hooks.silentMs ?? SILENT_MS), signal);
+}
+
 async function* chunksOf(body: ReadableStream<Uint8Array> | null, signal?: AbortSignal): AsyncGenerator<Uint8Array> {
   if (!body) return;
   const reader = body.getReader();

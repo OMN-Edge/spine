@@ -771,4 +771,39 @@ describe('deposits from patients', () => {
       useObjects(() => createObjects());
     }
   });
+
+  it('finishes a deposit whose bytes were put in place when the finish before could not write its row, instead of asking for every byte again', async () => {
+    const { id, d } = await clinic();
+    const who = await fresh('retry1');
+    const size = 2 * UNIT;
+    const bytes = randomBytes(size);
+    const up = (await start(who, d, size)).json();
+    expect((await piece(up.upload, `bytes 0-${size - 1}/${size}`, bytes)).statusCode).toBe(200);
+    const failing = vi.spyOn(getAccountsStore().backbone, 'finishDeposit').mockRejectedValueOnce(new Error('the database went away'));
+    try {
+      expect((await pt(who, 'POST', `/api/backbone/deposits/${up.deposit.id}/finish`)).statusCode).toBe(500);
+    } finally { failing.mockRestore(); }
+    expect((await pt(who, 'GET', `/api/backbone/deposits/${up.deposit.id}`)).json().deposit).toMatchObject({ state: 'uploading', received: size });
+    const again = await pt(who, 'POST', `/api/backbone/deposits/${up.deposit.id}/finish`);
+    expect(again.statusCode).toBe(200);
+    expect(again.json().deposit.state).toBe('pending');
+    expect(await objects().get(depositKey(id, up.deposit.id))).toEqual(bytes);
+  });
+
+  it('leaves an upload for the next sweep when the store cannot say what it received, rather than end it as if it had nothing', async () => {
+    const { d } = await clinic();
+    const who = await fresh('unsure1');
+    const up = (await start(who, d, 2 * UNIT)).json();
+    expect((await piece(up.upload, `bytes 0-${UNIT - 1}/${2 * UNIT}`, randomBytes(UNIT))).statusCode).toBe(308);
+    const resumable = objects().resumable;
+    if (resumable.kind !== 'pieces') throw new Error('the tests run on a disk');
+    const unsure = vi.spyOn(resumable, 'received').mockRejectedValue(new Error('the disk did not answer'));
+    try {
+      await sweepDeposits(new Date(Date.now() + 90 * 60_000));
+    } finally { unsure.mockRestore(); }
+    expect((await getAccountsStore().backbone.deposit(up.deposit.id))!.state).toBe('uploading');
+    // Once the store answers again, the upload is looked at as before: it has bytes, so it keeps its day.
+    await sweepDeposits(new Date(Date.now() + 90 * 60_000));
+    expect((await getAccountsStore().backbone.deposit(up.deposit.id))!.state).toBe('uploading');
+  });
 });

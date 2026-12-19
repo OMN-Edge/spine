@@ -228,15 +228,22 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     const key = depositKey(seen.clinic_id, seen.id);
     const r = resumable();
     // What the store holds is what was declared, or it is not kept: the size the clinic is charged for is the size kept (a bucket may take more than it was told).
-    const holds = r.kind === 'pieces' ? await r.received(key) : await objects().size(key);
+    const holds = r.kind === 'pieces' ? received : await objects().size(key);
     if (holds !== seen.size) {
       if (await store().backbone.endDeposit(seen.id)) await removeDepositBytes(seen);
       await logDeposit(seen, 'patient', 'deposit_upload_ended');
       return reply.status(409).send({ error: 'the store does not hold the size that was declared; start again', code: 'size' });
     }
     // The bytes are put in their place first: a deposit is never waiting for review (nor open to an accept) with its bytes not whole. If this fails the
-    // deposit is as it was, still uploading, and the patient finishes again.
-    if (r.kind === 'pieces') await r.complete(key);
+    // deposit is as it was, still uploading, and the patient finishes again; if the row's write below fails, the next finish finds the object whole and
+    // nothing staged, and only marks the row. Two finishes at the same moment: one renames, the other finds it done.
+    if (r.kind === 'pieces' && (await r.received(key)) > 0) {
+      try {
+        await r.complete(key);
+      } catch (err) {
+        if ((await objects().size(key)) !== seen.size) throw err;
+      }
+    }
     const now = new Date();
     // Taken once, in one statement: it waits for review from now, for the clinic's days.
     const d = await store().backbone.finishDeposit(seen.id, now.toISOString(), new Date(now.getTime() + limits.days * 86_400_000).toISOString());

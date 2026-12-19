@@ -137,19 +137,20 @@ export function loadMailConfig(env: NodeJS.ProcessEnv = process.env): MailEnvCon
   return mail;
 }
 
+/** A secret that is set: long enough, and not a value published in this repository. */
+function checkSecret(name: string, secret: string, problems: string[]): void {
+  if (secret.length < MIN_SECRET_LENGTH) problems.push(`${name} is ${secret.length} chars; needs at least ${MIN_SECRET_LENGTH}`);
+  else if (PUBLISHED_PLACEHOLDERS.has(secret)) problems.push(`${name} is a placeholder published in this repository`);
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const problems: string[] = [];
 
   const sessionSecret = env.SESSION_SECRET ?? '';
-  if (sessionSecret.length === 0) {
-    problems.push('SESSION_SECRET is not set');
-  } else if (sessionSecret.length < MIN_SECRET_LENGTH) {
-    problems.push(
-      `SESSION_SECRET is ${sessionSecret.length} chars; needs at least ${MIN_SECRET_LENGTH}`,
-    );
-  } else if (PUBLISHED_PLACEHOLDERS.has(sessionSecret)) {
-    problems.push('SESSION_SECRET is a placeholder published in this repository');
-  }
+  if (sessionSecret.length === 0) problems.push('SESSION_SECRET is not set');
+  else checkSecret('SESSION_SECRET', sessionSecret, problems);
+  // Optional, but when set it signs the tokens apps check and makes every person's identifier for each app: held to the same rules.
+  if (env.SPINE_OIDC_SECRET) checkSecret('SPINE_OIDC_SECRET', env.SPINE_OIDC_SECRET, problems);
 
   const rawPort = env.PORT ?? '3000';
   const port = Number(rawPort);
@@ -162,14 +163,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     problems.push(`SPINE_BACKBONE_STATE_KB is "${stateKb}"; needs an integer 1-${BACKBONE_STATE_KB_MAX} (kilobytes)`);
   }
 
-  for (const [name, max] of [['SPINE_BACKBONE_DEPOSIT_SESSION_MB', 1_048_576], ['SPINE_BACKBONE_DEPOSIT_COUNT', 1000], ['SPINE_BACKBONE_DEPOSIT_CLINIC_MB', 10_485_760], ['SPINE_BACKBONE_DEPOSIT_DAYS', 365], ['SPINE_BACKBONE_DEPOSIT_UPLOADING', 20], ['SPINE_BACKBONE_DEPOSIT_UPLOADING_PERCENT', 100], ['SPINE_BACKBONE_DEPOSIT_EMPTY_MINUTES', 1440]] as const) {
+  for (const [name, max] of [['SPINE_BACKBONE_DEPOSIT_SESSION_MB', 1_048_576], ['SPINE_BACKBONE_DEPOSIT_COUNT', 1000], ['SPINE_BACKBONE_DEPOSIT_CLINIC_MB', 10_485_760], ['SPINE_BACKBONE_DEPOSIT_DAYS', 365], ['SPINE_BACKBONE_DEPOSIT_UPLOADING', 20], ['SPINE_BACKBONE_DEPOSIT_UPLOADING_PERCENT', 100], ['SPINE_BACKBONE_DEPOSIT_EMPTY_MINUTES', 1440], ['SPINE_BACKBONE_CLINIC_MB', BACKBONE_CLINIC_MB_MAX]] as const) {
     const raw = env[name];
     if (raw !== undefined && raw.trim() !== '' && !(Number.isInteger(Number(raw)) && Number(raw) >= 1 && Number(raw) <= max)) problems.push(`${name} is "${raw}"; needs an integer 1-${max}`);
   }
   // What waits in a clinic's drop box is kept in the clinic's own room, and so is what is on its way to it (each bounded by the drop box's bound): the room must be
   // larger than twice that bound, or deposits could fill the whole of it (S-158).
-  const roomMb = Number(env.SPINE_BACKBONE_CLINIC_MB?.trim() || 51_200), dropboxMb = Number(env.SPINE_BACKBONE_DEPOSIT_CLINIC_MB?.trim() || 10_240);
-  if (Number.isFinite(roomMb) && Number.isFinite(dropboxMb) && roomMb <= 2 * dropboxMb) problems.push(`SPINE_BACKBONE_CLINIC_MB (${roomMb}) must be larger than twice SPINE_BACKBONE_DEPOSIT_CLINIC_MB (${dropboxMb}): deposits waiting and on their way would fill the clinic's whole room`);
+  const roomMb = backboneClinicBytes(env) / MB, dropboxMb = backboneDepositLimits(env).clinicBytes / MB;
+  if (roomMb <= 2 * dropboxMb) problems.push(`SPINE_BACKBONE_CLINIC_MB (${roomMb}) must be larger than twice SPINE_BACKBONE_DEPOSIT_CLINIC_MB (${dropboxMb}): deposits waiting and on their way would fill the clinic's whole room`);
 
   const store = readStoreConfig(env, problems);
   // The server calls no model (M-35): it checks the model settings as a device is given them (routes/relay.ts names the provider `relay`),
@@ -219,6 +220,13 @@ export function envNumber(raw: string | undefined, fallback: number, opts: { min
 export const BACKBONE_STATE_KB_MAX = 20 * 1024;
 const BACKBONE_STATE_KB = 2048;
 export const backboneStateBytes = (env: NodeJS.ProcessEnv = process.env): number => envNumber(env.SPINE_BACKBONE_STATE_KB, BACKBONE_STATE_KB, { max: BACKBONE_STATE_KB_MAX }) * 1024;
+
+const MB = 1024 * 1024;
+
+/** How much one clinic on the backbone may keep, until clinics have plans: `SPINE_BACKBONE_CLINIC_MB` megabytes, 51200 (50 GB) unless set. */
+export const BACKBONE_CLINIC_MB_MAX = 104_857_600;
+const BACKBONE_CLINIC_MB = 51_200;
+export const backboneClinicBytes = (env: NodeJS.ProcessEnv = process.env): number => envNumber(env.SPINE_BACKBONE_CLINIC_MB, BACKBONE_CLINIC_MB, { max: BACKBONE_CLINIC_MB_MAX }) * MB;
 
 /**
  * What patients may leave in a clinic's drop box for its review (docs/clinic-backbone.md, "Deposits from patients"): the bytes and the number of files one

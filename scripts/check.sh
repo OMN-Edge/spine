@@ -5,9 +5,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # One install for the workspaces (core, billing-client, billing-service, server, web); core is built first because the others use it, billing before the server, which uses it.
-server() { npm ci && npm run build:core && npm run build:billing && npm run typecheck -w spine-core && npm test -w spine-core && npm run test:accounts -w spine-core \
+# Each suite runs on each engine the product runs on: the native SQLite, the accounts-only database, the WebAssembly SQLite the browser uses (`test:shim`) and Postgres (`test:postgres`).
+server() { npm ci && npm run build:core && npm run build:billing && npm run typecheck -w spine-core && npm test -w spine-core && npm run test:accounts -w spine-core && npm run test:shim -w spine-core \
   && npm run typecheck -w billing-client && npm test -w billing-client && npm run typecheck -w billing-service && npm test -w billing-service \
-  && npm run typecheck -w spine-server && npm test -w spine-server && npm run test:accounts -w spine-server \
+  && npm run typecheck -w spine-server && npm test -w spine-server && npm run test:accounts -w spine-server && npm run test:shim -w spine-server && npm run test:postgres -w spine-server \
   && npm run build -w spine-server && npm run smoke -w spine-server && npm audit --omit=dev --audit-level=high; }
 web()    { npm ci && npm run build:libs && npm test -w spine-web && npm run build -w spine-web && npm audit --omit=dev --audit-level=high; }
 # The web app builds to the same files twice: hashes.txt (what a site publishes and verify-build.mjs compares) must not depend on the run.

@@ -1,4 +1,4 @@
-import { postToRelay } from '../../llm/adapters/relay.js';
+import { askRelay } from '../../llm/adapters/relay.js';
 import { EmbedderConfigError, type EmbedderConfig, type EmbedderFactory } from '../types.js';
 
 /**
@@ -18,8 +18,7 @@ export const createRelayEmbedder: EmbedderFactory = (config: EmbedderConfig) => 
     async embed(texts, kind) {
       const out: Float32Array[] = [];
       for (let i = 0; i < texts.length; i += BATCH) {
-        const res = await postToRelay(endpoint, '/v1/embed', { texts: texts.slice(i, i + BATCH), kind });
-        const answer = (await res.json()) as { vectors?: unknown } | null;
+        const answer = await askRelay<{ vectors?: unknown } | null>(endpoint, '/v1/embed', { texts: texts.slice(i, i + BATCH), kind });
         // An answer of another shape (a proxy's page, a relay of another version) says so, not "vectors is not iterable".
         if (!Array.isArray(answer?.vectors)) throw new Error('the embedding service answered without vectors');
         for (const v of answer.vectors as unknown[]) {

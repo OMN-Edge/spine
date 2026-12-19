@@ -97,7 +97,7 @@ CI runs the parts of `./scripts/check.sh` as separate jobs, and the two scans di
 
 | `./scripts/check.sh` | What it runs |
 |---|---|
-| `server` | The type-checks, the tests of core, the two packages and the server, `test:accounts`, the smoke test and the dependency audit |
+| `server` | The type-checks, the tests of core, the two packages and the server, on each engine (`test:accounts`, `test:shim`, and `test:postgres` for the server), the smoke test and the dependency audit |
 | `web` | The web tests, the web build and the dependency audit |
 | `scan` | The secret scan (gitleaks) and the code scan (semgrep); `scan-semgrep` runs only the second |
 | `all` (or nothing) | `server`, `web` and `scan` |
@@ -106,7 +106,7 @@ CI runs the parts of `./scripts/check.sh` as separate jobs, and the two scans di
 | `browser-app-slow` | `check:app` with every page four times slower (`SPINE_CHECK_SLOW=4`): the bugs of a slow device. CI runs it on every pull request, beside the others |
 | `browser-app-jitter` | `check:app` with the requests held at random (`SPINE_CHECK_JITTER`, a new seed each run): the bugs of two things finishing in another order |
 
-No part runs `test:shim`, `test:postgres` or the coverage report: run those yourself. A change that touches the store, the change log or the vault is not done until `test:accounts`, `test:shim` and `check:app` have run: each has caught a bug the others could not.
+No part runs the coverage report: run it yourself. A change that touches the store, the change log or the vault is not done until `test:accounts`, `test:shim` and `check:app` have run: each has caught a bug the others could not.
 
 ## Where the unit tests are
 

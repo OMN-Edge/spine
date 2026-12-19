@@ -85,6 +85,11 @@ export interface BackboneCopy { id: string; clinic_id: string; file_id: string; 
  * An entry of the clinic's log. `role_before` and `role_after` are the role of whom it is about, for the entries that give or change one: `created` and
  * `joined` (after only), `role_changed` and `owner_changed` (both); none on the others, and none on entries written before roles were logged.
  */
+/**
+ * Where a page of a list read newest first ends: the rows before this one, by time and then by id, so two rows of the same millisecond at a page's edge
+ * are both listed. `id` empty is every row before the time.
+ */
+export interface BackbonePageEdge { at: string; id: string }
 export interface BackboneLogEntry { id: string; clinic_id: string; member_id: string; action: string; target_id: string | null; file_id: string | null; record_id: string | null; at: string; role_before?: BackboneRole | null; role_after?: BackboneRole | null }
 
 export interface BackboneRepository {
@@ -209,12 +214,12 @@ export interface BackboneRepository {
   dropRecord(clinicId: string, recordId: string): Promise<void>;
   /** The files this member may open (shared ones, care files they are on or were given for now, and every care file when `allCare`), in order. */
   files(clinicId: string, who: { memberId: string; allCare: boolean; now: string }, limit: number, after: string | null): Promise<Array<{ file_id: string; kind: 'shared' | 'care'; key_version: number; stale: boolean; records: number; state_id: string | null; updated_at: string }>>;
-  /** A file's records (its states apart), newest first, 500 at a time before a time. */
-  records(clinicId: string, fileId: string, before: string | null): Promise<BackboneRecord[]>;
+  /** A file's records (its states apart), newest first, 500 at a time before an edge. */
+  records(clinicId: string, fileId: string, before: BackbonePageEdge | null): Promise<BackboneRecord[]>;
   /** The file's current state, if it has one. */
   stateOf(clinicId: string, fileId: string): Promise<BackboneRecord | null>;
-  /** Every state the file has had, the current one first, 500 at a time before a time. */
-  states(clinicId: string, fileId: string, before: string | null): Promise<BackboneRecord[]>;
+  /** Every state the file has had, the current one first, 500 at a time before an edge. */
+  states(clinicId: string, fileId: string, before: BackbonePageEdge | null): Promise<BackboneRecord[]>;
   record(clinicId: string, recordId: string): Promise<BackboneRecord | null>;
 
   // The drop box (docs/clinic-backbone.md, "Deposits from patients").
@@ -269,8 +274,8 @@ export interface BackboneRepository {
   copiesOf(clinicId: string, fileId: string): Promise<BackboneCopy[]>;
   /** One version of a copy, if the record is one of its versions. */
   copyVersion(copyId: string, recordId: string): Promise<BackboneRecord | null>;
-  /** A copy's versions, the current one first, 500 at a time before a time. */
-  copyVersions(copyId: string, before: string | null): Promise<BackboneRecord[]>;
+  /** A copy's versions, the current one first, 500 at a time before an edge. */
+  copyVersions(copyId: string, before: BackbonePageEdge | null): Promise<BackboneRecord[]>;
   /** Removes a copy with every version: their record ids, whose bytes are the caller's to remove (their room is given back here). Empty when it had gone. */
   /**
    * A file deleted with everything it holds (docs/clinic-backbone.md, "Deleting a file"): its records, states and copies' versions, its care team, its
@@ -284,7 +289,8 @@ export interface BackboneRepository {
 
   // The log.
   log(e: BackboneLogEntry): Promise<void>;
-  logOf(clinicId: string, before: string | null, limit: number): Promise<BackboneLogEntry[]>;
+  /** The clinic's log, newest first, `limit` at a time (500 at most) before an edge. */
+  logOf(clinicId: string, before: BackbonePageEdge | null, limit: number): Promise<BackboneLogEntry[]>;
 
   // An owner's account deleted: each clinic passes to its next member (an admin with a key first, then whoever has one, then the oldest); one with
   // nobody else is given back to be deleted. `memberships` are the clinics the account was a member of, for the log.

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { deleteAccount } from '../identity/index.js';
-import { readSlots } from '../read-slots.js';
+import { maxConcurrentReads, readSlots } from '../read-slots.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
@@ -294,6 +294,21 @@ describe('large records', () => {
       expect((await bb('bogdan', 'GET', `${c}/records/${rec.id}`)).statusCode).toBe(200);
       expect((await bb('bogdan', 'GET', `${c}/records/${rec.id}`)).json().code).toBe('read_budget');
     } finally { delete process.env.SPINE_BACKBONE_READ_MB_PER_HOUR; }
+  });
+
+  it('gives the person their read slot back when a read cannot be written in the clinic’s log', async () => {
+    const c = firstClinic;
+    const { up } = await filled(c, 'scan-unlogged');
+    const rec = (await bb('ana', 'POST', `${c}/uploads/${up.id}/finish`)).json().record;
+    const anaUser = (await getAccountsStore().users.findByEmail('ana-lr@example.com'))!.id;
+    const failing = vi.spyOn(getAccountsStore().backbone, 'log').mockRejectedValue(new Error('the database went away'));
+    try {
+      for (let n = 0; n < maxConcurrentReads() + 1; n++) expect((await bb('ana', 'GET', `${c}/records/${rec.id}`)).statusCode).toBe(500);
+    } finally { failing.mockRestore(); }
+    const free = readSlots.acquireAll(`backbone:${anaUser}`);
+    readSlots.releaseAll(`backbone:${anaUser}`, free);
+    expect(free).toBe(maxConcurrentReads());
+    expect((await bb('ana', 'GET', `${c}/records/${rec.id}`)).statusCode).toBe(200);
   });
 
   it('removes an upload not finished in its day, and counts it no more', async () => {

@@ -6,6 +6,7 @@ import { inviteToken, inviterOf } from '../plans/invitations.js';
 import { encryptSecret, hashEmailCode } from '../identity/index.js';
 import { pretendSalt } from '../vault-keys.js';
 import { testSecret } from './helpers/secrets.js';
+import { appSecret } from '../apps/events.js';
 
 /**
  * Every key and signed token made from SESSION_SECRET is made in one place now (`serverKey`, `serverMac`, `signedId` in config.ts), where each
@@ -54,6 +55,14 @@ describe('keys made from the server secret', () => {
     expect(() => inviterOf('u1.abc')).toThrow('SESSION_SECRET is not set');
     expect(() => serverKey('totp')).toThrow('SESSION_SECRET is not set');
     expect(() => serverMac(['x'])).toThrow('SESSION_SECRET is not set');
+  });
+
+  it('make no app identifier without a secret: the hourly job, which never runs loadConfig, cannot make subjects with an empty key', () => {
+    expect(() => appSecret({})).toThrow('neither SPINE_OIDC_SECRET nor SESSION_SECRET is set');
+    expect(() => appSecret({ SPINE_OIDC_SECRET: '', SESSION_SECRET: '' })).toThrow('neither SPINE_OIDC_SECRET nor SESSION_SECRET is set');
+    expect(appSecret({ SESSION_SECRET: SECRET })).toBe(SECRET);
+    const oidc = testSecret('oidc');
+    expect(appSecret({ SPINE_OIDC_SECRET: oidc, SESSION_SECRET: SECRET })).toBe(oidc);
   });
 
   it('a token for one purpose is not good for another', () => {
