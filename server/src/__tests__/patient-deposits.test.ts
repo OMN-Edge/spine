@@ -921,4 +921,44 @@ describe('deposits from patients', () => {
     await sweepDeposits(new Date(Date.now() + 90 * 60_000));
     expect((await getAccountsStore().backbone.deposit(up.deposit.id))!.state).toBe('uploading');
   });
+
+  // Last: replacing the keys moves the app's version on, which the consents above name as it was (0).
+  it('says a drop box needs a new version once the app’s keys are replaced, and hands no patient the certificate of the old key', async () => {
+    const { c, id, d, ids, o } = await clinic();
+    const s = getAccountsStore();
+    const dev = (await s.users.findByEmail('dev-dep@example.com'))!.id;
+    const desk = (await s.users.findByEmail('desk-dep@example.com'))!.id;
+    // The app's builder replaces its keys, and a person opens it again: its server now signs with the new key, which patients' devices pin.
+    const [first, fresh] = [keys.main, appKeys()];
+    const rekey = async (k: { privateKey: KeyObject; x: string }) => {
+      expect(await s.apps.replaceKeys(dev, appId, { sign_key: k.x, box_key: b64(32) }, new Date().toISOString())).toBe(true);
+      expect(await s.apps.decide(appId, 'open', null, desk, new Date().toISOString())).toBe(true);
+      keys.main = k;
+      signers[appId] = k.privateKey;
+    };
+    await rekey(fresh);
+    try {
+      const old = (await s.backbone.dropboxKey(id))!;
+      expect(old.certificate).not.toBeNull();
+      // The clinic is told to make a new version; the patient's side and an appointment link's device are given the key with no certificate, as one made before certificates.
+      expect((await bb(o, 'GET', `${c}/dropbox`)).json().dropbox).toMatchObject({ version: 1, certificate: null, needs_certificate: true });
+      expect((await pt('pat1', 'GET', d)).json().dropbox).toMatchObject({ version: 1, public_key: old.public_key, certificate: null });
+      const verifier = b64(48);
+      const inbox = { id: `inbox-rekey-${b64(8)}`, profile_id: 'profile-1', public_key: b64(32), sealed_private_key: b64(80), token_hash: createHash('sha256').update(b64(32)).digest('hex'), clinic_pin: b64(80) };
+      const allowed = await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies.erin, 'x-forwarded-for': '10.8.0.19' }, payload: { version: (await s.apps.byId(appId))!.version, client_id: appId, redirect_uri: BACK, scope: ['openid', 'links'], code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null, inbox } });
+      expect(allowed.statusCode).toBe(200);
+      const link = await app.inject({ method: 'GET', url: `/api/oauth/apps/${appId}/clinics/${id}`, headers: { cookie: cookies.erin } });
+      expect(link.json().dropbox).toEqual({ version: 1, public_key: old.public_key, certificate: null });
+      // A new version, certified with the new key, ends it, and its certificate is handed out again.
+      const key = b64(32);
+      expect((await bb(o, 'POST', `${c}/dropbox`, { version: 2, public_key: key, wrapped: [ids[o], ids.bogdan].map(m => ({ member_id: m, wrapped: b64(80) })) })).statusCode).toBe(200);
+      const good = dropboxCertificateOf(fresh.privateKey, appId, id, 2, key);
+      expect((await bb(o, 'GET', `${c}/dropbox`)).json().dropbox).toMatchObject({ version: 2, certificate: good, needs_certificate: false });
+      expect((await pt('pat1', 'GET', d)).json().dropbox).toMatchObject({ version: 2, certificate: good });
+      expect((await app.inject({ method: 'GET', url: `/api/oauth/apps/${appId}/clinics/${id}`, headers: { cookie: cookies.erin } })).json().dropbox.certificate).toBe(good);
+    } finally {
+      // The other tests' clinics were certified with the first key.
+      await rekey(first);
+    }
+  });
 });

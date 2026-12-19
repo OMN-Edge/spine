@@ -1,6 +1,7 @@
 import type { Query } from './postgres/query.js';
 import { changed, countOf, many, one } from './postgres/query.js';
 import { owner } from './owner.js';
+import { PRACTICE_END_SHARES } from './practice-schema.js';
 import { APP_METRICS } from './types.js';
 import type { AppEventKind, AppEventRecord, AppGrantRecord, AppMetric, AppRepository, AppUsageMonth, ClinicAppRecord, OAuthCodeRecord, InboxDeliveryRecord, InboxRecord, InboxReplyRecord, InboxRepository, InboxStudyRecord, PracticeAskRecord, PracticeCertificateRecord, PracticeFields, PracticeGrantRecord, PracticeLinkRecord, PracticeMessageRecord, PracticeRecord, PracticeRepository, PracticeTrailRecord } from './types.js';
 
@@ -97,6 +98,8 @@ export function practiceRepository(q: Query): PracticeRepository {
       if (n !== 1) return false;
       // Nobody stays connected with it, nothing addressed to it opens, and no patient can connect again on their own (ended by the practice).
       await q("UPDATE practice_links SET state = 'ended', ended_at = $2, ended_by = practice_user_id WHERE practice_user_id = $1 AND state = 'open'", [id, now]);
+      // The links patients shared with it end here, before their grants go: a patient's device ends only the links it is still shown.
+      for (const text of PRACTICE_END_SHARES) await q(text, [id, now]);
       await q('DELETE FROM practice_grants WHERE practice_user_id = $1', [id]);
       // A practice that never gave a register entry has no row yet: one is made, so what is kept is kept.
       const p = await one<{ name: string; register_body: string | null; register_number: string | null }>(q, 'SELECT name, register_body, register_number FROM practices WHERE user_id = $1', [id]);

@@ -16,6 +16,7 @@ import { noteApp } from '../apps/events.js';
 import { pathOf, proofKey } from '../apps/dpop.js';
 import { clinicsClaim } from '../backbone/members.js';
 import { inboxFields, OPEN_INBOXES_LIMIT } from './inboxes.js';
+import { certificateNow } from './deposits.js';
 import { countUse, monthOf, usageSince } from '../apps/usage.js';
 import { windowCounter } from '../rate-limit.js';
 
@@ -206,8 +207,9 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     // A clinic of another app is answered as one that does not exist: the app names its own clinics only.
     if (!clinic || clinic.app_id !== a.id) return reply.status(404).send({ error: 'no such clinic of this app', code: 'clinic' });
     const key = clinic.dropbox_version > 0 && !clinic.dropbox_stale ? await s.backbone.dropboxKey(clinic.id) : null;
-    // With the app's certificate of the key: the device seals nothing to it unless the app's key it pinned signed it (null for a version made before; M-62).
-    return reply.header('Cache-Control', 'no-store').send({ clinic: { id: clinic.id, name: clinic.name }, dropbox: key ? { version: key.version, public_key: key.public_key, certificate: key.certificate } : null });
+    // With the app's certificate of the key: the device seals nothing to it unless the app's key it pinned signed it (null for a version made before, or
+    // before the app's keys were replaced; M-62).
+    return reply.header('Cache-Control', 'no-store').send({ clinic: { id: clinic.id, name: clinic.name }, dropbox: key ? { version: key.version, public_key: key.public_key, certificate: certificateNow(a, clinic.id, key) } : null });
   });
 
   // What the person allows: a code for the app, sent back to the address it registered. The device made the inbox and sealed what only it reads.

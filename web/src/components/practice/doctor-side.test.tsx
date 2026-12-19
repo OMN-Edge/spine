@@ -83,9 +83,11 @@ describe('the patient’s panel after a doctor’s ending', () => {
     expect(rows).not.toContain('No longer connected');
   });
 
-  it('says nothing more once every link is ended', () => {
+  it('says every link ended once none is left, however it ended (by the device, or by Spine when the practice was closed or its account deleted)', () => {
     const done = connection([]);
-    expect(renderToStaticMarkup(<DoctorView connection={done} startSharing={false} onChanged={() => undefined} />)).not.toContain('could not be ended');
+    const panel = renderToStaticMarkup(<DoctorView connection={done} startSharing={false} onChanged={() => undefined} />);
+    expect(panel).not.toContain('could not be ended');
+    expect(panel).toContain('The connection has ended, and nothing you shared with Dr. Ioana Exemplu opens for them any more.');
     expect(renderToStaticMarkup(<DoctorRows connections={[done]} asks={[]} current={null} onOpen={() => undefined} onAsk={() => undefined} />)).toContain('No longer connected');
   });
 });

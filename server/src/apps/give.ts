@@ -64,6 +64,7 @@ export function appGivenMail(to: Recipient, appName: string): MailMessage {
     intro: [
       tm(lang, 'A person at Spine gave you the clinic app “{name}”, whose developer’s account was deleted. You can now change its name, contact, addresses, keys and secret from your Clinic apps page.', { name: appName }),
       tm(lang, 'Spine keeps only the public halves of its keys: the private keys and the secret are on the app’s server. If you do not have them, replace the keys and the secret from that page; everyone who allowed the app signs in to it again after new keys.'),
+      tm(lang, 'After new keys, each of the app’s clinics makes a new version of its drop box, certified with the new signing key: until it does, its patients cannot give it appointment links.'),
     ],
     action: { label: tm(lang, 'Open Clinic apps'), url: publicUrl('/clinic-apps') },
     outro: contact ? [tm(lang, 'If you did not ask for this, write to {contact}.', { contact })] : [],

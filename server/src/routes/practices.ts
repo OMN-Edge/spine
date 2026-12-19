@@ -221,7 +221,7 @@ export async function practiceRoutes(app: FastifyInstance, opts: PracticeRouteOp
 
   // Whether the patient whose live link the doctor is reading is connected with this practice already, so the link's page offers no ask. Told only
   // to an open practice, of a live link: what the doctor's own list of patients holds, joined to the link it has open.
-  app.get<{ Params: { share: string } }>('/api/practice/asks/:share', { preHandler: [requireAuth] }, async (req, reply) => {
+  app.get<{ Params: { share: string } }>('/api/practice/asks/:share', { preHandler: [requireAuth], config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
     if (!SHARE_ID.test(req.params.share) || !(await openPractice(req.userId))) return reply.status(404).send({ error: 'no such link' });
     const bundle = await store().shared.get(req.params.share);
     if (!bundle || bundle.kind !== 'share' || bundle.revokedAt || bundle.expiresAt <= new Date().toISOString() || bundle.userId === req.userId) return reply.status(404).send({ error: 'no such link' });

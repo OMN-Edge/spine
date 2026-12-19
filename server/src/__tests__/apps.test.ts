@@ -6,7 +6,7 @@ import { createTestUser, giveJob } from './helpers/seed.js';
 import { deleteAccount } from '../identity/index.js';
 import { resetMailer, type MailMessage } from '../mail/index.js';
 import { runCli } from '../cli.js';
-import { ONE_ADDRESS } from '../apps/give.js';
+import { appGivenMail, ONE_ADDRESS } from '../apps/give.js';
 
 /**
  * "Sign in with Spine" through the composed app, played from a clinic app's side as docs/integrations.md tells it (SECURITY.md M-61): an app is
@@ -297,6 +297,15 @@ describe('a clinic app whose developer’s account is deleted', () => {
     expect(sent.filter(m => m.subject.includes('has a new developer'))).toEqual([]);
     const laterId = (await getAccountsStore().users.findByEmail('later-gone@example.com'))!.id;
     expect((await getAccountsStore().apps.mine(laterId)).map(a => a.id)).toEqual([appId]);
+  });
+});
+
+describe('the mail to the account an app is given to', () => {
+  it('says that replacing the keys means a new drop-box version at each clinic, in every language', () => {
+    expect(appGivenMail('new-dev@example.com', 'Clinica Exemplu').text).toContain('each of the app’s clinics makes a new version of its drop box');
+    for (const [lang, words] of [['ro', 'cutiei ei de documente'], ['fr', 'boîte de dépôt'], ['de', 'Briefkastens']] as const) {
+      expect(appGivenMail({ email: 'new-dev@example.com', language: lang }, 'Clinica Exemplu').text).toContain(words);
+    }
   });
 });
 

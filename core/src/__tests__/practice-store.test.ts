@@ -95,6 +95,45 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.practices.grantsTo('ioana', T(12))).toEqual([]);
     });
 
+    for (const ending of ['declined as a fraud', 'its account deleted'] as const) {
+      it(`ends the links patients shared with a practice ${ending}, and only those`, async () => {
+        await open();
+        // Radu is a practice too, and Sofia shares with both; a third link of hers is addressed to nobody.
+        await store.practices.save('radu', { ...fields, name: 'Radu Ionescu' }, 'radu00000a', T(1));
+        await store.practices.setRegister('radu', { body: 'cmsr', number: '40990001', link: null, found: null }, T(2));
+        await store.practices.decide('radu', 'open', null, 'staff', T(2));
+        for (const id of ['share-i', 'share-r', 'share-n']) await store.shared.put('sofia', { id, expiresAt: T(120), requireApproval: true, size: 10, blobs: 0, blobBytes: 0 }, T(2));
+        await store.practices.connect('sofia', 'ioana', 'code', 'l1', T(3));
+        await store.practices.connect('sofia', 'radu', 'code', 'l2', T(3));
+        expect(await store.practices.grant('sofia', { share_id: 'share-i', practice_user_id: 'ioana', wrapped_key: 'sealed', ends_at: T(120), created_at: T(3) })).toBe(true);
+        expect(await store.practices.grant('sofia', { share_id: 'share-r', practice_user_id: 'radu', wrapped_key: 'sealed', ends_at: T(120), created_at: T(3) })).toBe(true);
+        // A visitor of each addressed link was let in, with the link's key sealed to their browser.
+        const visitors: Record<string, string> = {};
+        for (const id of ['share-i', 'share-r']) {
+          visitors[id] = `request-${id}`;
+          await store.shared.createRequest(id, { id: visitors[id], visitorKey: `visitor-key-${id}`, note: null, country: null, requestedAt: T(3) }, 10);
+          expect(await store.shared.decide('sofia', visitors[id], 'approved', `wrapped-${id}`, T(3))).toBe(true);
+        }
+        if (ending === 'declined as a fraud') {
+          expect(await store.practices.declineAsFraud('ioana', { note: 'Someone else’s certificate.', email: null, profile: '{}', certificateKey: null, certificateType: null }, 'staff', T(4))).toBe(true);
+        } else {
+          await store.users.delete('ioana');
+        }
+        // Her device is shown no grant to end any more: the server ended the link itself, and it no longer opens.
+        expect((await store.practices.grantsBy('sofia', T(5))).map(x => x.share_id)).toEqual(['share-r']);
+        expect((await store.shared.get('share-i'))?.revokedAt).toBeTruthy();
+        expect(await store.shared.ownerOf('share-i')).toBeNull();
+        expect((await store.shared.getRequest('share-i', visitors['share-i']))?.wrappedKey).toBeNull();
+        expect((await store.shared.getRequest('share-r', visitors['share-r']))?.wrappedKey).toBe('wrapped-share-r');
+        // What she shared with another doctor, and what she shared with nobody, stay open.
+        for (const id of ['share-r', 'share-n']) {
+          expect((await store.shared.get(id))?.revokedAt).toBeNull();
+          expect(await store.shared.ownerOf(id)).toBe('sofia');
+        }
+        expect((await store.practices.grantsTo('radu', T(5))).map(x => x.share_id)).toEqual(['share-r']);
+      });
+    }
+
     it('keeps sealed messages in order for the two sides only, with a daily bound', async () => {
       await open();
       await store.practices.connect('sofia', 'ioana', 'code', 'l1', T(3));

@@ -79,6 +79,15 @@ function certifiedBy(signKey: string, message: string, certificate: string): boo
   }
 }
 
+/**
+ * A drop-box key's certificate while the app's current signing key verifies it, and null otherwise: a version made before certificates, or before the app
+ * replaced its keys. A patient's device pins the app's current key and spine-client checks with it, so a certificate of the old key is one neither takes,
+ * and Spine hands it to nobody as if it were good (the clinic is told it `needs_certificate` instead: a new version, signed with the new key).
+ */
+export function certificateNow(app: { id: string; sign_key: string } | null, clinicId: string, key: { version: number; public_key: string; certificate: string | null }): string | null {
+  return app && key.certificate !== null && certifiedBy(app.sign_key, dropboxKeyMessage({ app: app.id, clinic: clinicId, version: key.version, public_key: key.public_key }), key.certificate) ? key.certificate : null;
+}
+
 export async function depositRoutes(app: FastifyInstance, c: DepositContext): Promise<void> {
   const { store, limits } = c;
   const refusals = windowCounter('deposit refused calls');
@@ -130,10 +139,12 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     const clinic = await clinicOf(req);
     if (!clinic) return gone(reply);
     const key = await store().backbone.dropboxKey(clinic.id);
+    const certificate = key ? certificateNow(await store().apps.byId(clinic.app_id), clinic.id, key) : null;
     return reply.send({
       clinic: { id: clinic.id, name: clinic.name },
-      // The app's certificate of the key goes with it: the app's page checks it with the app's own key before it seals anything to the key (null: made before certificates).
-      dropbox: key && clinic.dropbox_version > 0 ? { version: key.version, public_key: key.public_key, stale: clinic.dropbox_stale, certificate: key.certificate } : null,
+      // The app's certificate of the key goes with it: the app's page checks it with the app's own key before it seals anything to the key (null: made before
+      // certificates, or before the app's keys were replaced).
+      dropbox: key && clinic.dropbox_version > 0 ? { version: key.version, public_key: key.public_key, stale: clinic.dropbox_stale, certificate } : null,
       limits: { max_bytes: limits.maxBytes, per_session_bytes: limits.sessionBytes, per_session_count: limits.sessionCount, days: limits.days },
     });
   });
@@ -340,10 +351,12 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     const key = await store().backbone.dropboxKey(found.clinic.id);
     const review = mayReview(found);
     const mine = review ? await store().backbone.dropboxKeysOf(found.clinic.id, found.member.id) : [];
+    const certificate = key ? certificateNow(await store().apps.byId(found.clinic.app_id), found.clinic.id, key) : null;
     return reply.send({ dropbox: {
-      version: found.clinic.dropbox_version, public_key: key?.public_key ?? null, certificate: key?.certificate ?? null, stale: found.clinic.dropbox_stale, roles: found.clinic.deposit_roles, confirm_mb: found.clinic.deposit_confirm_mb,
-      // A version made before the app certified its keys: a patient's device gives it no link, so the owner or an admin makes the next version, with a certificate.
-      needs_certificate: !!key && key.certificate === null,
+      version: found.clinic.dropbox_version, public_key: key?.public_key ?? null, certificate, stale: found.clinic.dropbox_stale, roles: found.clinic.deposit_roles, confirm_mb: found.clinic.deposit_confirm_mb,
+      // A version made before the app certified its keys, or whose certificate the app's current key does not verify (its keys were replaced since): a patient's
+      // device gives it no link, so the owner or an admin makes the next version, with a certificate of the app's current key.
+      needs_certificate: !!key && certificate === null,
       may_review: review, keys: mine,
       // A reviewer who holds no key of the current version waits for a new version made for them.
       needs_key: review && found.clinic.dropbox_version > 0 && !mine.some(k => k.version === found.clinic.dropbox_version),

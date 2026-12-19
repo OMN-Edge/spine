@@ -286,4 +286,10 @@ describe('doctors on Spine', () => {
     await call('PUT', '/api/practice', ioana, profile);
     await open();
   });
+
+  it('answers whether a link’s patient is connected at most sixty times a minute from one address', async () => {
+    const ask = () => app.inject({ method: 'GET', url: '/api/practice/asks/share-nobody-made-000002', headers: { cookie: radu, 'x-forwarded-for': '10.7.0.60' } });
+    for (let i = 0; i < 60; i++) expect((await ask()).statusCode).toBe(404);
+    expect((await ask()).statusCode).toBe(429);
+  });
 });

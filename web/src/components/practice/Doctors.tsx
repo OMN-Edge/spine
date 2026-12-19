@@ -149,6 +149,10 @@ export function DoctorView({ connection, startSharing, onChanged }: { connection
           <button type="button" onClick={() => void endNow()} className="underline">{t('Try again')}</button>
         </p>
       )}
+      {/* Ended, and every link ended with it: by this device, or by Spine when the practice was closed or its account deleted. */}
+      {connection.grants.length === 0 && connection.state === 'ended' && (
+        <p className="bg-gray-50 px-4 py-2 text-xs text-gray-600">{t('The connection has ended, and nothing you shared with {name} opens for them any more.', { name })}</p>
+      )}
       {error && <p role="alert" className="px-4 py-2 text-sm text-red-600">{error}</p>}
       <Thread key={`${connection.id}-${round}`} side="patient"
         connection={{ id: connection.id, state: connection.state, pin: connection.pin, otherKey: connection.doctor.public_key, otherName: name }}

@@ -311,6 +311,16 @@ export const UNSERVED_APPS = `SELECT a.id FROM clinic_apps a WHERE a.user_id = $
   AND NOT EXISTS (SELECT 1 FROM backbone_deposit_sessions x WHERE x.app_id = a.id)`;
 
 /**
+ * The links patients shared with practice `$1`, ended at `$2` as the owner's own revoke of a share ends one (and the keys kept for visitors waiting on them
+ * dropped), where the practice's grants go without its patients' devices ending them: a practice declined as a fraud, or a doctor's account deleted. When a
+ * connection ends the ordinary way, the patient's device ends its links itself, from the grants it is still shown; here none would be left to show.
+ */
+export const PRACTICE_END_SHARES = [
+  'UPDATE shared_bundles SET revoked_at = $2 WHERE revoked_at IS NULL AND id IN (SELECT g.share_id FROM practice_grants g WHERE g.practice_user_id = $1 AND g.user_id = shared_bundles.user_id)',
+  'UPDATE shared_requests SET wrapped_key = NULL WHERE bundle_id IN (SELECT b.id FROM shared_bundles b JOIN practice_grants g ON g.share_id = b.id AND g.user_id = b.user_id WHERE g.practice_user_id = $1 AND b.revoked_at = $2)',
+] as const;
+
+/**
  * What an account's deletion removes of these, both sides: a connection, its messages, an ask and a grant name the account as the patient
  * or as the practice. `$1` is the account; each store writes it in its own way. The register trail is not removed but loses the account: it is
  * what flags the same number or certificate on another account later (docs/doctors.md, "What is kept").
