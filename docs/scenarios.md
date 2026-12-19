@@ -1508,15 +1508,16 @@ A dental clinic's app shows its calendar and its patients' phone numbers to the 
 Status: auto (`server/src/__tests__/backbone-members.test.ts` on every engine, `core/src/__tests__/record-roles.test.ts` for the roles kept and filled in on both engines, `server/src/__tests__/mail-i18n.test.ts` for the mail in each language).
 
 ### 20.6d2 A patient reads their chart in the clinic's app
-A patient signed in to a dental clinic's app with an email code opens their chart: what the clinic chose to show them of their care file, the latest version and the earlier ones.
+A patient signed in to a dental clinic's app with Spine opens their chart: what the clinic chose to show them of their care file, the latest version and the earlier ones.
 
-- The patient's dentist (on the care file's care team) saves the chart; their browser also seals a copy to the patient's own key and keeps it on Spine as a new version. The front desk and anyone off the care team cannot write one.
-- The app's server makes the patient's key at sign-in from its own secret and Spine's half (asked for with the app's key, at a bounded pace, counted on the app's page), and gives it to the patient's browser for the session; it keeps no key and nothing sealed.
+- The patient's dentist (on the care file's care team, or the owner and admins where the clinic opens care files to them) saves the chart; their browser also seals a copy to the patient's own public key and keeps it on Spine as a new version. The front desk, and anyone who only reads the file for some hours after an ask, cannot write one.
+- The key is made on the patient's device from their Spine account, one for each app, and never on the app's server. The app's page makes a key of its own for the sign-in and sends it signed by the app's server for this patient; the patient's device checks the signature against the app's keys it pinned when the patient first allowed the app, tells the app the public half of the patient's key, and seals the key's seed to the page's key. The app's server passes it to the page unopened and cannot open it; the page keeps the key in memory for the visit.
+- A page key the app's pinned key did not sign for this patient gets nothing, and when Spine shows the app with keys other than those pinned, the permission window says the app's keys changed. The key goes only to an app with a secret, and never in a silent sign-in.
+- When the patient comes back and the page has no key, the app sends them to Spine with `prompt=unlock`: their records open on their device, no window is shown, nothing they allowed changes, and the page gets the key again.
 - The patient's browser reads the copy by its id alone, with no session, and opens it; each read is in the clinic's log as read by `patient`. An id that is no copy is `404`, and too many from one address `429`.
-- The app keeps its secret and its signing key apart, and names its server's addresses on the developer page: Spine then gives a half only to a request from one of them, so the signing key copied elsewhere asks for nothing.
-- Spine knows neither who the patient is nor whose copy is whose; its half alone, or the app's settings and database alone, open nothing. A copy ended by the care team, or whose half of the key the app forgot, reads nothing again.
+- Spine knows neither who the patient is nor whose copy is whose, and cannot open a copy. A patient who signs in to the app another way (an email code) has no copy, and asks the clinic. A copy ended by the care team reads nothing again; when the patient ends what they allowed the app and allows it again, the key moves to a new version, and the clinic's next save seals the copy to it.
 
-Status: auto (`server/src/__tests__/patient-copies.test.ts` on every engine; `web/src/crypto/backbone.test.ts` for the key made from the two halves, as the guide says; `check:clinic-app`).
+Status: auto (`server/src/__tests__/patient-copies.test.ts` on every engine; `server/src/__tests__/copy-key.test.ts` for the key's version, the pin kept with the approval, the unlock and the refusals; `web/src/copy-key.test.ts` for the key made on the device, the page key signed for this patient and the pinned app keys; `check:clinic-app`).
 
 ### 20.6e The app learns what became of what it sent
 The patient's device takes a visit in, takes part of one in, or refuses one (not in the form, not signed by the key pinned for the app, or a certificate that does not hold); it takes a large file in, or the patient declines it, or its time passes. The app reads each in its feed.

@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- **Everyone is asked to agree again** at their next sign-in: the privacy notice now says what a clinic's app is given and what Spine keeps for the key to a patient's copies, what a clinic's app is told of the people who work at its clinics, and that an address the operator lets in before its owner asks is kept up to 90 days (`HEALTH_CONSENT_VERSION` is 2026-12-19).
 - "Check the values read with low confidence" could open an empty list: it counted the results read with low confidence (a lab value, a vital) but listed only the other values. The results are listed too now, with Keep and Save as the others.
 
 ## 1.0.0
