@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { parse as parseQuery } from 'node:querystring';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { discardStudiesOfApp, endInbox } from '../inbox-studies.js';
+import { giveApp } from '../apps/give.js';
 import { requireAuth, requireRecentAuth, sessionUser } from 'spine-core/routes/middleware.js';
 import { APP_ALERT_KINDS, APP_FEED_KINDS, APP_LOG_KINDS, APP_MEMBER_KINDS, type AppGrantRecord, type ClinicAppDetails, type ClinicAppFields, type ClinicAppRecord } from 'spine-core/store/types.js';
 import { mailAfter, secondFactorMethod, securityChangeMail } from '../identity/index.js';
@@ -587,8 +588,20 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
 
   app.get('/api/admin/clinic-apps', { preHandler: [requireAuth, deskLook] }, async (_req, reply) => {
     const listed = [...await store().apps.waiting(), ...await store().apps.opened()];
-    const owners = await Promise.all(listed.map(a => store().users.findById(a.user_id)));
-    return reply.header('Cache-Control', 'no-store').send({ apps: listed.map((a, i) => ({ ...appOut(a), owner_email: owners[i]?.email ?? null })) });
+    const owners = await Promise.all(listed.map(a => (a.user_id ? store().users.findById(a.user_id) : null)));
+    // One with no developer (its developer's account was deleted) waits to be given to another account, below.
+    return reply.header('Cache-Control', 'no-store').send({ apps: listed.map((a, i) => ({ ...appOut(a), owner_email: owners[i]?.email ?? null, needs_developer: a.user_id === null })) });
+  });
+
+  // An app whose developer's account was deleted, given to another account (docs/integrations.md, "When its developer's account is deleted").
+  app.post<{ Params: { id: string }; Body: { email?: unknown } }>('/api/admin/clinic-apps/:id/developer', { preHandler: [requireAuth, deskChange, requireRecentAuth] }, async (req, reply) => {
+    const email = req.body?.email;
+    if (typeof email !== 'string' || !email.trim() || email.length > 320) return reply.status(400).send({ error: 'the address of the account to give it to', code: 'invalid' });
+    const done = APP_ID.test(req.params.id) ? await giveApp(store(), req.params.id, email, req.userId, new Date().toISOString()) : 'none';
+    if (done === 'none') return reply.status(404).send({ error: 'no such app' });
+    if (done === 'has developer') return reply.status(409).send({ error: 'it has a developer', code: 'has_developer' });
+    if (done === 'no account') return reply.status(409).send({ error: 'no account of that address can take it: it must exist, its address be confirmed and it not wait for approval', code: 'no_account' });
+    return reply.send({ ok: true });
   });
 
   app.post<{ Params: { id: string }; Body: { decision?: unknown; note?: unknown } }>('/api/admin/clinic-apps/:id/decision', { preHandler: [requireAuth, deskChange, requireRecentAuth] }, async (req, reply) => {

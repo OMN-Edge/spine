@@ -287,7 +287,7 @@ export function inboxLimits(env: NodeJS.ProcessEnv = process.env): { normal: Inb
 
 /**
  * A large file in a visit (docs/integrations.md, "A large file in a visit"): the most one study may be (its sealed bytes: 2 GiB of content and the
- * sealing's few megabytes), how many may wait in one inbox, how many bytes in all of an account's inboxes, and how many days the patient's device has to
+ * sealing's few megabytes by default; the device sets no size of its own, so this is the bound on a single study), how many may wait in one inbox, how many bytes in all of an account's inboxes, and how many days the patient's device has to
  * take one in after the clinic finished it. The bytes are kept in the object store, not the database.
  */
 export function studyLimits(env: NodeJS.ProcessEnv = process.env): { sealedBytes: number; perInbox: number; accountBytes: number; appBytes: number; readyMs: number } {

@@ -1,3 +1,4 @@
+import { MAX_KEPT_BYTES } from 'spine-core/kept-files';
 import { sodium, fromB64 } from './sodium.js';
 
 /**
@@ -14,8 +15,11 @@ export const STUDY_CHUNK = 4 * 1024 * 1024;
 export const STUDY_HEAD = 4 + 16 + 1040;
 /** A sealed chunk is its bytes and the 16 of the tag. */
 export const SEALED_CHUNK = STUDY_CHUNK + 16;
-/** The most a study may hold, whole: a file may not be larger than an upload. */
-export const MAX_STUDY_BYTES = 2 * 1024 * 1024 * 1024;
+/**
+ * The most a study may hold that this device takes in: as much as a kept file may be (`spine-core/kept-files`), a bound of the format and not of the
+ * product. How large one may be is the server's setting (`SPINE_INBOX_STUDY_MB`), which refuses a larger one before it is sent.
+ */
+export const MAX_STUDY_BYTES = MAX_KEPT_BYTES;
 
 /** What the visit's envelope says of a study (docs/integrations.md): where Spine keeps it, and what opens and checks it. `size` is the content's bytes. */
 export interface StudyOffered {

@@ -24,6 +24,8 @@ export interface ClinicApp {
   /** When its keys were last replaced, and when a person last looked at it; whether a sealed copy of its key file is kept. */
   keys_changed_at: string | null; reviewed_at: string | null; has_sealed_keys: boolean;
 }
+/** An app as the support job sees it: who registered it, or that nobody has it since its developer's account was deleted. */
+export type DeskApp = ClinicApp & { owner_email: string | null; needs_developer: boolean };
 export type ClinicAppFields = Pick<ClinicApp, 'name' | 'contact' | 'redirect_uris' | 'sign_key' | 'box_key'>;
 export type ClinicAppDetails = Pick<ClinicApp, 'name' | 'contact' | 'redirect_uris'>;
 /** What an app used, month by month, and holds now (the server's `apps/usage.ts`), for billing it later. */
@@ -60,11 +62,13 @@ export const appsApi = {
     keepSealedKeys: (id: string, sealed: string | null) => put<{ ok: boolean }>(path`/api/clinic-apps/${id}/sealed-keys`, { sealed }),
     sealedKeys: (id: string) => req<{ sealed: string }>(path`/api/clinic-apps/${id}/sealed-keys`),
     newSecret: (id: string) => post<{ client_secret: string }>(path`/api/clinic-apps/${id}/secret`, {}),
-    waiting: () => req<{ apps: Array<ClinicApp & { owner_email: string | null }> }>('/api/admin/clinic-apps'),
+    waiting: () => req<{ apps: DeskApp[] }>('/api/admin/clinic-apps'),
     usage: (id: string) => req<AppUsage>(path`/api/clinic-apps/${id}/usage`),
     usageForDesk: (id: string) => req<AppUsage>(path`/api/admin/clinic-apps/${id}/usage`),
     /** A guide for whoever builds an app, as Markdown (public). */
     guide: (name: GuideName) => req<{ name: GuideName; title: string; markdown: string }>(path`/api/developer-guides/${name}`),
     decide: (id: string, decision: 'open' | 'declined', note: string) => post<{ ok: boolean }>(path`/api/admin/clinic-apps/${id}/decision`, { decision, note }),
+    /** Gives an app whose developer's account was deleted to the account of this address. */
+    give: (id: string, email: string) => post<{ ok: boolean }>(path`/api/admin/clinic-apps/${id}/developer`, { email }),
   },
 };

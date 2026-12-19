@@ -3840,5 +3840,11 @@
  "Some of what you shared with {name} could not be ended. Check your connection and try again, or end it from Share.": "Ein Teil dessen, was Sie mit {name} geteilt haben, konnte nicht beendet werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut, oder beenden Sie es unter Teilen.",
  "The connection was not ended. Check your connection and try again.": "Die Verbindung wurde nicht beendet. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
  "This practice is not open now. Answer again once it is.": "Diese Praxis ist gerade nicht geöffnet. Antworten Sie erneut, sobald sie es ist.",
- "Your answer was sent. The request goes from this list once Spine has it marked as answered.": "Ihre Antwort wurde gesendet. Die Anfrage verschwindet aus dieser Liste, sobald Spine sie als beantwortet vermerkt hat."
+ "Your answer was sent. The request goes from this list once Spine has it marked as answered.": "Ihre Antwort wurde gesendet. Die Anfrage verschwindet aus dieser Liste, sobald Spine sie als beantwortet vermerkt hat.",
+ "No account of that address can take it: it must exist, with its address confirmed.": "Kein Konto mit dieser Adresse kann sie übernehmen: Es muss existieren und seine Adresse bestätigt haben.",
+ "Nobody now: its developer’s account was deleted. It keeps working for its clinics and patients, and nobody can change it until you give it to an account.": "Niemand mehr: Das Konto ihres Entwicklers wurde gelöscht. Sie funktioniert weiter für ihre Kliniken und Patienten, und niemand kann sie ändern, bis Sie sie einem Konto übergeben.",
+ "The address of the account to give it to": "Die Adresse des Kontos, dem Sie sie übergeben",
+ "Give it": "Übergeben",
+ "Give it to an account": "Einem Konto übergeben",
+ "Someone gave it to an account already.": "Jemand hat sie bereits einem Konto übergeben."
 }

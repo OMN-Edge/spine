@@ -310,8 +310,6 @@ export interface InboxRepository {
   studiesOfUser(userId: string): Promise<InboxStudyRecord[]>;
   /** Those in inboxes made for an app (`appId`), whoever the patient: the app was closed or deleted. */
   studiesOfApp(appId: string): Promise<InboxStudyRecord[]>;
-  /** Those in inboxes made for the apps an account registered, for that account's deletion. */
-  studiesOfAppsOf(ownerId: string): Promise<InboxStudyRecord[]>;
   /** Those past their time, sending or ready, at most `limit`. */
   expiredStudies(now: string, limit: number): Promise<InboxStudyRecord[]>;
   /** Every id with a row, for finding objects nothing names. */
@@ -324,8 +322,8 @@ export interface InboxRepository {
  */
 export interface ClinicAppRecord {
   id: string;
-  /** The account that registered it. */
-  user_id: string;
+  /** The account that registered it, or the one the support job gave it to; null while it waits for a new developer (its developer's account was deleted). */
+  user_id: string | null;
   name: string;
   contact: string;
   redirect_uris: string[];
@@ -450,6 +448,8 @@ export interface AppRepository {
   opened(): Promise<ClinicAppRecord[]>;
   /** Opens or declines an app waiting for review. */
   decide(appId: string, state: 'open' | 'declined', note: string | null, reviewerId: string, now: string): Promise<boolean>;
+  /** Gives an app that waits for a new developer to an account, which can change it from then on; false when it has a developer, or there is no such app. */
+  give(appId: string, userId: string, now: string): Promise<boolean>;
   /** Closes an open app: declined with the note, every grant of it ended, its codes gone, and every inbox made for it ended (what waits in them too). */
   close(appId: string, note: string, reviewerId: string, now: string): Promise<boolean>;
   /** A grant by its id, for the userinfo route: the access token names the grant, never the account. */

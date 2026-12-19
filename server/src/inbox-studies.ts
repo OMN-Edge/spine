@@ -31,7 +31,7 @@ async function removeWhatCame(s: InboxStudyRecord): Promise<void> {
   await objects().remove(key);
 }
 
-/** Every study of an inbox, an account or an app, discarded before its rows go with the inbox, the account or the app (their statements remove the rows too). */
+/** Every study of an inbox, an account or an app, discarded before its rows go with the inbox, the account or the app's closing (their statements remove the rows too). */
 export async function discardStudiesOfInbox(userId: string, inboxId: string): Promise<void> {
   for (const s of await getAccountsStore().inboxes.studiesOfInbox(userId, inboxId)) await discardStudy(s);
 }
@@ -40,9 +40,6 @@ export async function discardStudiesOfUser(userId: string): Promise<void> {
 }
 export async function discardStudiesOfApp(appId: string): Promise<void> {
   for (const s of await getAccountsStore().inboxes.studiesOfApp(appId)) await discardStudy(s);
-}
-export async function discardStudiesOfAppsOf(ownerId: string): Promise<void> {
-  for (const s of await getAccountsStore().inboxes.studiesOfAppsOf(ownerId)) await discardStudy(s);
 }
 
 /**
