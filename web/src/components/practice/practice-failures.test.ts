@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { endSharesWith } from './Doctors';
+import { endSharesOfEnded, endSharesWith } from './Doctors';
+import type { PatientConnection } from '../../api';
 import { rememberAnswered, unanswered, type LinkRequest } from './Clinics';
 
 const source = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8');
@@ -11,6 +12,27 @@ describe('ending what a patient shared with a doctor', () => {
     expect(await endSharesWith([{ share_id: 'link-0001' }, { share_id: 'link-0002' }, { share_id: 'link-0003' }], revoke)).toBe(false);
     expect(revoke).toHaveBeenCalledTimes(3);
     expect(await endSharesWith([{ share_id: 'link-0001' }], async () => undefined)).toBe(true);
+  });
+});
+
+describe('a connection the doctor ended, as the patient’s device learns of it', () => {
+  const connection = (id: string, state: 'open' | 'ended', shares: string[]) =>
+    ({ id, state, grants: shares.map(s => ({ share_id: s, ends_at: '2026-12-30T10:00:00.000Z' })) }) as unknown as PatientConnection;
+
+  it('ends the links still live with that doctor, and only those, and says it tried so the list is asked for again', async () => {
+    const revoke = vi.fn(async (_id: string) => undefined);
+    expect(await endSharesOfEnded([connection('c1', 'ended', ['link-0001', 'link-0002']), connection('c2', 'open', ['link-0003']), connection('c3', 'ended', [])], revoke)).toBe(true);
+    expect(revoke.mock.calls.map(c => c[0])).toEqual(['link-0001', 'link-0002']);
+    expect(await endSharesOfEnded([connection('c2', 'open', ['link-0003'])], revoke)).toBe(false);
+    expect(revoke).toHaveBeenCalledTimes(2);
+  });
+
+  it('runs each time the patient’s Spine asks for its doctors, and a link it could not end stays listed as live, said on the panel', () => {
+    const doctors = source('./Doctors.tsx');
+    expect(doctors).toContain('if (await endSharesOfEnded(r.connections)) r = await api.connections.list();');
+    expect(doctors).toContain("{connection.grants.length > 0 && connection.state === 'ended' && (");
+    expect(doctors).toContain("t('The connection has ended, but what you shared with {name} could not be ended and stays open to them until {when}.");
+    expect(doctors).toMatch(/\{c\.grants\.length > 0 \? t\('Sees what you shared until \{when\}'/);
   });
 });
 

@@ -207,7 +207,8 @@ export async function deleteAccount(userId: string): Promise<DeletedAccount> {
   // A clinic the account owns on the backbone passes to its next member, or goes when nobody else is in it.
   await handOverClinicsOf(userId);
   // What clinics were sending the account, and what waits for it: the bytes go with the rows. The apps it registered stay, with what waits in their
-  // inboxes for other people, until the support job gives them to another account (docs/integrations.md, "When its developer's account is deleted").
+  // inboxes for other people, until the support job gives them to another account (docs/integrations.md, "When its developer's account is deleted");
+  // one that never served anyone goes with the account (`UNSERVED_APPS`), and has no inbox to wait in.
   await discardStudiesOfUser(userId);
   // Each clinic app it allowed learns it is gone, from its feed, by the identifier it knew; nothing else of the account is kept for it.
   await noteAccountGone(userId);

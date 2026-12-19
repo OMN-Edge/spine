@@ -3,6 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
 import ChooseRecords from './ChooseRecords';
 import EndConnection from './EndConnection';
+import { askingPractice } from './AskToConnect';
+import { DoctorRows, DoctorView } from './Doctors';
+import type { OwnPractice, PatientConnection } from '../../api';
 
 const page = readFileSync(new URL('../../pages/Practice.tsx', import.meta.url), 'utf8');
 
@@ -35,6 +38,12 @@ describe('choosing which share to open', () => {
   it('is offered under a shared message only while the connection is open and something is shared (it did nothing after an ending)', () => {
     expect(page).toContain("onOpenRecords={current.state === 'open' && current.grants.length > 0 ? () => void open(current) : undefined}");
   });
+
+  it('is outlined under each shared message, as in the conversation’s header and the patients’ list: one filled button on a screen (docs/design.md, "Shapes")', () => {
+    const thread = readFileSync(new URL('./Thread.tsx', import.meta.url), 'utf8');
+    expect(thread).toContain("className={`mt-2 ${action({ kind: 'outlined', size: 'sm' })}`}>{t('Open records')}</button>");
+    expect(page.match(/action\(\{ kind: 'outlined', size: 'sm' \}\)\}>\{t\('Open records'\)\}/g)).toHaveLength(2);
+  });
 });
 
 /** The doctor ends a connection (M-60): the server allowed it and the key-change warning told the doctor to, but no screen offered it. */
@@ -43,6 +52,8 @@ describe('ending a connection from the doctor’s side', () => {
     const html = renderToStaticMarkup(<EndConnection busy={false} onEnd={() => undefined} onCancel={() => undefined} />);
     expect(html).toContain('The patient will no longer be able to write to you, and Open records will no longer open what they shared.');
     expect(html).toContain('They cannot connect with you again.');
+    // Exact about when the links stop: the patient's device ends them, the next time it opens Spine.
+    expect(html).toContain('The links themselves stop opening the next time the patient opens Spine, when their device ends them.');
     expect(html).toMatch(/<button[^>]*class="[^"]*bg-red-600[^"]*"[^>]*>End the connection<\/button>/);
     expect(html).toContain('Cancel');
   });
@@ -52,5 +63,52 @@ describe('ending a connection from the doctor’s side', () => {
     expect(page).toContain('<EndConnection ');
     expect(page).toContain('api.connections.end(p.id)');
     expect(page).toContain('{(failure || endFailed) && <p role="alert"');
+  });
+});
+
+/** The doctor ended the connection and the patient's device could not end a link shared with them: the panel says so and keeps it listed as live. */
+describe('the patient’s panel after a doctor’s ending', () => {
+  const doctor = { slug: 'abcdefghij', title: 'Dr.', name: 'Ioana Exemplu', practises: 'Dentist', hours: '', places: [], languages: [], about: '', photo: null, register: null, public_key: null };
+  const connection = (grants: Array<{ share_id: string; ends_at: string }>) => ({
+    id: 'c1', state: 'ended', via: 'code', created_at: '2026-12-01T09:00:00.000Z', ended_at: '2026-12-02T09:00:00.000Z', last_at: null, last_mine: false, unread: false, pin: null, doctor, grants,
+  }) as unknown as PatientConnection;
+
+  it('says a link still live with a try again, and lists the doctor as still seeing it', () => {
+    const live = connection([{ share_id: 'link-0001', ends_at: '2026-12-30T10:00:00.000Z' }]);
+    const panel = renderToStaticMarkup(<DoctorView connection={live} startSharing={false} onChanged={() => undefined} />);
+    expect(panel).toMatch(/role="alert"[^>]*><span[^>]*>The connection has ended, but what you shared with Dr\. Ioana Exemplu could not be ended and stays open to them until /);
+    expect(panel).toContain('>Try again</button>');
+    const rows = renderToStaticMarkup(<DoctorRows connections={[live]} asks={[]} current={null} onOpen={() => undefined} onAsk={() => undefined} />);
+    expect(rows).toContain('Sees what you shared until');
+    expect(rows).not.toContain('No longer connected');
+  });
+
+  it('says nothing more once every link is ended', () => {
+    const done = connection([]);
+    expect(renderToStaticMarkup(<DoctorView connection={done} startSharing={false} onChanged={() => undefined} />)).not.toContain('could not be ended');
+    expect(renderToStaticMarkup(<DoctorRows connections={[done]} asks={[]} current={null} onOpen={() => undefined} onAsk={() => undefined} />)).toContain('No longer connected');
+  });
+});
+
+/** A doctor reads a link of a patient already connected with the practice: "Ask to connect" asked for what they have. */
+describe('the ask on a patient’s link', () => {
+  const practice = { state: 'open', name: 'Ioana Exemplu', title: 'Dr.' } as unknown as OwnPractice;
+  const reader = (p: OwnPractice | null, connected: boolean | 'fails') => ({
+    mine: async () => ({ practice: p }),
+    linkPatient: async () => { if (connected === 'fails') throw new Error('offline'); return { connected }; },
+  });
+
+  it('is not offered when the link’s patient is connected with this practice', async () => {
+    expect(await askingPractice('share-0001', reader(practice, true))).toBeNull();
+  });
+
+  it('is offered to an open practice the patient is not connected with, and when the question fails (as before)', async () => {
+    expect(await askingPractice('share-0001', reader(practice, false))).toBe(practice);
+    expect(await askingPractice('share-0001', reader(practice, 'fails'))).toBe(practice);
+  });
+
+  it('is offered to nobody without an open practice', async () => {
+    expect(await askingPractice('share-0001', reader({ ...practice, state: 'review' } as OwnPractice, false))).toBeNull();
+    expect(await askingPractice('share-0001', reader(null, false))).toBeNull();
   });
 });

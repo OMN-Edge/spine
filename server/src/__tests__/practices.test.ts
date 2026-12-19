@@ -156,8 +156,16 @@ describe('doctors on Spine', () => {
     await s.shared.put(sofiaId, { id: share, expiresAt: T(48), requireApproval: true, size: 10, blobs: 0, blobBytes: 0 }, new Date().toISOString());
     await call('POST', '/api/practice/asks', mihai, { share_id: share, note: '' });
     const ask = (await call('GET', '/api/connections', sofia)).json().asks[0];
+    // Before the yes, the link's page offers Mihai the ask; after it, not (he is connected with the link's patient).
+    expect((await call('GET', `/api/practice/asks/${share}`, mihai)).json()).toEqual({ connected: false });
     const c = (await call('POST', `/api/connection-asks/${ask.id}/answer`, sofia, { answer: 'yes' })).json().connection;
     expect(c).toMatchObject({ via: 'link', doctor: { name: 'Mihai Stan' } });
+    expect((await call('GET', `/api/practice/asks/${share}`, mihai)).json()).toEqual({ connected: true });
+    // Told only to an open practice, of a live link that is not its own.
+    expect((await call('GET', `/api/practice/asks/${share}`, radu)).statusCode).toBe(404);
+    expect((await call('GET', `/api/practice/asks/${share}`, sofia)).statusCode).toBe(404);
+    expect((await call('GET', '/api/practice/asks/share-nobody-made-000001', mihai)).statusCode).toBe(404);
+    expect((await call('GET', `/api/practice/asks/${share}`, null)).statusCode).toBe(401);
   });
 
   it('addresses a share only to a doctor the patient is connected with, lists it for that doctor, and stops when the link is revoked', async () => {

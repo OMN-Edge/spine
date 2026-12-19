@@ -298,11 +298,30 @@ CREATE INDEX IF NOT EXISTS idx_app_events_grant ON app_events(grant_id, at);
 ${backboneSchema}`;
 
 /**
+ * The apps account `$1` registered that never served anyone: no row of any table that names an app says it was used (`practice-store.test.ts` holds
+ * this list to the schema's tables with an `app_id`). Asked before the account's own rows go, so its own tries of its app count as use.
+ */
+export const UNSERVED_APPS = `SELECT a.id FROM clinic_apps a WHERE a.user_id = $1
+  AND NOT EXISTS (SELECT 1 FROM app_grants x WHERE x.app_id = a.id)
+  AND NOT EXISTS (SELECT 1 FROM app_usage x WHERE x.app_id = a.id)
+  AND NOT EXISTS (SELECT 1 FROM app_events x WHERE x.app_id = a.id)
+  AND NOT EXISTS (SELECT 1 FROM clinic_inboxes x WHERE x.app_id = a.id)
+  AND NOT EXISTS (SELECT 1 FROM backbone_clinics x WHERE x.app_id = a.id)
+  AND NOT EXISTS (SELECT 1 FROM backbone_sessions x WHERE x.app_id = a.id)
+  AND NOT EXISTS (SELECT 1 FROM backbone_deposit_sessions x WHERE x.app_id = a.id)`;
+
+/**
  * What an account's deletion removes of these, both sides: a connection, its messages, an ask and a grant name the account as the patient
  * or as the practice. `$1` is the account; each store writes it in its own way. The register trail is not removed but loses the account: it is
  * what flags the same number or certificate on another account later (docs/doctors.md, "What is kept").
  */
 export const PRACTICE_ERASE = [
+  // An app the account registered that never served anyone goes with it: nobody ever allowed it (the developer included), no clinic or inbox was made for
+  // it, nothing was counted for it and nothing happened with it (an app still waiting for review, or declined, usually). Asked first, while the
+  // account's own sessions, grants and inboxes are still there to count as use. Its codes not taken go first.
+  `DELETE FROM oauth_codes WHERE app_id IN (${UNSERVED_APPS})`,
+  `DELETE FROM app_usage_people WHERE app_id IN (${UNSERVED_APPS})`,
+  `DELETE FROM clinic_apps WHERE id IN (${UNSERVED_APPS})`,
   // The clinic backbone (docs/clinic-backbone.md): the server first passes each clinic the account owns to its next member, or deletes one with nobody
   // else with its records' files (`server/src/backbone/erase.ts`); what is left is the account's own memberships and sessions.
   'DELETE FROM backbone_sessions WHERE user_id = $1',
@@ -319,8 +338,8 @@ export const PRACTICE_ERASE = [
   'DELETE FROM backbone_care WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
   'DELETE FROM backbone_asks WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
   'DELETE FROM backbone_members WHERE user_id = $1',
-  // The apps the account registered outlive it: each keeps its keys, grants, clinics, inboxes and counts, and waits for the support job to give it to another
-  // account (docs/integrations.md, "When its developer's account is deleted"). Only the account goes from it, with the key file sealed under that account's key,
+  // The apps it registered outlive it: each keeps its keys, grants, clinics, inboxes and counts, and waits for the support job to give it to another account
+  // (docs/integrations.md, "When its developer's account is deleted"). Only the account goes from it, with the key file sealed under that account's key,
   // which nobody else could open.
   'UPDATE clinic_apps SET user_id = NULL, sealed_keys = NULL WHERE user_id = $1',
   // The account as a person: its codes, who it counted as for an app this month, its own log of what apps did (the "ended" rows kept without an account stay) and what it allowed.

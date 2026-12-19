@@ -3,6 +3,7 @@ import { createAccountsStore } from '../store/index.js';
 import type { AccountsStore, PracticeFields } from '../store/types.js';
 import { usePool } from '../store/postgres/pool.js';
 import { openPglite } from '../testing/pglite-pool.js';
+import { PRACTICE_ERASE, practiceSchema, UNSERVED_APPS } from '../store/practice-schema.js';
 
 /**
  * Doctors on Spine as both engines keep them (SECURITY.md M-60): a practice and its review, a connection only to an open practice and either
@@ -277,6 +278,42 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.apps.countPerson('app-1', '2026-12', 'g1')).toBe(true);
       await store.users.delete('radu');
       expect((await store.apps.usage('app-1', '2026-01')).map(m => m.month)).toEqual(['2026-12', '2026-11']);
+    });
+
+    it('deletes with its developer’s account an app that never served anyone, and keeps one that did', async () => {
+      const app = { name: 'Clinica Exemplu', contact: 'dev@example.com', redirect_uris: ['https://app.example.com/back'], sign_key: 'sk', box_key: 'bk' };
+      // Waiting for review, declined, and open with a code nobody took: none was allowed, used or given a clinic or an inbox.
+      await store.apps.register('radu', { ...app, id: 'app-waiting', secret_hash: null }, T(1));
+      await store.apps.register('radu', { ...app, id: 'app-declined', secret_hash: null }, T(1));
+      await store.apps.decide('app-declined', 'declined', 'No such clinic.', 'staff', T(2));
+      await store.apps.register('radu', { ...app, id: 'app-unused', secret_hash: null }, T(1));
+      await store.apps.decide('app-unused', 'open', null, 'staff', T(2));
+      await store.apps.putCode('sofia', { code_hash: 'h-unused', app_id: 'app-unused', redirect_uri: 'https://app.example.com/back', code_challenge: 'c', nonce: null, scopes: ['openid'], sealed: null, page_sealed: null, expires_at: T(9), created_at: T(3) });
+      // One a person allowed and then left with their account: their grant is gone, what it counted is not.
+      await store.apps.register('radu', { ...app, id: 'app-counted', secret_hash: null }, T(1));
+      await store.apps.decide('app-counted', 'open', null, 'staff', T(2));
+      await store.apps.count('app-counted', '2026-12', { sign_ins: 1 });
+      // One only an inbox was made for, and one the developer tried alone.
+      await store.apps.register('radu', { ...app, id: 'app-inbox', secret_hash: null }, T(1));
+      await store.inboxes.create('sofia', { id: 'in-9', label: 'Clinica', profile_id: 'p1', public_key: 'k', sealed_private_key: 's', token_hash: 'th-9', created_at: T(3), app_id: 'app-inbox' });
+      await store.apps.register('radu', { ...app, id: 'app-tried', secret_hash: null }, T(1));
+      await store.apps.decide('app-tried', 'open', null, 'staff', T(2));
+      await store.apps.allow('radu', { id: 'g-own', app_id: 'app-tried', scopes: ['openid'], profile_id: null, inbox_id: null }, T(3));
+      // Another developer's app that never served anyone is not touched.
+      await store.apps.register('ioana', { ...app, id: 'app-other', secret_hash: null }, T(1));
+      await store.users.delete('radu');
+      for (const id of ['app-waiting', 'app-declined', 'app-unused']) expect(await store.apps.byId(id), id).toBeNull();
+      expect(await store.apps.takeCode('h-unused', T(4))).toBeNull();
+      for (const id of ['app-counted', 'app-inbox', 'app-tried']) expect(await store.apps.byId(id), id).toMatchObject({ user_id: null });
+      expect(await store.apps.byId('app-other')).toMatchObject({ user_id: 'ioana', state: 'review' });
+    });
+
+    it('asks every table that names an app whether the app served anyone, or deletes its rows with it, before deleting it with its developer', () => {
+      const naming = [...practiceSchema.matchAll(/CREATE TABLE IF NOT EXISTS (\w+) \(([^;]*?)\n\);/g)].filter(m => /\n {2}app_id TEXT/.test(m[2])).map(m => m[1]);
+      expect(naming.length).toBeGreaterThan(5);
+      const deleted = (table: string) => PRACTICE_ERASE.some(t => t === `DELETE FROM ${table} WHERE app_id IN (${UNSERVED_APPS})`);
+      for (const table of naming) expect(UNSERVED_APPS.includes(`FROM ${table} x WHERE x.app_id = a.id`) || deleted(table), table).toBe(true);
+      expect(deleted('oauth_codes')).toBe(true);
     });
 
     it('takes both sides away when either account is deleted', async () => {

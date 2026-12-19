@@ -17,7 +17,10 @@ export function useDoctors(active: boolean) {
   const [connections, setConnections] = useState<PatientConnection[] | null>(null);
   const [asks, setAsks] = useState<ConnectionAsk[]>([]);
   const refresh = useCallback(async () => {
-    const r = await api.connections.list();
+    let r = await api.connections.list();
+    // A connection that ended (the doctor ended it, or the patient's own ending left a link live) with links still live: this device ends them,
+    // and asks again, so what could not be ended stays listed as live and its panel says so.
+    if (await endSharesOfEnded(r.connections)) r = await api.connections.list();
     setConnections(r.connections);
     setAsks(r.asks);
   }, []);
@@ -61,7 +64,7 @@ export function DoctorRows({ connections, asks, current, onOpen, onAsk }: {
             <span className="min-w-0 flex-1">
               <span className={`block truncate text-sm text-gray-900 ${c.unread ? 'font-semibold' : ''}`}>{doctorName(c.doctor)}</span>
               <span className="block truncate text-xs text-gray-500">
-                {c.state === 'ended' ? t('No longer connected') : c.grants.length > 0 ? t('Sees what you shared until {when}', { when: format.dateTime(c.grants.map(g => g.ends_at).sort().at(-1)!) }) : c.last_at ? format.relative(c.last_at) : t('No messages yet')}
+                {c.grants.length > 0 ? t('Sees what you shared until {when}', { when: format.dateTime(c.grants.map(g => g.ends_at).sort().at(-1)!) }) : c.state === 'ended' ? t('No longer connected') : c.last_at ? format.relative(c.last_at) : t('No messages yet')}
               </span>
             </span>
             {c.unread && <span className="h-2 w-2 shrink-0 rounded-full bg-brand-600" aria-label={t('Unread')} />}
@@ -77,6 +80,16 @@ export async function endSharesWith(grants: Array<{ share_id: string }>, revoke:
   let all = true;
   for (const g of grants) await revoke(g.share_id).catch(() => { all = false; });
   return all;
+}
+
+/**
+ * The links still live with a doctor whose connection has ended, ended from this device: a doctor's ending is learnt here, the next time the patient's
+ * Spine asks for its doctors (when it opens, then every few minutes), since only the patient's device may end a link. True when it tried any.
+ */
+export async function endSharesOfEnded(connections: PatientConnection[], revoke?: (id: string) => Promise<unknown>): Promise<boolean> {
+  const left = connections.filter(c => c.state === 'ended' && c.grants.length > 0);
+  for (const c of left) await endSharesWith(c.grants, revoke);
+  return left.length > 0;
 }
 
 /** A doctor's conversation, the sheet to share with them, and ending the connection. */
@@ -127,6 +140,13 @@ export function DoctorView({ connection, startSharing, onChanged }: { connection
         <p className="flex items-center gap-2 bg-sky-50 px-4 py-2 text-xs text-sky-900">
           <span className="flex-1">{t('{name} can see what you shared until {when}.', { name, when: format.dateTime(connection.grants.map(g => g.ends_at).sort().at(-1)!) })}</span>
           <button type="button" onClick={() => void endNow()} className="underline">{t('End it now')}</button>
+        </p>
+      )}
+      {/* Ended, and a link this device tried to end is still live (it is tried again each time the panel asks for its doctors). */}
+      {connection.grants.length > 0 && connection.state === 'ended' && (
+        <p role="alert" className="flex items-center gap-2 px-4 py-2 text-sm text-red-600">
+          <span className="flex-1">{t('The connection has ended, but what you shared with {name} could not be ended and stays open to them until {when}. Check your connection and try again, or end it from Share.', { name, when: format.dateTime(connection.grants.map(g => g.ends_at).sort().at(-1)!) })}</span>
+          <button type="button" onClick={() => void endNow()} className="underline">{t('Try again')}</button>
         </p>
       )}
       {error && <p role="alert" className="px-4 py-2 text-sm text-red-600">{error}</p>}

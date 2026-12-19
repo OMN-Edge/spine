@@ -1399,8 +1399,9 @@ A doctor signed in to an open practice opens a link a patient sent, and the page
 
 - One ask for each link; the patient is mailed with no name in the mail; the doctor sees it waiting whatever the answer.
 - "Do not let them ask again" keeps that practice's later asks from being shown.
+- A doctor the link's patient is connected with already is not offered the ask.
 
-Status: auto for the server's part (`practices.test.ts`).
+Status: auto for the server's part (`practices.test.ts`) and the page's choice (`components/practice/doctor-side.test.tsx`); `check:doctors` opens a link of a connected patient as the doctor and finds no ask.
 
 ### 20.4 Writing to each other, and sharing what was asked
 Patient and doctor write in a conversation sealed between their accounts. The doctor asks to see something; the patient's device offers documents whose words match, the patient ticks them and chooses how long, and the doctor opens them from the conversation or the list of patients.
@@ -1408,9 +1409,9 @@ Patient and doctor write in a conversation sealed between their accounts. The do
 - Each side pins the other's key, and a different key later opens nothing and is said.
 - A patient who shares more than one thing with the doctor at once (today's visit and documents chosen for a month, say): "Open records" lists each, with what it holds (today's visit, everything, or how many documents were chosen, read from the patient's sealed message that came with it) and until when, and the doctor chooses; one share opens with no choice.
 - Fifty messages a day for each side; ending the connection stops writing and the links listed to the doctor.
-- Either side can end it. The doctor ends it from the conversation: a quiet "End the connection" in its header, then a line that says what it does (the patient can no longer write, Open records no longer opens what they shared, they cannot connect again) and the red button. The patient's side then says the connection has ended.
+- Either side can end it. The doctor ends it from the conversation: a quiet "End the connection" in its header, then a line that says what it does (the patient can no longer write, Open records no longer opens what they shared, the links themselves stop opening the next time the patient opens Spine, they cannot connect again) and the red button. The patient's side then says the connection has ended, and the patient's device ends the links shared with that doctor; one it could not end stays listed as live, and the panel says so with a way to try again.
 
-Status: auto for the server's part and the sealing (`practices.test.ts`, `practice.test.ts`); what each share holds, `web/src/practice-shares.test.ts`; the list of shares and the ending's words, `components/practice/doctor-side.test.tsx`. In a browser, `check:doctors` opens records with two shares (the list, then each share in a tab of its own), writes both ways (the server holding none of the words), and the doctor ends the connection: the patient sees it ended and connecting again is refused.
+Status: auto for the server's part and the sealing (`practices.test.ts`, `practice.test.ts`); what each share holds, `web/src/practice-shares.test.ts`; the list of shares and the ending's words, `components/practice/doctor-side.test.tsx`. In a browser, `check:doctors` opens records with two shares (the list, then each share in a tab of its own), writes both ways (the server holding none of the words), and the doctor ends the connection: the patient sees it ended, their device ends the links shared with the doctor (a link the doctor was given no longer opens), and connecting again is refused. The patient's device ending the links, and its panel when one could not be ended, `components/practice/practice-failures.test.ts` and `doctor-side.test.tsx`.
 
 ### 20.5 A clinic's app, signed in to with Spine, sends a visit
 Someone registers a clinic's app at `/clinic-apps`; a person with the support job opens it under Support, Clinic apps. A patient presses "Sign in with Spine" in the app, ticks on the consent page what it may have, and goes back to it; after a visit the app sends the documents.
@@ -1418,7 +1419,7 @@ Someone registers a clinic's app at `/clinic-apps`; a person with the support jo
 - An app waits for a person before anyone can sign in to it, and a change sends it back; the consent page shows it only for a return address it registered, and sends the person back only there.
 - PKCE is needed of every app, and the secret of one that has it; a code is good once, for two minutes, and not for a person who ended what they allowed. The ID token checks with the published key; each app has its own identifier for the person.
 - What the device seals (name and date of birth, the health summary, the inbox) opens only with the app's key; the app's signing key is pinned when the person allows it, so a delivery signed by any other is refused from the first.
-- Ending it under Account ends the app's inbox. Deleting the account that registered the app leaves the app working, with every inbox made for it, and nobody can change it until the support job gives it to another account (Support › Clinic apps, "Give it to an account", or `cli give-app`), which is told by mail and finds it on its Clinic apps page.
+- Ending it under Account ends the app's inbox. Deleting the account that registered the app leaves the app working, with every inbox made for it, and nobody can change it until the support job gives it to another account (Support › Clinic apps, "Give it to an account", or `cli give-app`), which is told by mail and finds it on its Clinic apps page; the app's contact address is told by mail that the app has a new developer. An app that never served anyone (nobody allowed it or used it, and no clinic or inbox was made for it) is deleted with that account instead.
 
 Status: auto for the server's part, played from docs/integrations.md (`server/src/__tests__/apps.test.ts`, `inboxes.test.ts`; the store on SQLite and Postgres in `core/src/__tests__/practice-store.test.ts`), for both sides of the sealing (`web/src/crypto/inbox.test.ts`) and for reading the app's request (`web/src/app-requests.test.ts`).
 

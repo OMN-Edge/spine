@@ -6,6 +6,7 @@ import { createTestUser, giveJob } from './helpers/seed.js';
 import { deleteAccount } from '../identity/index.js';
 import { resetMailer, type MailMessage } from '../mail/index.js';
 import { runCli } from '../cli.js';
+import { ONE_ADDRESS } from '../apps/give.js';
 
 /**
  * "Sign in with Spine" through the composed app, played from a clinic app's side as docs/integrations.md tells it (SECURITY.md M-61): an app is
@@ -269,23 +270,39 @@ describe('a clinic app whose developer’s account is deleted', () => {
     expect((await call('POST', `/api/admin/clinic-apps/${appId}/developer`, desk, { email: 'unconfirmed-gone@example.com' })).json()).toMatchObject({ code: 'no_account' });
     sent.length = 0;
     expect((await call('POST', `/api/admin/clinic-apps/${appId}/developer`, desk, { email: 'Next-Gone@example.com' })).statusCode).toBe(200);
-    await vi.waitFor(() => expect(sent.map(m => m.to)).toEqual(['next-gone@example.com']));
-    expect(sent[0].text).toContain('Clinica Rămasă');
+    // The new developer is told, and so is the contact address the gone developer typed on the app: that it has a new developer, not who, and no secret.
+    await vi.waitFor(() => expect(sent.map(m => m.to).sort()).toEqual(['dev@example.com', 'next-gone@example.com']));
+    expect(sent.find(m => m.to === 'next-gone@example.com')!.text).toContain('Clinica Rămasă');
+    const told = sent.find(m => m.to === 'dev@example.com')!;
+    expect(told.subject).toBe('The clinic app “Clinica Rămasă” has a new developer');
+    expect(`${told.subject}${told.text}${told.html ?? ''}`).not.toMatch(/next-gone|client_secret/);
+    expect(told.text).not.toContain(secret);
     expect((await call('POST', `/api/admin/clinic-apps/${appId}/developer`, desk, { email: 'later-gone@example.com' })).json()).toMatchObject({ code: 'has_developer' });
     expect((await call('GET', '/api/clinic-apps', next)).json().apps).toEqual([expect.objectContaining({ id: appId, name: 'Clinica Rămasă' })]);
     expect((await call('PUT', `/api/clinic-apps/${appId}`, next, { name: 'Clinica Rămasă Nord', redirect_uris: [BACK] })).statusCode).toBe(200);
     expect((await call('GET', '/api/admin/clinic-apps', desk)).json().apps).toEqual([expect.objectContaining({ id: appId, owner_email: 'next-gone@example.com', needs_developer: false })]);
   });
 
-  it('is given from the command line too, once its developer’s account is gone again', async () => {
+  it('is given from the command line too, once its developer’s account is gone again, and tells no contact that is the new developer’s own address', async () => {
+    expect((await call('PUT', `/api/clinic-apps/${appId}`, next, { name: 'Clinica Rămasă Nord', contact: 'Later-Gone@example.com', redirect_uris: [BACK] })).statusCode).toBe(200);
     await deleteAccount((await getAccountsStore().users.findByEmail('next-gone@example.com'))!.id);
     lines.length = 0;
+    sent.length = 0;
     expect(await runCli(['give-app', 'not-an-id', 'later-gone@example.com'], io)).toBe(2);
     expect(await runCli(['give-app', appId, 'nobody-gone@example.com'], io)).toBe(1);
     expect(await runCli(['give-app', appId, 'later-gone@example.com'], io)).toBe(0);
     expect(await runCli(['give-app', appId, 'later-gone@example.com'], io)).toBe(1);
     expect(lines.join('\n')).toContain(`gave ${appId} to later-gone@example.com`);
+    await vi.waitFor(() => expect(sent.map(m => m.subject)).toContain('A clinic app was given to you'));
+    expect(sent.filter(m => m.subject.includes('has a new developer'))).toEqual([]);
     const laterId = (await getAccountsStore().users.findByEmail('later-gone@example.com'))!.id;
     expect((await getAccountsStore().apps.mine(laterId)).map(a => a.id)).toEqual([appId]);
+  });
+});
+
+describe('the contact an app given to a new developer is told at', () => {
+  it('is one address, never a list or a name with brackets the mailer could read as more recipients', () => {
+    expect(ONE_ADDRESS.test('dev@example.com')).toBe(true);
+    for (const typed of ['dev@example.com, other@example.com', 'dev@example.com;other@example.com', 'Dev <dev@example.com>', 'https://clinic-app.example', 'dev@example']) expect(ONE_ADDRESS.test(typed), typed).toBe(false);
   });
 });

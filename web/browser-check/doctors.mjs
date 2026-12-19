@@ -1,7 +1,8 @@
 // The doctor's side of Spine (docs/doctors.md, scenarios 20.1 to 20.4), end to end in real Chrome against a real server: a doctor opens a practice
 // (the register lookup off, an invented number and certificate), the support job opens it from the admin page, a patient scans the practice's code
 // and connects sharing today's visit, then shares a chosen document too; the doctor is offered both under "Open records" and opens each, the two
-// write to each other in sealed messages, and the doctor ends the connection, which the patient then sees and cannot undo by connecting again.
+// write to each other in sealed messages (a link's page offers the doctor no ask to connect: they are), and the doctor ends the connection, which the
+// patient then sees and cannot undo by connecting again; the patient's Spine ends the links shared with the doctor, which then no longer open.
 // `npm run check:doctors` (needs `npm run build` and Google Chrome; CHROME and CHROME_FLAGS as for check:app). Exits 1 on a failure.
 // SPINE_CHECK_SHOTS=<dir> also saves the screens it passes, at 1440 wide and at a phone's 390×844.
 import { spawn, execFileSync } from 'node:child_process';
@@ -246,6 +247,16 @@ try {
   await doc.waitFor('Choose what to open.');
   const second = await nextTab(doc.ctx, () => doc.press('button', 'Today’s visit'), /shared view ·[\s\S]*(X-ray|Radiografie)/i);
   check(!!second && /shared view · /.test(second.shown) && /\/share\//.test(second.url) && second.url.split('#')[0] !== first?.url.split('#')[0] && !/shared view · 1 document\b/.test(second.shown), `today’s visit opens too, a share of its own with everything (${second?.shown.match(/shared view · [^\n]*/)?.[0] ?? 'nothing'})`);
+  // The link's page, read by the doctor the patient is connected with: no band asking to connect, which only a doctor not connected is offered.
+  const shareTab = await doc.ctx.newPage();
+  await shareTab.goto(first.url, { waitUntil: 'networkidle0' });
+  let shareText = '';
+  for (let t = 0; t < 30000 && !/shared view ·/.test(shareText); t += 500) { await wait(500); shareText = await shareTab.evaluate(() => document.body.innerText).catch(() => ''); }
+  await wait(1500);
+  shareText = await shareTab.evaluate(() => document.body.innerText).catch(() => '');
+  check(/shared view ·/.test(shareText) && !shareText.includes('Ask to connect') && !shareText.includes('If the patient connects with you'), 'a doctor reading a link of a patient connected with them is not offered to ask to connect');
+  if (shots) for (const [w, h, tag] of [[1440, 900, 'desktop'], [390, 844, 'phone']]) { await shareTab.setViewport({ width: w, height: h }); await wait(600); await shareTab.screenshot({ path: path.join(shots, `share-connected-${tag}.png`), fullPage: false }); }
+  await shareTab.close();
 
   // 20.4: the conversation, both ways, sealed.
   await doc.go(`/practice/conversations/${connection}`);
@@ -265,6 +276,7 @@ try {
   // The doctor ends the connection.
   await doc.press('button', 'End the connection', { exact: true });
   check(await doc.waitFor('The patient will no longer be able to write to you, and Open records will no longer open what they shared.'), 'ending says what it does before it is done');
+  check((await doc.text()).includes('The links themselves stop opening the next time the patient opens Spine'), 'and when the links themselves stop opening');
   await doc.shoot('conversation-end');
   await doc.press('button', 'End the connection', { exact: true });
   check(await doc.waitFor('This connection has ended.'), 'the doctor ends the connection; the conversation stays to read');
@@ -272,8 +284,27 @@ try {
   await doc.shoot('conversation-ended');
   await doc.load('/practice');
   check(await doc.waitFor('No longer connected'), 'the patients’ list says the patient is no longer connected');
+  // The patient's Spine is opened while the server cannot be told to end a link: the links stay live, and the panel says so.
+  const refuse = r => (r.method() === 'DELETE' && /\/api\/shared\//.test(r.url()) ? r.abort() : r.continue());
+  await pat.p.setRequestInterception(true);
+  pat.p.on('request', refuse);
   await pat.load(`/?talk=${connection}`);
   check(await pat.waitFor('This connection has ended.'), 'the patient sees the connection ended');
+  check(await pat.waitFor('could not be ended and stays open to them until'), 'a link the patient’s device could not end is said on the panel, still open to the doctor');
+  await pat.shoot('patient-ended-not-revoked', { full: false });
+  pat.p.off('request', refuse);
+  await pat.p.setRequestInterception(false);
+  await pat.press('button', 'Try again', { exact: true });
+  // The patient's Spine ends the links it shared with that doctor: they no longer open for anyone who holds them.
+  let live = -1;
+  for (let t = 0; t < 20000 && live !== 0; t += 500) { await wait(500); live = await pat.p.evaluate(async id => (await (await fetch('/api/connections')).json()).connections.find(c => c.id === id)?.grants.length ?? -1, connection); }
+  check(live === 0, `the patient’s device ends the links shared with the doctor once it sees the ending (${live} still live)`);
+  const endedTab = await doc.ctx.newPage();
+  await endedTab.goto(first.url, { waitUntil: 'networkidle0' });
+  let endedText = '';
+  for (let t = 0; t < 15000 && !endedText.includes('This link has ended'); t += 500) { await wait(500); endedText = await endedTab.evaluate(() => document.body.innerText).catch(() => ''); }
+  check(endedText.includes('This link has ended'), 'and a link the doctor was given no longer opens');
+  await endedTab.close();
   await pat.shoot('patient-ended', { full: false }); // the panel, not the whole timeline under it
   const again = await pat.p.evaluate(async slug => { const r = await fetch('/api/connections', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slug, via: 'code' }) }); return [r.status, (await r.json()).code]; }, scanned.pathname.split('/').pop());
   check(again[0] === 409 && again[1] === 'ended_by_doctor', `and connecting again is refused: the doctor ended it (${again.join(' ')})`);
