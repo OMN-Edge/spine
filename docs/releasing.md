@@ -29,8 +29,9 @@ No release is cut until what changed since the last one has been through the sec
 2. **The threat model.** A change that adds something to protect, someone who might attack it, or a place where data crosses from one party to another is added to the trust boundaries in [SECURITY.md](../SECURITY.md) and to [threats.md](threats.md).
 3. **The areas it touches**, each checked against the enforcement checklist at the end of SECURITY.md and the matching chapter of OWASP ASVS 5.0 (and the OWASP Top 10 for LLM Applications for a change to the assistant or a prompt), with a verdict written down for each.
 4. **What it finds** is fixed before the release, with a test that fails without the fix, or entered in SECURITY.md's known gaps with the reason it can wait.
-5. **The documents** the change touches (SECURITY.md, ARCHITECTURE.md, threats.md, the legal texts, the screens) are read against the code for what the change made untrue.
-6. **After deploying**, `./scripts/host-report.sh` on the host and `./scripts/host-report.sh outside <domain>` from elsewhere, read against the previous run.
+5. **What it asks** the owner (a product decision, a trade-off, a gap to accept) is asked before the pull request into `main`, and the answer is built, reviewed and checked in this release. Nothing is tagged or deployed while a question or a finding of the review is open; only the owner moves one to a later release, by name. A change that would break an app built on Spine is said then too, so the owner decides whether the release waits for it.
+6. **The documents** the change touches (SECURITY.md, ARCHITECTURE.md, threats.md, the legal texts, the screens) are read against the code for what the change made untrue.
+7. **After deploying**, `./scripts/host-report.sh` on the host and `./scripts/host-report.sh outside <domain>` from elsewhere, read against the previous run.
 
 The release's lines in `CHANGELOG.md` say it was reviewed and which areas the review covered.
 

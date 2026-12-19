@@ -454,9 +454,15 @@ try {
   const made = await (await member('POST', '/api/backbone/clinics', { name: 'Clinica Exemplu', public_key: rnd(32), wrapped: rnd(80), recovery_key: rnd(32), recovery_wrapped: rnd(80) })).json();
   const clinicPath = `/api/backbone/clinics/${made.clinic?.id}`;
   const dropKeys = s.crypto_box_keypair();
-  const dropSet = await member('POST', `${clinicPath}/dropbox`, { version: 1, public_key: to64(dropKeys.publicKey), wrapped: [{ member_id: made.member?.id, wrapped: rnd(80) }] });
+  // The app's server vouches for the drop box's key with the app's signing key (docs/clinic-backbone.md, "The drop box's keys"): the page that made the key
+  // sends the certificate with it, and Spine keeps no key without one.
+  const dropMessage = `spine-dropbox-key:v1\n${app.id}\n${made.clinic?.id}\n1\n${to64(dropKeys.publicKey)}`;
+  const dropCertificate = to64(s.crypto_sign_detached(s.from_string(dropMessage), b64(keyFile.sign.private)));
+  const uncertified = await member('POST', `${clinicPath}/dropbox`, { version: 1, public_key: to64(dropKeys.publicKey), wrapped: [{ member_id: made.member?.id, wrapped: rnd(80) }] });
+  check(uncertified.status === 400 && (await uncertified.json().catch(() => ({}))).code === 'certificate', `a drop-box key the app did not vouch for is refused (${uncertified.status})`);
+  const dropSet = await member('POST', `${clinicPath}/dropbox`, { version: 1, public_key: to64(dropKeys.publicKey), certificate: dropCertificate, wrapped: [{ member_id: made.member?.id, wrapped: rnd(80) }] });
   const lowered = await member('PUT', `${clinicPath}/deposits/settings`, { confirm_mb: 10 });
-  check(!!made.clinic?.id && dropSet.ok && lowered.ok, `the clinic is made, its drop box set up for its owner, and the size above which accepting is confirmed lowered to 10 MB (${dropSet.status} ${lowered.status})`);
+  check(!!made.clinic?.id && dropSet.ok && lowered.ok, `the clinic is made, its drop box set up for its owner with the app's certificate of its key, and the size above which accepting is confirmed lowered to 10 MB (${dropSet.status} ${lowered.status})`);
   // Spine tells the owner, by mail and not through the app, of the clinic made under their account and of the drop box's new key, naming who made it.
   let toldOwner = [];
   for (let t = 0; t < 10000 && toldOwner.length < 2; t += 250) { toldOwner = fs.existsSync(outbox) ? fs.readFileSync(outbox, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(m => m.to === 'dev@example.test' && /clinic/i.test(m.subject)) : []; if (toldOwner.length < 2) await wait(250); }
@@ -471,6 +477,9 @@ try {
   check((await bbCall(depSession, 'GET', '/api/backbone/clinics')).status === 401 && (await member('GET', `/api/backbone/deposits/clinics/${made.clinic.id}`)).status === 401, 'the deposit session opens none of the clinic’s people’s routes, and a clinic session none of the deposit routes');
   const info = await (await bbCall(depSession, 'GET', `/api/backbone/deposits/clinics/${made.clinic.id}`)).json();
   check(info.dropbox?.version === 1 && info.dropbox.public_key === to64(dropKeys.publicKey), 'the patient’s side reads the drop box’s public key and version');
+  // The app's page seals a deposit's header to the key only once the app's own key has checked the certificate that comes with it.
+  const vouched = (() => { try { return s.crypto_sign_verify_detached(b64(info.dropbox.certificate), s.from_string(`spine-dropbox-key:v1\n${app.id}\n${made.clinic.id}\n${info.dropbox.version}\n${info.dropbox.public_key}`), b64(keyFile.sign.public)); } catch { return false; } })();
+  check(vouched, 'and its certificate, which the app’s own key checks before the page seals anything to the key');
 
   const sendDeposit = async (bytes, label) => {
     const head = s.crypto_box_seal(s.from_string(JSON.stringify({ v: 1, name: label, type: 'application/zip', size: bytes.length, chunks: 1, key: rnd(32), record: rnd(16), patient: 'patient-0042' })), dropKeys.publicKey);
@@ -482,7 +491,9 @@ try {
       const r = await fetch(`${base}${new URL(body.upload.url).pathname}`, { method: 'PUT', headers: { ...body.upload.headers, origin: base, 'content-range': `bytes ${at}-${end - 1}/${bytes.length}`, 'content-type': 'application/octet-stream' }, body: bytes.subarray(at, end) });
       ok = r.status === (end === bytes.length ? 200 : 308);
     }
-    const done = ok ? await bbCall(depSession, 'POST', `/api/backbone/deposits/${body.deposit.id}/finish`) : null;
+    // The deposit is followed by its own secret, which the start told this browser once: without it, it is not there.
+    const blind = ok ? await bbCall(depSession, 'POST', `/api/backbone/deposits/${body.deposit.id}/finish`) : null;
+    const done = ok && blind?.status === 404 ? await bbCall(depSession, 'POST', `/api/backbone/deposits/${body.deposit.id}/finish`, null, { 'x-deposit-secret': body.secret }) : null;
     return { id: body.deposit?.id, ok: !!done?.ok, state: done ? (await done.json()).deposit?.state : null };
   };
   const sealedDeposit = randomBytes(40 * 1024 * 1024);

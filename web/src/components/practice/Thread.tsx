@@ -123,7 +123,7 @@ export default function Thread({ connection, side, onShare, onOpenRecords }: {
                 <p className="text-gray-900">{m.message.text}</p>
                 <p className="mt-1 text-xs text-gray-500">{t('Shared until {when}', { when: format.dateTime(m.message.until) })}</p>
                 {!m.mine && side === 'doctor' && onOpenRecords && (
-                  <button type="button" onClick={onOpenRecords} className={`mt-2 ${action({ size: 'sm' })}`}>{t('Open records')}</button>
+                  <button type="button" onClick={onOpenRecords} className={`mt-2 ${action({ kind: 'outlined', size: 'sm' })}`}>{t('Open records')}</button>
                 )}
               </div>
             ) : m.mine ? (

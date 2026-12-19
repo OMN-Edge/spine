@@ -1,8 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import { createAccountKeys } from './keys';
 import { sodium, toB64, fromB64 } from './sodium';
-import { fileOf, newInbox, openDelivery, openInboxKey, pinAppKey, recordFile, sealReply, sealToClinic, visitItems, CERTIFICATE_SKEW_MS, type Envelope, type InboxCode, type Signed } from './inbox';
+import { certifiedDropbox, clinicDropbox, inboxTrust, fileOf, newInbox, openDelivery, openInboxKey, pinAppKey, recordFile, sealReply, sealToClinic, visitItems, CERTIFICATE_SKEW_MS, type Envelope, type InboxCode, type Signed } from './inbox';
+import { dropboxKeyMessage } from 'spine-core/dropbox-certificate';
+
+/** This browser's storage, as a page has it: what the device remembers of an app's inbox and of a clinic's drop-box versions is kept here. */
+const stored = new Map<string, string>();
+Object.assign(globalThis, { localStorage: { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => { stored.set(k, v); }, removeItem: (k: string) => { stored.delete(k); } } });
 import { sealForApp } from './apps';
+import { chunksOf } from './study';
+import { MAX_KEPT_BYTES } from 'spine-core/kept-files';
 
 /**
  * SECURITY.md M-60, M-61 and docs/integrations.md: a clinic's app, played here from the guide alone, opens what the person's device sealed to it when
@@ -20,6 +27,8 @@ async function clinicApp(name: string) {
   const clinic = { name, sign_key: toB64(s, sign.publicKey), box_key: toB64(s, box.publicKey) };
   return {
     clinic,
+    /** The app's certificate of a version of one of its clinics' drop-box keys, as its server signs it. */
+    certify: (app: string, clinic: string, version: number, publicKey: string) => toB64(s, s.crypto_sign_detached(s.from_string(dropboxKeyMessage({ app, clinic, version, public_key: publicKey })), sign.privateKey)),
     /** What the app says of a cabinet's key: the certificate as JSON, and the app's signature over those bytes. */
     vouch: (cert: Record<string, unknown>) => { const json = JSON.stringify(cert); return { cert: json, sig: toB64(s, s.crypto_sign_detached(s.from_string(json), sign.privateKey)) }; },
     send: (code: InboxCode, body: { kind: 'visit'; visit: Extract<Envelope, { kind: 'visit' }>['visit'] } | { kind: 'link_request'; request: Extract<Envelope, { kind: 'link_request' }>['request'] }) => {
@@ -164,7 +173,9 @@ describe('a clinic’s inbox', () => {
     const key = await openInboxKey(sofia, inbox.id, inbox.sealedPrivateKey);
     const dropbox = s.crypto_box_keypair();
     const address = 'https://spine.test/share/abc#key';
-    const sealedAddress = await sealToClinic(address, toB64(s, dropbox.publicKey));
+    const shown = { version: 3, public_key: toB64(s, dropbox.publicKey), certificate: app.certify('app-0123456789abcdefghij', 'clinic-0123456789ab', 3, toB64(s, dropbox.publicKey)) };
+    const certified = await certifiedDropbox(app.clinic.sign_key, { app: 'app-0123456789abcdefghij', clinic: 'clinic-0123456789ab' }, shown);
+    const sealedAddress = await sealToClinic(address, certified!);
     const reply = await sealReply(key!, app.clinic.box_key, { v: 2, kind: 'link', clinic: 'clinic-0123456789ab', dropbox_version: 3, sealed_address: sealedAddress, until: '2026-12-17T13:00:00.000Z', opens: '2026-12-17T08:00:00.000Z', appointment: '2026-12-17T10:00:00.000Z' });
     const opened = app.read(inbox.code, reply) as Record<string, unknown>;
     expect(opened).toMatchObject({ v: 2, kind: 'link', clinic: 'clinic-0123456789ab', dropbox_version: 3 });
@@ -173,6 +184,79 @@ describe('a clinic’s inbox', () => {
     // Another key, the app's own among them, opens nothing.
     const other = s.crypto_box_keypair();
     expect(() => s.crypto_box_seal_open(fromB64(s, opened.sealed_address as string), other.publicKey, other.privateKey)).toThrow();
+  });
+
+  it('seals a link only to a drop-box key the app’s pinned key vouched for, for this app, clinic and version (M-62)', async () => {
+    const s = await sodium();
+    const app = await clinicApp('Aplicația Exemplu');
+    const other = await clinicApp('Altă aplicație');
+    const at = { app: 'app-0123456789abcdefghij', clinic: 'clinic-vouched-0123456' };
+    const key = toB64(s, s.crypto_box_keypair().publicKey);
+    const good = app.certify(at.app, at.clinic, 2, key);
+    expect(await certifiedDropbox(app.clinic.sign_key, at, { version: 2, public_key: key, certificate: good })).toEqual({ version: 2, public_key: key, certified: true });
+    // None (a version made before certificates), one not in the form, one by another app's key, or one for another version, clinic, app or key: refused.
+    const refused = [
+      { version: 2, public_key: key, certificate: null },
+      { version: 2, public_key: key },
+      { version: 2, public_key: key, certificate: 'not-a-signature' },
+      { version: 2, public_key: key, certificate: other.certify(at.app, at.clinic, 2, key) },
+      { version: 3, public_key: key, certificate: good },
+      { version: 2, public_key: toB64(s, s.crypto_box_keypair().publicKey), certificate: good },
+      { version: 2, public_key: key, certificate: app.certify(at.app, 'clinic-somewhere-else', 2, key) },
+      { version: 2, public_key: key, certificate: app.certify('app-another-one-abcdefg', at.clinic, 2, key) },
+    ];
+    for (const shown of refused) expect(await certifiedDropbox(app.clinic.sign_key, at, shown), JSON.stringify(shown)).toBeNull();
+    // A Spine that gave another key, with a certificate by a key it holds, is refused against the key the device pinned.
+    expect(await certifiedDropbox(app.clinic.sign_key, at, { version: 2, public_key: key, certificate: other.certify(at.app, at.clinic, 2, key) })).toBeNull();
+    expect(await certifiedDropbox(other.clinic.sign_key, at, { version: 2, public_key: key, certificate: other.certify(at.app, at.clinic, 2, key) })).not.toBeNull();
+  });
+
+  it('takes a drop box only for the clinic asked for, and never an older version than this browser took for it', async () => {
+    const s = await sodium();
+    const app = await clinicApp('Aplicația Exemplu');
+    const at = { app: 'app-rollback-0123456789', clinic: 'clinic-rollback-012345' };
+    const keyOf = () => toB64(s, s.crypto_box_keypair().publicKey);
+    const shown = (version: number, key = keyOf(), clinic = at.clinic) => ({ version, public_key: key, certificate: app.certify(at.app, clinic, version, key) });
+    // An answer about another clinic of the same app, certified for that clinic, is not the one asked for.
+    const elsewhere = shown(1, keyOf(), 'clinic-elsewhere-01234');
+    expect(await clinicDropbox(app.clinic.sign_key, at, { clinic: { id: 'clinic-elsewhere-01234' }, dropbox: elsewhere })).toBeNull();
+    expect(await clinicDropbox(app.clinic.sign_key, at, { clinic: { id: at.clinic }, dropbox: null })).toBeNull();
+    // Version 3 taken; then 2, though the app certified it once, is refused; 3 again and 4 are taken.
+    expect(await clinicDropbox(app.clinic.sign_key, at, { clinic: { id: at.clinic }, dropbox: shown(3) })).not.toBeNull();
+    expect(await certifiedDropbox(app.clinic.sign_key, at, shown(2))).toBeNull();
+    expect(await certifiedDropbox(app.clinic.sign_key, at, shown(3))).not.toBeNull();
+    expect(await certifiedDropbox(app.clinic.sign_key, at, shown(4))).not.toBeNull();
+    expect(await certifiedDropbox(app.clinic.sign_key, at, shown(3))).toBeNull();
+  });
+
+  it('takes nothing for an app’s inbox the server shows with no pin: a self-signed delivery is not pinned (M-61)', async () => {
+    const sofia = await account();
+    const inbox = await newInbox(sofia, 'https://spine.test');
+    const key = (await openInboxKey(sofia, inbox.id, inbox.sealedPrivateKey))!;
+    const server = await clinicApp('A server that dropped the pin');
+    const body = server.send(inbox.code, { kind: 'link_request', request: { hours: 2, clinic: 'clinic-0123456789abcdef' } });
+    expect(await openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: null, app_id: 'app-1' }, key, body)).toEqual({ ok: false, why: 'other_clinic' });
+  });
+
+  it('remembers an app’s inbox here, so the server cannot strip its pin or its app, nor swap the pinned key (M-61)', async () => {
+    const sofia = await account();
+    const inbox = await newInbox(sofia, 'https://spine.test');
+    const key = (await openInboxKey(sofia, inbox.id, inbox.sealedPrivateKey))!;
+    const app = await clinicApp('Aplicația Exemplu');
+    const pin = await pinAppKey(sofia, inbox.id, app.clinic.sign_key, 'app-remembered-1');
+    expect(await inboxTrust(sofia, { id: inbox.id, clinic_pin: pin, app_id: 'app-remembered-1' })).toEqual({ kind: 'app', app: 'app-remembered-1', key: app.clinic.sign_key });
+    // The server's record changed: no pin, no app (which would make the link's address go out in clear), another app, or a pin of another key.
+    const other = await clinicApp('Another');
+    const otherPin = await pinAppKey(sofia, inbox.id, other.clinic.sign_key);
+    for (const shown of [{ clinic_pin: null, app_id: 'app-remembered-1' }, { clinic_pin: pin, app_id: null }, { clinic_pin: null, app_id: null }, { clinic_pin: pin, app_id: 'app-another-01' }, { clinic_pin: otherPin, app_id: 'app-remembered-1' }]) {
+      expect(await inboxTrust(sofia, { id: inbox.id, ...shown }), JSON.stringify(shown)).toEqual({ kind: 'changed' });
+    }
+    // And a delivery to it shown as no app's, with no pin, is not taken in and pins nothing.
+    const body = other.send(inbox.code, { kind: 'link_request', request: { hours: 2 } });
+    expect(await openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: null, app_id: null }, key, body)).toEqual({ ok: false, why: 'other_clinic' });
+    // An inbox no app made still takes its first sender's key.
+    const own = await newInbox(sofia, 'https://spine.test');
+    expect(await inboxTrust(sofia, { id: own.id, clinic_pin: null, app_id: null })).toEqual({ kind: 'own', key: null });
   });
 
   it('reads the clinic a request for a link names, and refuses one that is not an id', async () => {
@@ -194,7 +278,11 @@ describe('a clinic’s inbox', () => {
     const send = (studies: unknown) => clinic.send(inbox.code, { kind: 'visit', visit: { date: '2026-12-09', title: 'Control', files: [], studies } as never });
     const open = (body: string) => openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: null }, key, body);
     expect(await open(send([study]))).toMatchObject({ ok: true, envelope: { visit: { studies: [study] } } });
-    for (const bad of [{ ...study, inbox: 'inbox-of-another-0001' }, { ...study, inbox: undefined }, { ...study, chunks: 2 }, { ...study, key: 'short' }, { ...study, size: 0 }, { ...study, size: 3 * 1024 ** 3 }, { ...study, id: 'x' }, { ...study, name: '' }, 'not an object']) {
+    // How large a study may be is the server's setting, which refused a larger one before it was sent: one past 2 GiB is taken, up to what a kept file can be.
+    const large = { ...study, size: 3 * 1024 ** 3, chunks: chunksOf(3 * 1024 ** 3) };
+    expect(await open(send([large]))).toMatchObject({ ok: true, envelope: { visit: { studies: [large] } } });
+    const past = MAX_KEPT_BYTES + 1;
+    for (const bad of [{ ...study, inbox: 'inbox-of-another-0001' }, { ...study, inbox: undefined }, { ...study, chunks: 2 }, { ...study, key: 'short' }, { ...study, size: 0 }, { ...study, size: past, chunks: chunksOf(past) }, { ...study, id: 'x' }, { ...study, name: '' }, 'not an object']) {
       expect(await open(send([bad]))).toEqual({ ok: false, why: 'malformed' });
     }
     expect(await open(send(Array.from({ length: 6 }, () => study)))).toEqual({ ok: false, why: 'malformed' });
@@ -288,7 +376,8 @@ describe('a clinic’s inbox', () => {
 
     it('takes a certificate only from an inbox pinned to its app, in the guide’s form', async () => {
       const t = await setup();
-      expect(await t.open(t.deliver(t.cert()), T0, 'app-1', null)).toEqual({ ok: false, why: 'not_signed' });
+      // An app's inbox the server shows with no pin is not one this device takes anything from (M-61).
+      expect(await t.open(t.deliver(t.cert()), T0, 'app-1', null)).toEqual({ ok: false, why: 'other_clinic' });
       expect(await t.open(t.deliver(t.cert()), T0, null)).toEqual({ ok: false, why: 'not_signed' });
       for (const bad of [{ key: 'AAAA' }, { cabinet: 'not a valid id!' }, { name: '' }, { v: 2 }, { not_before: 'yesterday' }]) {
         expect(await t.open(t.deliver(t.cert(bad)))).toEqual({ ok: false, why: 'certificate' });

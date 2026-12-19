@@ -3,7 +3,7 @@ import type { Database } from './driver.js';
 import type { NewUser, TotpRecord, UserRecord, UserRepository, UserTokenKind } from '../types.js';
 
 import { ACCOUNT_TABLES, WIPED_ACCOUNT_TABLES } from '../account-tables.js';
-import { PRACTICE_ERASE, PRACTICE_WIPE } from '../practice-schema.js';
+import { PRACTICE_END_SHARES, PRACTICE_ERASE, PRACTICE_WIPE } from '../practice-schema.js';
 import { STARTER_TAGS } from '../../tags.js';
 import { countOf } from './sql.js';
 import { PASSKEY_COLUMNS, USER_COLUMNS, asPasskey } from '../account-rows.js';
@@ -173,11 +173,14 @@ export function userRepository(db: Database): UserRepository {
   const deleteInviterLinks = tables.has('invitations') ? db.prepare('DELETE FROM invitations WHERE inviter_id = ?') : null;
   const deleteUser = db.prepare('DELETE FROM users WHERE id = ?');
   // Doctors on Spine name the account as the patient or as the practice (SECURITY.md M-60); they go first, before the tables keyed by `user_id`.
+  // Each `$n` becomes a `?`, its value repeated where the statement repeats it: `$1` the account, `$2` the time (as `asQuery` in practices.ts).
   const practiceStatements = (texts: readonly string[]) => !tables.has('practices') ? [] : texts.map(t => {
-    const statement = db.prepare(t.replace(/\$1/g, '?'));
-    const n = t.split('$1').length - 1;
-    return (id: string) => statement.run(...Array.from({ length: n }, () => id));
+    const order: number[] = [];
+    const statement = db.prepare(t.replace(/\$(\d+)/g, (_, n: string) => { order.push(Number(n) - 1); return '?'; }));
+    return (id: string, now = '') => statement.run(...order.map(i => [id, now][i]));
   });
+  // A doctor's account deleted: the links its patients shared with it end before its grants go.
+  const endShares = practiceStatements(PRACTICE_END_SHARES);
   const erasePractice = practiceStatements(PRACTICE_ERASE);
   const wipePractice = practiceStatements(PRACTICE_WIPE);
   const wipeFrom = emptying([...RECORD_TABLES, ...WIPED_ACCOUNT_TABLES]);
@@ -189,6 +192,8 @@ export function userRepository(db: Database): UserRepository {
     deleteInvites.run(id);
   });
   const deleteEverything = db.transaction((id: string) => {
+    const now = new Date().toISOString();
+    for (const run of endShares) run(id, now);
     for (const run of erasePractice) run(id);
     for (const statement of deleteFrom) statement.run(id);
     deleteGrants.run(id, id);

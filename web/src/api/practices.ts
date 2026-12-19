@@ -94,6 +94,8 @@ export const practiceApi = {
     certificate: (file: Blob) => req<{ certificate: NonNullable<OwnPractice['certificate']> }>('/api/practice/certificate', { method: 'PUT', body: file, headers: { 'Content-Type': 'application/octet-stream' } }),
     patients: () => req<{ patients: PracticePatient[]; asks: Array<{ id: string; share_id: string; created_at: string; state: 'waiting' }> }>('/api/practice/patients'),
     ask: (shareId: string, note: string) => post<{ ok: boolean }>('/api/practice/asks', { share_id: shareId, note }),
+    /** Whether the patient of a link this doctor reads is connected with the practice already: its page then offers no ask. */
+    linkPatient: (shareId: string) => req<{ connected: boolean }>(path`/api/practice/asks/${shareId}`),
     /** A practice's public profile, by its address; 404 when none is open there. */
     profile: (slug: string) => req<{ practice: PublicPractice }>(path`/api/dr/${slug}`),
     waiting: () => req<{ practices: WaitingPractice[] }>('/api/admin/practices'),

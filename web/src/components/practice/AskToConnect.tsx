@@ -5,9 +5,21 @@ import { useI18n } from '../../i18n';
 import { action } from '../buttons';
 
 /**
+ * The reader's practice when the band is offered: an open one, reading a link of a patient it is not connected with. Null for anyone else; a failed
+ * question about the connection offers the ask as before, which is harmless (one ask for each link, and the patient answers).
+ */
+export async function askingPractice(shareId: string, ask: Pick<typeof api.practice, 'mine' | 'linkPatient'> = api.practice): Promise<OwnPractice | null> {
+  const mine = await ask.mine().then(r => r.practice, () => null);
+  if (mine?.state !== 'open') return null;
+  const connected = await ask.linkPatient(shareId).then(r => r.connected, () => false);
+  return connected ? null : mine;
+}
+
+/**
  * On a link a patient sent, for a reader who is signed in to Spine with an open practice (docs/doctors.md): a band that offers to ask the patient to
  * connect, with a short note. The patient made the first move by sending the link; one ask for each link; the answer is never told, so a doctor
- * cannot tell a "no" from a patient who has not looked yet. Anyone else sees nothing here, and the question is asked of the server only once.
+ * cannot tell a "no" from a patient who has not looked yet. Anyone else sees nothing here, nor a doctor the patient is connected with already, and
+ * the questions are asked of the server only once.
  */
 export default function AskToConnect({ shareId }: { shareId: string }) {
   const { t } = useI18n();
@@ -15,7 +27,7 @@ export default function AskToConnect({ shareId }: { shareId: string }) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState('');
   const [state, setState] = useState<'idle' | 'busy' | 'asked' | 'failed'>('idle');
-  useEffect(() => { void api.practice.mine().then(r => setPractice(r.practice?.state === 'open' ? r.practice : null)).catch(() => undefined); }, []);
+  useEffect(() => { let live = true; void askingPractice(shareId).then(p => { if (live) setPractice(p); }); return () => { live = false; }; }, [shareId]);
   if (!practice) return null;
   const ask = async () => {
     setState('busy');

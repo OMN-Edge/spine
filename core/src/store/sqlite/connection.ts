@@ -93,6 +93,9 @@ const IN_PLACE: InPlace[] = [
   ['backbone_log', 'role_before', 'TEXT'],
   ['backbone_log', 'role_after', 'TEXT'],
   ['backbone_deposits', 'opened_by', 'TEXT'],
+  // A deposit's own secret, by its hash, and the app's certificate of a drop-box key (docs/clinic-backbone.md, step 9): none for those from before.
+  ['backbone_deposits', 'secret_hash', 'TEXT'],
+  ['backbone_dropbox', 'certificate', 'TEXT'],
   // A passkey that opens the vault holds the account key sealed under a key its PRF output makes; the server cannot open it.
   ['user_passkeys', 'wrapped_key', 'TEXT'],
   // The sign-up a confirmation link is for (S-98): links from before are for the account's own.
@@ -214,6 +217,9 @@ function addColumnsInPlace(db: Database): void {
   db.exec('DROP TABLE IF EXISTS backbone_key_shares');
   if (columns('app_usage').length > 0) db.exec("DELETE FROM app_usage WHERE metric = 'key_shares'");
 
+  // A clinic app outlives the account that registered it: its `user_id` is emptied when that account is deleted, until the support job gives it to another.
+  if ((db.prepare("SELECT \"notnull\" AS required FROM pragma_table_info('clinic_apps') WHERE name = 'user_id'").get() as { required: number } | undefined)?.required === 1) relaxAppOwner(db);
+
   // No clinic opens every file to every member any more: one that had chosen it keeps the default, and makes its patients' care files from now on.
   if (columns('backbone_clinics').length > 0) db.exec("UPDATE backbone_clinics SET access = 'care_team_and_admins' WHERE access = 'everyone'");
 
@@ -235,6 +241,38 @@ function addColumnsInPlace(db: Database): void {
       db.exec('ALTER TABLE pages ADD COLUMN source_page INTEGER NOT NULL DEFAULT 0');
       db.exec('UPDATE pages SET source_page = page_number');
     })();
+  }
+}
+
+/**
+ * `clinic_apps.user_id` made optional in a database from before it was. SQLite cannot drop a NOT NULL in place, so the table is made again from its own
+ * definition (the columns added in place since are in it, in their order) with that one constraint taken out, the rows copied, the old table dropped and
+ * the new one renamed: the way sqlite.org's ALTER TABLE page gives for any other change. Foreign keys are off while it runs, as that page says they must be,
+ * since the apps' grants, codes and clinics name the table; they are checked before the change is committed. The table's indexes go with it and the schema,
+ * which runs next, makes them again.
+ */
+function relaxAppOwner(db: Database): void {
+  db.pragma('foreign_keys = OFF');
+  try {
+    db.transaction(() => {
+      // Read inside the transaction: a second process starting at the same time finds the table already made again, and leaves it.
+      const made = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'clinic_apps'").get() as { sql: string }).sql;
+      const relaxed = made.replace(/\buser_id TEXT NOT NULL REFERENCES users\(id\)/, 'user_id TEXT REFERENCES users(id)');
+      if (relaxed === made) {
+        if (/\buser_id TEXT REFERENCES users\(id\)/.test(made)) return;
+        throw new Error('clinic_apps.user_id is NOT NULL in a form this version does not know how to relax: the database was not changed');
+      }
+      db.exec(relaxed.replace(/^CREATE TABLE (?:IF NOT EXISTS )?"?clinic_apps"?/, 'CREATE TABLE clinic_apps_relaxed'));
+      db.exec('INSERT INTO clinic_apps_relaxed SELECT * FROM clinic_apps');
+      db.exec('DROP TABLE clinic_apps');
+      db.exec('ALTER TABLE clinic_apps_relaxed RENAME TO clinic_apps');
+      // Only the table and those that name it: a fault elsewhere in the database is not this change's to refuse.
+      const naming = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE '%REFERENCES clinic_apps(%'").all() as Array<{ name: string }>).map(t => t.name);
+      const broken = ['clinic_apps', ...naming].some(t => db.prepare(`PRAGMA foreign_key_check("${t}")`).all().length > 0);
+      if (broken) throw new Error('making clinic_apps.user_id optional would break a foreign key: the database was not changed');
+    })();
+  } finally {
+    db.pragma('foreign_keys = ON');
   }
 }
 

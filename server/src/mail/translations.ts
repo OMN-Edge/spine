@@ -231,6 +231,15 @@ const ro: Record<string, string> = {
   "Something arrived in your Spine": "A sosit ceva în Spine",
   "A clinic’s software you connected sent something to your Spine. It is sealed, and your device takes it in the next time you open Spine.": "Programul unei clinici pe care l-ai conectat a trimis ceva în Spine. E sigilat, iar dispozitivul tău îl preia data viitoare când deschizi Spine.",
   "Open Spine": "Deschide Spine",
+  'A clinic app was given to you': 'Ți-a fost dată o aplicație de clinică',
+  'A person at Spine gave you the clinic app “{name}”, whose developer’s account was deleted. You can now change its name, contact, addresses, keys and secret from your Clinic apps page.': 'O persoană de la Spine ți-a dat aplicația de clinică „{name}”, al cărei dezvoltator și-a șters contul. De acum îi poți schimba numele, contactul, adresele, cheile și secretul din pagina Aplicații de clinică.',
+  'Spine keeps only the public halves of its keys: the private keys and the secret are on the app’s server. If you do not have them, replace the keys and the secret from that page; everyone who allowed the app signs in to it again after new keys.': 'Spine păstrează doar jumătățile publice ale cheilor ei: cheile private și secretul sunt pe serverul aplicației. Dacă nu le ai, înlocuiește cheile și secretul din acea pagină; după chei noi, toți cei care au permis aplicația se conectează din nou la ea.',
+  'After new keys, each of the app’s clinics makes a new version of its drop box, certified with the new signing key: until it does, its patients cannot give it appointment links.': 'După chei noi, fiecare clinică a aplicației face o versiune nouă a cutiei ei de documente, certificată cu noua cheie de semnare: până atunci, pacienții ei nu îi pot da linkuri pentru programări.',
+  'Open Clinic apps': 'Deschide Aplicații de clinică',
+  "The clinic app “{name}” has a new developer": "Aplicația de clinică „{name}” are un dezvoltator nou",
+  "The account that registered the clinic app “{name}” on Spine was deleted, and a person at Spine gave the app to another account. That account can now change the app’s name, contact, addresses, keys and secret. You are told because this address is the app’s contact.": "Contul care a înregistrat aplicația de clinică „{name}” în Spine a fost șters, iar o persoană de la Spine a dat aplicația altui cont. Acel cont poate schimba acum numele aplicației, contactul, adresele, cheile și secretul. Primești acest mesaj pentru că această adresă este contactul aplicației.",
+  "Nothing changes for the app’s clinics and the people who use it until its new developer changes something.": "Pentru clinicile aplicației și pentru oamenii care o folosesc nu se schimbă nimic până când noul dezvoltator nu schimbă ceva.",
+  "If this is not what you expected, write to {contact}.": "Dacă nu te așteptai la asta, scrie-ne la {contact}.",
 };
 
 const fr: Record<string, string> = {
@@ -465,6 +474,15 @@ const fr: Record<string, string> = {
   "Something arrived in your Spine": "Quelque chose est arrivé dans votre Spine",
   "A clinic’s software you connected sent something to your Spine. It is sealed, and your device takes it in the next time you open Spine.": "Le logiciel d’une clinique que vous avez connecté a envoyé quelque chose à votre Spine. C’est scellé, et votre appareil le récupère la prochaine fois que vous ouvrez Spine.",
   "Open Spine": "Ouvrir Spine",
+  'A clinic app was given to you': 'Une app de clinique vous a été confiée',
+  'A person at Spine gave you the clinic app “{name}”, whose developer’s account was deleted. You can now change its name, contact, addresses, keys and secret from your Clinic apps page.': 'Une personne de Spine vous a confié l’app de clinique « {name} », dont le compte du développeur a été supprimé. Vous pouvez désormais changer son nom, son contact, ses adresses, ses clés et son secret depuis votre page Applications de clinique.',
+  'Spine keeps only the public halves of its keys: the private keys and the secret are on the app’s server. If you do not have them, replace the keys and the secret from that page; everyone who allowed the app signs in to it again after new keys.': 'Spine ne garde que les moitiés publiques de ses clés : les clés privées et le secret sont sur le serveur de l’app. Si vous ne les avez pas, remplacez les clés et le secret depuis cette page ; après de nouvelles clés, chaque personne qui a autorisé l’app s’y connecte de nouveau.',
+  'After new keys, each of the app’s clinics makes a new version of its drop box, certified with the new signing key: until it does, its patients cannot give it appointment links.': 'Après de nouvelles clés, chaque clinique de l’app crée une nouvelle version de sa boîte de dépôt, certifiée avec la nouvelle clé de signature : d’ici là, ses patients ne peuvent pas lui donner de liens de rendez-vous.',
+  'Open Clinic apps': 'Ouvrir Applications de clinique',
+  "The clinic app “{name}” has a new developer": "L’app de clinique « {name} » a un nouveau développeur",
+  "The account that registered the clinic app “{name}” on Spine was deleted, and a person at Spine gave the app to another account. That account can now change the app’s name, contact, addresses, keys and secret. You are told because this address is the app’s contact.": "Le compte qui a enregistré l’app de clinique « {name} » sur Spine a été supprimé, et une personne de Spine a confié l’app à un autre compte. Ce compte peut désormais modifier le nom de l’app, son contact, ses adresses, ses clés et son secret. Vous en êtes informé car cette adresse est le contact de l’app.",
+  "Nothing changes for the app’s clinics and the people who use it until its new developer changes something.": "Rien ne change pour les cliniques de l’app ni pour les personnes qui l’utilisent tant que son nouveau développeur ne modifie rien.",
+  "If this is not what you expected, write to {contact}.": "Si vous ne vous y attendiez pas, écrivez-nous à {contact}.",
 };
 
 const de: Record<string, string> = {
@@ -699,6 +717,15 @@ const de: Record<string, string> = {
   "Something arrived in your Spine": "Etwas ist in Ihrem Spine angekommen",
   "A clinic’s software you connected sent something to your Spine. It is sealed, and your device takes it in the next time you open Spine.": "Die Software einer Klinik, die Sie verbunden haben, hat etwas an Ihr Spine gesendet. Es ist versiegelt, und Ihr Gerät nimmt es beim nächsten Öffnen von Spine auf.",
   "Open Spine": "Spine öffnen",
+  'A clinic app was given to you': 'Ihnen wurde eine Klinik-App übergeben',
+  'A person at Spine gave you the clinic app “{name}”, whose developer’s account was deleted. You can now change its name, contact, addresses, keys and secret from your Clinic apps page.': 'Eine Person bei Spine hat Ihnen die Klinik-App „{name}“ übergeben, deren Entwicklerkonto gelöscht wurde. Sie können jetzt ihren Namen, Kontakt, ihre Adressen, Schlüssel und ihr Geheimnis auf Ihrer Seite Klinik-Apps ändern.',
+  'Spine keeps only the public halves of its keys: the private keys and the secret are on the app’s server. If you do not have them, replace the keys and the secret from that page; everyone who allowed the app signs in to it again after new keys.': 'Spine bewahrt nur die öffentlichen Hälften ihrer Schlüssel auf: Die privaten Schlüssel und das Geheimnis liegen auf dem Server der App. Wenn Sie sie nicht haben, ersetzen Sie Schlüssel und Geheimnis auf dieser Seite; nach neuen Schlüsseln melden sich alle, die die App erlaubt haben, erneut bei ihr an.',
+  'After new keys, each of the app’s clinics makes a new version of its drop box, certified with the new signing key: until it does, its patients cannot give it appointment links.': 'Nach neuen Schlüsseln erstellt jede Klinik der App eine neue Version ihres Briefkastens, beglaubigt mit dem neuen Signaturschlüssel: Bis dahin können ihre Patienten ihr keine Termin-Links geben.',
+  'Open Clinic apps': 'Klinik-Apps öffnen',
+  "The clinic app “{name}” has a new developer": "Die Klinik-App „{name}“ hat einen neuen Entwickler",
+  "The account that registered the clinic app “{name}” on Spine was deleted, and a person at Spine gave the app to another account. That account can now change the app’s name, contact, addresses, keys and secret. You are told because this address is the app’s contact.": "Das Konto, das die Klinik-App „{name}“ bei Spine registriert hat, wurde gelöscht, und eine Person bei Spine hat die App einem anderen Konto übergeben. Dieses Konto kann jetzt den Namen der App, ihren Kontakt, ihre Adressen, Schlüssel und ihr Geheimnis ändern. Sie erhalten diese Nachricht, weil diese Adresse der Kontakt der App ist.",
+  "Nothing changes for the app’s clinics and the people who use it until its new developer changes something.": "Für die Kliniken der App und die Menschen, die sie nutzen, ändert sich nichts, bis ihr neuer Entwickler etwas ändert.",
+  "If this is not what you expected, write to {contact}.": "Wenn Sie das nicht erwartet haben, schreiben Sie uns an {contact}.",
 };
 
 export const DICTIONARIES = { ro, fr, de } as const;

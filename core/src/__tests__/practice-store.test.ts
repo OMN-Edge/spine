@@ -3,6 +3,7 @@ import { createAccountsStore } from '../store/index.js';
 import type { AccountsStore, PracticeFields } from '../store/types.js';
 import { usePool } from '../store/postgres/pool.js';
 import { openPglite } from '../testing/pglite-pool.js';
+import { PRACTICE_ERASE, practiceSchema, UNSERVED_APPS } from '../store/practice-schema.js';
 
 /**
  * Doctors on Spine as both engines keep them (SECURITY.md M-60): a practice and its review, a connection only to an open practice and either
@@ -93,6 +94,45 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       await store.practices.end('sofia', 'l1', T(11));
       expect(await store.practices.grantsTo('ioana', T(12))).toEqual([]);
     });
+
+    for (const ending of ['declined as a fraud', 'its account deleted'] as const) {
+      it(`ends the links patients shared with a practice ${ending}, and only those`, async () => {
+        await open();
+        // Radu is a practice too, and Sofia shares with both; a third link of hers is addressed to nobody.
+        await store.practices.save('radu', { ...fields, name: 'Radu Ionescu' }, 'radu00000a', T(1));
+        await store.practices.setRegister('radu', { body: 'cmsr', number: '40990001', link: null, found: null }, T(2));
+        await store.practices.decide('radu', 'open', null, 'staff', T(2));
+        for (const id of ['share-i', 'share-r', 'share-n']) await store.shared.put('sofia', { id, expiresAt: T(120), requireApproval: true, size: 10, blobs: 0, blobBytes: 0 }, T(2));
+        await store.practices.connect('sofia', 'ioana', 'code', 'l1', T(3));
+        await store.practices.connect('sofia', 'radu', 'code', 'l2', T(3));
+        expect(await store.practices.grant('sofia', { share_id: 'share-i', practice_user_id: 'ioana', wrapped_key: 'sealed', ends_at: T(120), created_at: T(3) })).toBe(true);
+        expect(await store.practices.grant('sofia', { share_id: 'share-r', practice_user_id: 'radu', wrapped_key: 'sealed', ends_at: T(120), created_at: T(3) })).toBe(true);
+        // A visitor of each addressed link was let in, with the link's key sealed to their browser.
+        const visitors: Record<string, string> = {};
+        for (const id of ['share-i', 'share-r']) {
+          visitors[id] = `request-${id}`;
+          await store.shared.createRequest(id, { id: visitors[id], visitorKey: `visitor-key-${id}`, note: null, country: null, requestedAt: T(3) }, 10);
+          expect(await store.shared.decide('sofia', visitors[id], 'approved', `wrapped-${id}`, T(3))).toBe(true);
+        }
+        if (ending === 'declined as a fraud') {
+          expect(await store.practices.declineAsFraud('ioana', { note: 'Someone else’s certificate.', email: null, profile: '{}', certificateKey: null, certificateType: null }, 'staff', T(4))).toBe(true);
+        } else {
+          await store.users.delete('ioana');
+        }
+        // Her device is shown no grant to end any more: the server ended the link itself, and it no longer opens.
+        expect((await store.practices.grantsBy('sofia', T(5))).map(x => x.share_id)).toEqual(['share-r']);
+        expect((await store.shared.get('share-i'))?.revokedAt).toBeTruthy();
+        expect(await store.shared.ownerOf('share-i')).toBeNull();
+        expect((await store.shared.getRequest('share-i', visitors['share-i']))?.wrappedKey).toBeNull();
+        expect((await store.shared.getRequest('share-r', visitors['share-r']))?.wrappedKey).toBe('wrapped-share-r');
+        // What she shared with another doctor, and what she shared with nobody, stay open.
+        for (const id of ['share-r', 'share-n']) {
+          expect((await store.shared.get(id))?.revokedAt).toBeNull();
+          expect(await store.shared.ownerOf(id)).toBe('sofia');
+        }
+        expect((await store.practices.grantsTo('radu', T(5))).map(x => x.share_id)).toEqual(['share-r']);
+      });
+    }
 
     it('keeps sealed messages in order for the two sides only, with a daily bound', async () => {
       await open();
@@ -197,7 +237,7 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.practices.certificateHeld('certificates/c1')).toBe(false);
     });
 
-    it('keeps a clinic app for a person to look at, what people allow it, and codes that are taken once', async () => {
+    it('keeps a clinic app for a person to look at, what people allow it, codes that are taken once, and the app when its developer’s account goes', async () => {
       const app = { name: 'Clinica Exemplu', contact: 'dev@example.com', redirect_uris: ['https://app.example.com/back'], sign_key: 'sk', box_key: 'bk' };
       await store.apps.register('radu', { ...app, id: 'app-1', secret_hash: null }, T(1));
       expect(await store.apps.byId('app-1')).toMatchObject({ state: 'review', redirect_uris: ['https://app.example.com/back'], user_id: 'radu' });
@@ -231,16 +271,25 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.apps.endGrant('radu', 'g1', T(9))).toBeNull();
       expect(await store.apps.endGrant('sofia', 'g1', T(9))).toMatchObject({ inbox_id: 'in-2' });
       expect((await store.apps.grantOf('sofia', 'app-1'))?.state).toBe('ended');
-      // The account that registered it goes, and the app with it, with every grant, code and inbox made for it.
+      // The account that registered it goes, and the app stays, with what people allowed it and the inboxes made for it: it waits for a new developer,
+      // and nobody can change it meanwhile. The key file sealed under the gone account's key goes, since nobody else could open it.
       await store.inboxes.create('sofia', { id: 'in-3', label: 'Clinica', profile_id: 'p1', public_key: 'k', sealed_private_key: 's', token_hash: 'th-3', created_at: T(9), app_id: 'app-1' });
       await store.apps.allow('sofia', { id: 'g3', app_id: 'app-1', scopes: ['openid'], profile_id: null, inbox_id: 'in-3' }, T(10));
+      expect(await store.apps.keepSealedKeys('radu', 'app-1', 'sealed-again', T(10))).toBe(true);
       await store.users.delete('radu');
-      expect(await store.apps.byId('app-1')).toBeNull();
-      expect(await store.apps.grants('sofia')).toEqual([]);
-      expect((await store.inboxes.list('sofia')).find(i => i.id === 'in-3')?.state).toBe('ended');
+      expect(await store.apps.byId('app-1')).toMatchObject({ user_id: null, state: 'open', sign_key: 'sk2', has_sealed_keys: false });
+      expect(await store.apps.grantOf('sofia', 'app-1')).toMatchObject({ id: 'g1', state: 'open', inbox_id: 'in-3' });
+      expect((await store.inboxes.list('sofia')).find(i => i.id === 'in-3')?.state).toBe('open');
+      expect(await store.apps.change('radu', 'app-1', { ...app, name: 'Taken' }, T(11))).toBe(false);
+      // The support job gives it to another account, once: that account changes it from then on.
+      expect(await store.apps.give('app-1', 'ioana', T(11))).toBe(true);
+      expect(await store.apps.give('app-1', 'staff', T(11))).toBe(false);
+      expect((await store.apps.mine('ioana')).map(a => a.id)).toEqual(['app-1']);
+      expect(await store.apps.change('ioana', 'app-1', { ...app, name: 'Clinica Exemplu Sud' }, T(12))).toBe(true);
+      expect(await store.apps.give('no-such-app', 'ioana', T(12))).toBe(false);
     });
 
-    it('counts what an app used, month by month, each person once a month, and forgets it with the app', async () => {
+    it('counts what an app used, month by month, each person once a month, and keeps it when its developer’s account goes', async () => {
       const app = { name: 'Clinica Exemplu', contact: '', redirect_uris: ['https://app.example.com/back'], sign_key: 'sk', box_key: 'bk' };
       await store.apps.register('radu', { ...app, id: 'app-1', secret_hash: null }, T(1));
       await store.apps.decide('app-1', 'open', null, 'staff', T(2));
@@ -263,11 +312,47 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.apps.prunePeople('2027-01')).toBe(1);
       expect(await store.apps.countPerson('app-1', '2026-12', 'g1')).toBe(true);
       expect(await store.apps.standing('app-1', '2026-12-01T00:00:00.000Z')).toEqual({ connected: 1, clinics: 0, stored_bytes: 0, patients: 0, treated: 0 });
-      // The person's account goes: what counted them this month goes with it, the counts stay. The app's account goes: the counts go with the app.
+      // The person's account goes: what counted them this month goes with it, the counts stay. The app's developer's account goes: the app stays, with its counts.
       await store.users.delete('sofia');
       expect(await store.apps.countPerson('app-1', '2026-12', 'g1')).toBe(true);
       await store.users.delete('radu');
-      expect(await store.apps.usage('app-1', '2026-01')).toEqual([]);
+      expect((await store.apps.usage('app-1', '2026-01')).map(m => m.month)).toEqual(['2026-12', '2026-11']);
+    });
+
+    it('deletes with its developer’s account an app that never served anyone, and keeps one that did', async () => {
+      const app = { name: 'Clinica Exemplu', contact: 'dev@example.com', redirect_uris: ['https://app.example.com/back'], sign_key: 'sk', box_key: 'bk' };
+      // Waiting for review, declined, and open with a code nobody took: none was allowed, used or given a clinic or an inbox.
+      await store.apps.register('radu', { ...app, id: 'app-waiting', secret_hash: null }, T(1));
+      await store.apps.register('radu', { ...app, id: 'app-declined', secret_hash: null }, T(1));
+      await store.apps.decide('app-declined', 'declined', 'No such clinic.', 'staff', T(2));
+      await store.apps.register('radu', { ...app, id: 'app-unused', secret_hash: null }, T(1));
+      await store.apps.decide('app-unused', 'open', null, 'staff', T(2));
+      await store.apps.putCode('sofia', { code_hash: 'h-unused', app_id: 'app-unused', redirect_uri: 'https://app.example.com/back', code_challenge: 'c', nonce: null, scopes: ['openid'], sealed: null, page_sealed: null, expires_at: T(9), created_at: T(3) });
+      // One a person allowed and then left with their account: their grant is gone, what it counted is not.
+      await store.apps.register('radu', { ...app, id: 'app-counted', secret_hash: null }, T(1));
+      await store.apps.decide('app-counted', 'open', null, 'staff', T(2));
+      await store.apps.count('app-counted', '2026-12', { sign_ins: 1 });
+      // One only an inbox was made for, and one the developer tried alone.
+      await store.apps.register('radu', { ...app, id: 'app-inbox', secret_hash: null }, T(1));
+      await store.inboxes.create('sofia', { id: 'in-9', label: 'Clinica', profile_id: 'p1', public_key: 'k', sealed_private_key: 's', token_hash: 'th-9', created_at: T(3), app_id: 'app-inbox' });
+      await store.apps.register('radu', { ...app, id: 'app-tried', secret_hash: null }, T(1));
+      await store.apps.decide('app-tried', 'open', null, 'staff', T(2));
+      await store.apps.allow('radu', { id: 'g-own', app_id: 'app-tried', scopes: ['openid'], profile_id: null, inbox_id: null }, T(3));
+      // Another developer's app that never served anyone is not touched.
+      await store.apps.register('ioana', { ...app, id: 'app-other', secret_hash: null }, T(1));
+      await store.users.delete('radu');
+      for (const id of ['app-waiting', 'app-declined', 'app-unused']) expect(await store.apps.byId(id), id).toBeNull();
+      expect(await store.apps.takeCode('h-unused', T(4))).toBeNull();
+      for (const id of ['app-counted', 'app-inbox', 'app-tried']) expect(await store.apps.byId(id), id).toMatchObject({ user_id: null });
+      expect(await store.apps.byId('app-other')).toMatchObject({ user_id: 'ioana', state: 'review' });
+    });
+
+    it('asks every table that names an app whether the app served anyone, or deletes its rows with it, before deleting it with its developer', () => {
+      const naming = [...practiceSchema.matchAll(/CREATE TABLE IF NOT EXISTS (\w+) \(([^;]*?)\n\);/g)].filter(m => /\n {2}app_id TEXT/.test(m[2])).map(m => m[1]);
+      expect(naming.length).toBeGreaterThan(5);
+      const deleted = (table: string) => PRACTICE_ERASE.some(t => t === `DELETE FROM ${table} WHERE app_id IN (${UNSERVED_APPS})`);
+      for (const table of naming) expect(UNSERVED_APPS.includes(`FROM ${table} x WHERE x.app_id = a.id`) || deleted(table), table).toBe(true);
+      expect(deleted('oauth_codes')).toBe(true);
     });
 
     it('takes both sides away when either account is deleted', async () => {
