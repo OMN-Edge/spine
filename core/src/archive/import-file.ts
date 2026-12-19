@@ -33,7 +33,20 @@ export function startRestore(
 ): void {
   const job = beginJob(sourceFileId);
   if (!job) { finished(null); return; }
-  const running = runQueued(() => restore(userId, sourceFileId, filePath, isPhoto, file, setAside, people, job, finished)).catch(() => {});
+  // The import is told once, whichever way the restore ends; a throw from what it does with the news is said, and does not make a restored upload a failed one.
+  let told = false;
+  const tell = (documentIds: Array<string | null> | null) => {
+    if (told) return;
+    told = true;
+    try { finished(documentIds); } catch (err) { logger.error('an import could not take a restored upload', { sourceFileId, error: describeError(err) }); }
+  };
+  // A restore records its own failure on the upload; one that escapes it (that record failing too) is logged and still ends the job and the import's wait.
+  const running = runQueued(() => restore(userId, sourceFileId, filePath, isPhoto, file, setAside, people, job, tell)).catch(err => {
+    const message = describeError(err);
+    logger.error('restoring an upload from an export stopped', { sourceFileId, error: message });
+    if (job.status === 'processing') { job.status = 'error'; job.step = 'failed'; job.error = message; }
+    tell(null);
+  });
   const mine = restoring.get(userId) ?? new Set<Promise<void>>();
   restoring.set(userId, mine.add(running));
   void running.finally(() => { mine.delete(running); if (mine.size === 0 && restoring.get(userId) === mine) restoring.delete(userId); });
@@ -181,10 +194,13 @@ async function restore(
   } catch (err) {
     const message = describeError(err);
     logger.error('restoring an upload from an export failed', { sourceFileId, error: message });
-    await store.sourceFiles.setStatus(userId, sourceFileId, 'error', message);
-    job.status = 'error';
-    job.step = 'failed';
-    job.error = message;
-    finished(null);
+    try {
+      await store.sourceFiles.setStatus(userId, sourceFileId, 'error', message);
+    } finally {
+      job.status = 'error';
+      job.step = 'failed';
+      job.error = message;
+      finished(null);
+    }
   }
 }
