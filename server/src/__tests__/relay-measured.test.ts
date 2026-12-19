@@ -35,6 +35,8 @@ describe('the relay with plans on', () => {
   const gate: RelayGate = { ownerOf: async () => owners, admit: async () => null, settle: async (subject, task, _bytes, call = {}) => { settled.push({ subject, task, call }); } };
   const logs: Array<Record<string, unknown>> = [];
   let mode: 'ok' | 'cut' = 'ok';
+  // While set, a cut call waits for it before it ends: a burst is all in flight at once however slowly the machine sends it.
+  let hold: Promise<void> | null = null;
   const asked: Array<Record<string, unknown> | undefined> = [];
 
   beforeAll(async () => {
@@ -56,6 +58,7 @@ describe('the relay with plans on', () => {
         options?.configurable?.onUsage?.({ inputTokens: 1500, outputTokens: 200, finish: mode === 'cut' ? 'MAX_TOKENS' : 'STOP' });
         // A long call is kept alive (the relay answers 200 and says a failure in the body): the cut answer comes after the first beat.
         if (mode === 'cut') await new Promise(r => setTimeout(r, 90));
+        if (mode === 'cut' && hold) await hold;
         if (mode === 'cut') throw Object.assign(new OutputParserException('the model answered, but not in a form that could be read'), { finish: 'MAX_TOKENS', longest: 41_250.9 });
         return { title: 'Lab report', fields: [] };
       } } as never,
@@ -114,7 +117,11 @@ describe('the relay with plans on', () => {
 
   it('holds a pass to a number of calls running at once, so a burst cannot each pass the plan’s check before any is charged', async () => {
     mode = 'cut';
+    let release = () => {};
+    hold = new Promise<void>(r => { release = r; });
+    // The admitted calls answer 200 at once and keep the line alive, so every answer's status is known while they are all still held.
     const answers = await Promise.all(Array.from({ length: IN_FLIGHT + 6 }, () => post('extraction', 'user-burst')));
+    release(); hold = null;
     const refused = answers.filter(r => r.status === 429);
     expect(refused).toHaveLength(6);
     expect(await refused[0].json()).toMatchObject({ code: 'too_many_at_once' });
