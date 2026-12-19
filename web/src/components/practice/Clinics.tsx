@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type ClinicInbox } from '../../api';
 import { device } from '../../core/client';
 import { vaultState } from '../../crypto/vault-state';
-import { certifiedDropbox, inboxPinnedKey, openInboxKey, sealReply, sealToClinic } from '../../crypto/inbox';
+import { clinicDropbox, inboxTrust, openInboxKey, sealReply, sealToClinic } from '../../crypto/inbox';
 import { takeInWaiting, type LinkRequest } from '../../inbox-intake';
 import { handOver, LinkLeftLive } from '../../practice';
 import { useI18n } from '../../i18n';
@@ -127,20 +127,23 @@ export function ClinicView({ inbox, requests, onChanged }: { inbox: ClinicInbox;
       if (yes && (await device.profiles()).current !== inbox.profile_id) { setError(t('Open the records this clinic was connected to first, then give the link.')); return; }
       const key = await openInboxKey(unlocked, inbox.id, inbox.sealed_private_key);
       if (!key) { setError(t('This clinic’s connection could not be opened on this device. Nothing was sent.')); return; }
-      if (yes && inbox.app_id) {
+      // Whom the inbox is pinned to, as this device holds it: an app's inbox the server shows with no pin, or as no app's when this browser knows it is one, gives nothing.
+      const trust = yes ? await inboxTrust(unlocked, inbox) : null;
+      if (trust?.kind === 'changed') { setError(t('This clinic’s connection has changed since you made it, so nothing was shared. Connect it again, or answer No.')); return; }
+      if (trust?.kind === 'app') {
         // An app's inbox (SECURITY.md M-61): the link is for one of the app's clinics, and its address goes sealed to that clinic's drop box, so the app's server
         // carries it and cannot open it. A request that names no clinic of the app, or one whose drop box takes nothing now, is not given a link.
-        const found = r.clinicId ? await api.apps.clinic(inbox.app_id, r.clinicId).catch(() => null) : null;
-        if (!found?.dropbox) { setError(t('This clinic cannot take a link now. Nothing was shared. Tell the clinic, or answer No.')); return; }
-        // Sealed only to a key the app's signing key, as pinned for this inbox when the person allowed the app, vouched for (M-62).
-        const pinned = await inboxPinnedKey(unlocked, inbox);
-        const dropbox = pinned ? await certifiedDropbox(pinned, { app: inbox.app_id, clinic: found.clinic.id }, found.dropbox) : null;
+        const clinicId = r.clinicId;
+        const found = clinicId ? await api.apps.clinic(trust.app, clinicId).catch(() => null) : null;
+        if (!clinicId || !found?.dropbox || found.clinic.id !== clinicId) { setError(t('This clinic cannot take a link now. Nothing was shared. Tell the clinic, or answer No.')); return; }
+        // Sealed only to a key the app's signing key, as pinned for this inbox when the person allowed the app, vouched for this clinic (M-62).
+        const dropbox = await clinicDropbox(trust.key, { app: trust.app, clinic: clinicId }, found);
         if (!dropbox) { setError(t('The app has not vouched for the key this clinic opens links with, so nothing was shared. Tell the clinic, or answer No.')); return; }
         const made = await api.share.create({ label: found.clinic.name, scope: 'all', expires_hours: r.hours, include_scans: true, require_approval: false });
         // The link is live once made: if the clinic is not sent it, it is ended again.
         await handOver(made.id, async () => {
           const sealedAddress = await sealToClinic(made.url, dropbox);
-          await api.inboxes.reply(inbox.id, await sealReply(key, r.clinic.box_key, { v: 2, kind: 'link', clinic: found.clinic.id, dropbox_version: dropbox.version, sealed_address: sealedAddress, until: made.expires_at }));
+          await api.inboxes.reply(inbox.id, await sealReply(key, r.clinic.box_key, { v: 2, kind: 'link', clinic: clinicId, dropbox_version: dropbox.version, sealed_address: sealedAddress, until: made.expires_at }));
         });
         sent = true;
       } else if (yes) {

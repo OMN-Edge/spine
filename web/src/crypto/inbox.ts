@@ -124,14 +124,18 @@ export async function openDelivery(unlocked: UnlockedKeys, inbox: { id: string; 
     if (files.some(f => f.record === null) || records.some(r => r === null)) return { ok: false, why: 'malformed' };
     envelope = { ...envelope, visit: { ...envelope.visit, files: files as DeliveredFile[], records: records as ClinicRecord[] } };
   }
+  // Whom this inbox is pinned to: an app's inbox always has its app's key pinned (from when the person allowed the app), so one the server shows with no pin, or
+  // with another app or none than this device remembers, takes nothing; only an inbox no app made takes its first sender's key.
+  const trust = await inboxTrust(unlocked, inbox);
+  if (trust.kind === 'changed') return { ok: false, why: 'other_clinic' };
   // Signed with a cabinet's key: only for an inbox pinned to its app, and only once the app's certificate for that key checks.
   let via: ViaCabinet | null = null;
   let signKey: Uint8Array;
   if (envelope.via !== undefined) {
-    if (!inbox.clinic_pin || typeof inbox.app_id !== 'string' || !inbox.app_id) return { ok: false, why: 'not_signed' };
-    const pinned = await openPin(unlocked.accountKey, pinContext(inbox.id), inbox.clinic_pin);
-    if (!pinned || toB64(s, pinned) !== envelope.clinic.sign_key) return { ok: false, why: 'other_clinic' };
-    const checked = vouchedKey(s, envelope.via, pinned, inbox.app_id, Date.parse(envelope.at), arrivedAt);
+    if (trust.kind !== 'app') return { ok: false, why: 'not_signed' };
+    if (trust.key !== envelope.clinic.sign_key) return { ok: false, why: 'other_clinic' };
+    const pinned = fromB64(s, trust.key);
+    const checked = vouchedKey(s, envelope.via, pinned, trust.app, Date.parse(envelope.at), arrivedAt);
     if (!checked.ok) return { ok: false, why: checked.why };
     signKey = checked.key;
     via = checked.via;
@@ -145,12 +149,46 @@ export async function openDelivery(unlocked: UnlockedKeys, inbox: { id: string; 
     signKey = fromB64(s, envelope.clinic.sign_key);
     if (!s.crypto_sign_verify_detached(fromB64(s, signed.sig), s.from_string(signed.envelope), signKey)) return { ok: false, why: 'not_signed' };
   } catch { return { ok: false, why: 'not_signed' }; }
-  if (inbox.clinic_pin) {
-    const pinned = await openPin(unlocked.accountKey, pinContext(inbox.id), inbox.clinic_pin);
-    if (!pinned || toB64(s, pinned) !== envelope.clinic.sign_key) return { ok: false, why: 'other_clinic' };
+  if (trust.key !== null) {
+    if (trust.key !== envelope.clinic.sign_key) return { ok: false, why: 'other_clinic' };
     return { ok: true, envelope, pinNow: null, via };
   }
   return { ok: true, envelope, pinNow: await sealPin(unlocked.accountKey, pinContext(inbox.id), signKey), via };
+}
+
+/** Inboxes this device knows are an app's, by their id: the app and its signing key the inbox was pinned to. Kept in this browser, best effort, as `practice.ts` keeps a doctor's key. */
+const APP_INBOXES = 'spine.app-inboxes';
+function rememberedAppInbox(inboxId: string): { app: string; key: string } | null {
+  try { return (JSON.parse(localStorage.getItem(APP_INBOXES) ?? '{}') as Record<string, { app: string; key: string }>)[inboxId] ?? null; } catch { return null; }
+}
+function rememberAppInbox(inboxId: string, app: string, key: string): void {
+  try {
+    const held = JSON.parse(localStorage.getItem(APP_INBOXES) ?? '{}') as Record<string, { app: string; key: string }>;
+    if (held[inboxId]?.app === app && held[inboxId]?.key === key) return;
+    delete held[inboxId];
+    localStorage.setItem(APP_INBOXES, JSON.stringify(Object.fromEntries([...Object.entries(held), [inboxId, { app, key }]].slice(-500))));
+  } catch { /* storage off: the pin at the server alone */ }
+}
+
+/**
+ * Whom a device trusts an inbox's sender by (SECURITY.md M-60, M-61): `app` for an app's inbox, its app and the signing key pinned when the person allowed it
+ * (sealed under the account key, so the server can drop it but not make one); `own` for an inbox a clinic's own software made, with the key its first delivery
+ * pinned (null before that); `changed` when the server's record does not hold: an app's inbox with no pin, a pin that does not open, or, for an inbox this
+ * browser remembers as an app's, another app, none, or another key. A device that never saw the inbox (a new browser) has only the server's record to go by.
+ */
+export async function inboxTrust(unlocked: UnlockedKeys, inbox: { id: string; clinic_pin: string | null; app_id?: string | null }): Promise<{ kind: 'app'; app: string; key: string } | { kind: 'own'; key: string | null } | { kind: 'changed' }> {
+  const s = await sodium();
+  const remembered = rememberedAppInbox(inbox.id);
+  const app = typeof inbox.app_id === 'string' && inbox.app_id ? inbox.app_id : null;
+  if (remembered && app !== remembered.app) return { kind: 'changed' };
+  if (!inbox.clinic_pin) return app ? { kind: 'changed' } : { kind: 'own', key: null };
+  const opened = await openPin(unlocked.accountKey, pinContext(inbox.id), inbox.clinic_pin);
+  if (!opened) return { kind: 'changed' };
+  const key = toB64(s, opened);
+  if (!app) return { kind: 'own', key };
+  if (remembered && remembered.key !== key) return { kind: 'changed' };
+  rememberAppInbox(inbox.id, app, key);
+  return { kind: 'app', app, key };
 }
 
 const CERT_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -208,7 +246,32 @@ export async function certifiedDropbox(pinnedSignKey: string, at: { app: string;
     if (fromB64(s, dropbox.public_key).length !== s.crypto_box_PUBLICKEYBYTES) return null;
     if (!s.crypto_sign_verify_detached(fromB64(s, dropbox.certificate), s.from_string(message), fromB64(s, pinnedSignKey))) return null;
   } catch { return null; }
+  // Never back to an older version than this browser took for the clinic: an older key, certified once, may be one a reviewer who left still holds.
+  const seen = highestDropbox(at);
+  if (seen !== null && dropbox.version < seen) return null;
+  rememberDropbox(at, dropbox.version);
   return { version: dropbox.version, public_key: dropbox.public_key, certified: true };
+}
+
+/** The drop box's key the server gave for the clinic asked for, certified: null when the answer names another clinic (or none), or its key does not check. */
+export async function clinicDropbox(pinnedSignKey: string, at: { app: string; clinic: string }, found: { clinic: { id: string }; dropbox: { version: number; public_key: string; certificate?: string | null } | null }): Promise<CertifiedDropbox | null> {
+  if (found.clinic.id !== at.clinic || !found.dropbox) return null;
+  return certifiedDropbox(pinnedSignKey, at, found.dropbox);
+}
+
+/** The highest version of each clinic's drop box this browser took, best effort (storage off: none, and every certified version is taken). */
+const DROPBOX_VERSIONS = 'spine.dropbox-versions';
+const dropboxSlot = (at: { app: string; clinic: string }) => `${at.app}/${at.clinic}`;
+function highestDropbox(at: { app: string; clinic: string }): number | null {
+  try { const v = (JSON.parse(localStorage.getItem(DROPBOX_VERSIONS) ?? '{}') as Record<string, number>)[dropboxSlot(at)]; return typeof v === 'number' ? v : null; } catch { return null; }
+}
+function rememberDropbox(at: { app: string; clinic: string }, version: number): void {
+  try {
+    const held = JSON.parse(localStorage.getItem(DROPBOX_VERSIONS) ?? '{}') as Record<string, number>;
+    if ((held[dropboxSlot(at)] ?? 0) >= version) return;
+    delete held[dropboxSlot(at)];
+    localStorage.setItem(DROPBOX_VERSIONS, JSON.stringify(Object.fromEntries([...Object.entries(held), [dropboxSlot(at), version]].slice(-500))));
+  } catch { /* storage off */ }
 }
 
 /** A link's address sealed to a clinic's drop box key (`crypto_box_seal`): only those who hold the drop box's private key of that version open it. */
@@ -217,17 +280,13 @@ export async function sealToClinic(address: string, dropbox: CertifiedDropbox): 
   return toB64(s, s.crypto_box_seal(s.from_string(address), fromB64(s, dropbox.public_key)));
 }
 
-/** The app's signing key this device pinned for an inbox (`pinAppKey`), or null when it has none or it does not open. */
-export async function inboxPinnedKey(unlocked: UnlockedKeys, inbox: { id: string; clinic_pin: string | null }): Promise<string | null> {
-  if (!inbox.clinic_pin) return null;
+/**
+ * The app's signing key pinned for an inbox at once, when the app is registered with Spine and the person allows it: the first delivery has nothing to choose.
+ * With the app's id, this browser also remembers the inbox as that app's, so a server that later drops the pin or the app cannot make it an inbox of no app here.
+ */
+export async function pinAppKey(unlocked: UnlockedKeys, inboxId: string, signKey: string, appId?: string): Promise<string> {
   const s = await sodium();
-  const pinned = await openPin(unlocked.accountKey, pinContext(inbox.id), inbox.clinic_pin);
-  return pinned ? toB64(s, pinned) : null;
-}
-
-/** The app's signing key pinned for an inbox at once, when the app is registered with Spine and the person allows it: the first delivery has nothing to choose. */
-export async function pinAppKey(unlocked: UnlockedKeys, inboxId: string, signKey: string): Promise<string> {
-  const s = await sodium();
+  if (appId) rememberAppInbox(inboxId, appId, signKey);
   return sealPin(unlocked.accountKey, pinContext(inboxId), fromB64(s, signKey));
 }
 

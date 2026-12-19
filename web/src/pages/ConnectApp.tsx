@@ -173,7 +173,7 @@ export default function ConnectApp() {
       if (scope.includes('visits') || scope.includes('links')) {
         const made = await newInbox(unlocked, window.location.origin);
         const profile = (await device.profiles()).current;
-        inbox = { id: made.id, profile_id: profile, public_key: made.publicKey, sealed_private_key: made.sealedPrivateKey, token_hash: made.tokenHash, clinic_pin: await pinAppKey(unlocked, made.id, app.sign_key) };
+        inbox = { id: made.id, profile_id: profile, public_key: made.publicKey, sealed_private_key: made.sealedPrivateKey, token_hash: made.tokenHash, clinic_pin: await pinAppKey(unlocked, made.id, app.sign_key, app.id) };
         payload.inbox = made.code;
       }
       // The key for the app's copies of the chart, at the version this approval carries: its public half always, so the app can sign page keys for this patient; its seed

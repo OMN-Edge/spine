@@ -3620,6 +3620,7 @@
  "{app} has not set up who at the clinic may open it. Nothing was shared. Tell the clinic, or try again later.": "{app} nu a stabilit cine din clinică îl poate deschide. Nu s-a partajat nimic. Spune clinicii sau încearcă din nou mai târziu.",
  "This clinic cannot take a link now. Nothing was shared. Tell the clinic, or answer No.": "Clinica aceasta nu poate primi un link acum. Nu s-a partajat nimic. Spune clinicii sau răspunde Nu.",
  "The app has not vouched for the key this clinic opens links with, so nothing was shared. Tell the clinic, or answer No.": "Aplicația nu a garantat cheia cu care clinica aceasta deschide linkurile, așa că nu s-a partajat nimic. Spune clinicii sau răspunde Nu.",
+ "This clinic’s connection has changed since you made it, so nothing was shared. Connect it again, or answer No.": "Conexiunea cu această clinică s-a schimbat de când ai făcut-o, așa că nu s-a partajat nimic. Conecteaz-o din nou sau răspunde Nu.",
  "You see each time it is opened, and you can end it sooner from Share.": "Vezi de fiecare dată când e deschis și îl poți încheia mai devreme din Partajare.",
  "This app sends visits to other records than the ones open now. Open those records first, then come back from the app.": "Aplicația trimite vizitele în alte documente decât cele deschise acum. Deschide-le întâi pe acelea, apoi revino din aplicație.",
  "Clinic apps": "Aplicații de clinică",

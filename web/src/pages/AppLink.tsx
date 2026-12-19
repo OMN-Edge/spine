@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { api, type AppForConsent, type AppGrant, type ClinicInbox } from '../api';
 import { device } from '../core/client';
 import { vaultState } from '../crypto/vault-state';
-import { certifiedDropbox, openInboxKey, sealReply, sealToClinic } from '../crypto/inbox';
+import { clinicDropbox, openInboxKey, sealReply, sealToClinic } from '../crypto/inbox';
 import { pinnedSignKey } from '../crypto/app-pin';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
@@ -48,7 +48,9 @@ export default function AppLink() {
         if (g) {
           try {
             const found = await api.apps.clinic(a.id, request.clinic);
-            setClinic(found.dropbox ? { ...found.clinic, dropbox: found.dropbox } : 'unavailable');
+            // The clinic asked for, or nothing: an answer about another clinic of the app is not one the person was asked about.
+            if (found.clinic.id !== request.clinic) setClinic('unknown');
+            else setClinic(found.dropbox ? { ...found.clinic, dropbox: found.dropbox } : 'unavailable');
           } catch (err) {
             if ((err as { status?: number }).status !== 404) throw err;
             setClinic('unknown');
@@ -87,7 +89,7 @@ export default function AppLink() {
         return;
       }
       // And to the clinic's drop box only if the app's key pinned here vouched for the key Spine gave (M-62), before any link is made.
-      const dropbox = await certifiedDropbox(pinned, { app: app.id, clinic: clinic.id }, clinic.dropbox);
+      const dropbox = await clinicDropbox(pinned, { app: app.id, clinic: request.clinic }, { clinic, dropbox: clinic.dropbox });
       if (!dropbox) {
         setUnvouched(true);
         setBusy(false);

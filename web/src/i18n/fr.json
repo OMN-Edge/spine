@@ -3620,6 +3620,7 @@
  "{app} has not set up who at the clinic may open it. Nothing was shared. Tell the clinic, or try again later.": "{app} n’a pas défini qui, à la clinique, peut l’ouvrir. Rien n’a été partagé. Prévenez la clinique ou réessayez plus tard.",
  "This clinic cannot take a link now. Nothing was shared. Tell the clinic, or answer No.": "Cette clinique ne peut pas recevoir de lien pour le moment. Rien n’a été partagé. Prévenez la clinique ou répondez Non.",
  "The app has not vouched for the key this clinic opens links with, so nothing was shared. Tell the clinic, or answer No.": "L’application ne s’est pas portée garante de la clé avec laquelle cette clinique ouvre les liens, donc rien n’a été partagé. Prévenez la clinique ou répondez Non.",
+ "This clinic’s connection has changed since you made it, so nothing was shared. Connect it again, or answer No.": "La connexion avec cette clinique a changé depuis que vous l’avez créée, donc rien n’a été partagé. Connectez-la à nouveau ou répondez Non.",
  "You see each time it is opened, and you can end it sooner from Share.": "Vous voyez chaque ouverture, et vous pouvez y mettre fin plus tôt depuis Partager.",
  "This app sends visits to other records than the ones open now. Open those records first, then come back from the app.": "Cette application envoie les visites dans d’autres dossiers que ceux ouverts maintenant. Ouvrez d’abord ceux-là, puis revenez depuis l’application.",
  "Clinic apps": "Applications de clinique",
