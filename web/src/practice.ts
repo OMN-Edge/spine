@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, type OwnPractice, type PublicPractice } from './api';
 import { vaultState } from './crypto/vault-state';
 import { openLinkKey, trustedKey, pinKey, type Trusted } from './crypto/practice';
+import { sodium, toB64 } from './crypto/sodium';
 
 /**
  * Doctors on Spine on this device (docs/doctors.md, SECURITY.md M-60): the account's own practice, read once and again when it changes, and the
@@ -25,8 +26,8 @@ export function practiceChanged(): void {
 }
 
 /**
- * The account's practice: undefined while it is read, null when it has none. `failed` when it could not be read: `practice` stays as it was
- * (undefined at first), and `practiceChanged()` asks again.
+ * The account's practice: undefined while it is read, null when it has none. `failed` when the last read failed, the first or one after a change:
+ * `practice` is then what was read before, which may no longer be so, and a screen says the failure instead; `practiceChanged()` asks again.
  */
 export function usePractice(enabled = true): { practice: OwnPractice | null | undefined; failed: boolean; refresh: () => Promise<void> } {
   const [practice, setPractice] = useState<OwnPractice | null | undefined>(enabled ? held : null);
@@ -64,15 +65,26 @@ export function keyPrintFromAddress(hash: string): string | null {
   return m ? m[1] : null;
 }
 
-/** This device's memory of the connections it has seen pinned, so a pin the server drops is noticed (`trustedKey`). Best effort: storage may be off. */
+/**
+ * This device's memory of the key it trusts for each connection (a public key, public), written as soon as it trusts one, whether or not the server
+ * stored the pin: a server that drops the pin, or never stores it, and then hands out another key is noticed (`changed`), and one whose pin store
+ * failed for the same key is not a lock-out. Best effort: storage may be off.
+ */
+const KEYS = 'spine.practice-keys';
+/** The memory before it held the key: the connections seen pinned, the key unknown. Read, not written. */
 const PINNED = 'spine.practice-pinned';
+function keyHere(connectionId: string): string | null {
+  try { return (JSON.parse(localStorage.getItem(KEYS) ?? '{}') as Record<string, string>)[connectionId] ?? null; } catch { return null; }
+}
 function pinnedHere(connectionId: string): boolean {
   try { return (JSON.parse(localStorage.getItem(PINNED) ?? '[]') as string[]).includes(connectionId); } catch { return false; }
 }
-function rememberPinned(connectionId: string): void {
+function rememberKey(connectionId: string, key: string): void {
   try {
-    const held = JSON.parse(localStorage.getItem(PINNED) ?? '[]') as string[];
-    if (!held.includes(connectionId)) localStorage.setItem(PINNED, JSON.stringify([...held, connectionId].slice(-500)));
+    const held = JSON.parse(localStorage.getItem(KEYS) ?? '{}') as Record<string, string>;
+    if (held[connectionId] === key) return;
+    delete held[connectionId];
+    localStorage.setItem(KEYS, JSON.stringify(Object.fromEntries([...Object.entries(held), [connectionId, key]].slice(-500))));
   } catch { /* storage off: the pin at the server still holds the key */ }
 }
 
@@ -83,11 +95,14 @@ function rememberPinned(connectionId: string): void {
 export async function keyForConnection(connectionId: string, pin: string | null, serverKey: string | null): Promise<Trusted | null> {
   const unlocked = vaultState.session()?.unlocked;
   if (!unlocked) return null;
-  const trusted = await trustedKey(unlocked, connectionId, pin, serverKey, pinnedHere(connectionId));
+  const remembered = keyHere(connectionId);
+  // No pin at the server and a key remembered here: the same key is taken (its pin is stored again below), another is refused.
+  if (!pin && remembered !== null && serverKey !== remembered) return { key: null, changed: true };
+  // A connection remembered only as "pinned" (before the key was kept here) with no pin at the server is refused, as before.
+  const trusted = await trustedKey(unlocked, connectionId, pin, serverKey, remembered === null && pinnedHere(connectionId));
   if (trusted && 'pinned' in trusted) {
-    // Remembered only once the server holds the pin: a memory of a pin the server never had would refuse this connection from now on.
-    const stored = trusted.pinned || (!!serverKey && await api.connections.pin(connectionId, await pinKey(unlocked, connectionId, serverKey)).then(() => true, () => false));
-    if (stored) rememberPinned(connectionId);
+    rememberKey(connectionId, toB64(await sodium(), trusted.key));
+    if (!trusted.pinned && serverKey) await api.connections.pin(connectionId, await pinKey(unlocked, connectionId, serverKey)).catch(() => undefined);
   }
   return trusted;
 }

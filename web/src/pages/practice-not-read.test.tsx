@@ -22,6 +22,16 @@ describe('a practice that could not be read', () => {
     }
   });
 
+  it('says so too when a read after a change fails, not the form of the "no practice" read before it', () => {
+    read.state = { practice: null, failed: true };
+    for (const path of ['/', '/register', '/profile', '/sign']) {
+      const html = page(path);
+      expect(html).toContain('Your practice could not be loaded. Check your connection.');
+      expect(html).not.toContain('Open a practice on Spine');
+    }
+    read.state = { practice: undefined, failed: true };
+  });
+
   it('still shows the form to a doctor who has no practice yet', () => {
     read.state = { practice: null, failed: false };
     expect(page('/')).toContain('Open a practice on Spine');

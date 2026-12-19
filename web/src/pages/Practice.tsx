@@ -49,7 +49,9 @@ function NotRead() {
 
 function Home() {
   const { practice, failed } = usePractice();
-  if (practice === undefined) return failed ? <NotRead /> : <div className={PAGE}><Loading /></div>;
+  // A read that failed, the first or one after a change, is said: what was read before (no practice, say) may no longer be so.
+  if (failed) return <NotRead />;
+  if (practice === undefined) return <div className={PAGE}><Loading /></div>;
   if (!practice || !practice.register?.body) return <OpenPractice practice={practice} />;
   if (practice.state !== 'open') return <Waiting practice={practice} />;
   return <Patients practice={practice} />;
@@ -189,7 +191,8 @@ function RegisterForm({ practice }: { practice: OwnPractice }) {
 
 function RegisterPage() {
   const { practice, failed } = usePractice();
-  if (practice === undefined) return failed ? <NotRead /> : <div className={PAGE}><Loading /></div>;
+  if (failed) return <NotRead />;
+  if (practice === undefined) return <div className={PAGE}><Loading /></div>;
   if (!practice) return <OpenPractice practice={null} />;
   return <div className={`${PAGE} max-w-2xl`}><RegisterForm practice={practice} /></div>;
 }
@@ -350,7 +353,8 @@ function Sign() {
   const [print, setPrint] = useState('');
   const [showing, setShowing] = useState(false);
   useEffect(() => { if (practice?.public_key) { void practiceKeyCode(practice.public_key).then(setCode); void practiceKeyPrint(practice.public_key).then(setPrint); } }, [practice?.public_key]);
-  if (!practice) return failed ? <NotRead /> : <div className={PAGE}><Loading /></div>;
+  if (failed) return <NotRead />;
+  if (!practice) return <div className={PAGE}><Loading /></div>;
   return (
     <div className={`${PAGE} max-w-xl text-center`}>
       {showing && print && <CodeScreen name={doctorName(practice)} practises={practice.practises} address={practiceAddress(practice.slug, print)} code={code} onClose={() => setShowing(false)} />}
@@ -392,7 +396,8 @@ function ProfilePage() {
     setLanguages(practice.languages);
     setOwnWords(!!practice.hours && !ANSWERS.some(a => a.code === practice.hours));
   }, [practice, f]);
-  if (practice === undefined) return failed ? <NotRead /> : <div className={PAGE}><Loading /></div>;
+  if (failed) return <NotRead />;
+  if (practice === undefined) return <div className={PAGE}><Loading /></div>;
   if (!practice || !f) return <OpenPractice practice={null} />;
   const set = <K extends keyof PracticeProfileFields>(k: K, v: PracticeProfileFields[K]) => setF({ ...f, [k]: v });
   const photo = (file: File | undefined) => {

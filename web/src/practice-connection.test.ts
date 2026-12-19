@@ -3,13 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const server = vi.hoisted(() => ({ pin: vi.fn(async () => undefined), mine: vi.fn(async () => ({ practice: null as unknown })) }));
 vi.mock('./api', () => ({ api: { connections: { pin: server.pin }, practice: { mine: server.mine }, share: { revoke: async () => undefined } } }));
 vi.mock('./crypto/vault-state', () => ({ vaultState: { session: () => ({ unlocked: { publicKey: new Uint8Array(32) } }) } }));
-vi.mock('./crypto/practice', () => ({
-  // No pin at the server and none remembered here: the server's key is taken and pinned now; a remembered pin with none at the server is `changed`.
-  trustedKey: async (_u: unknown, _id: string, pin: string | null, serverKey: string | null, pinnedBefore: boolean) =>
-    !pin && pinnedBefore ? { key: null, changed: true } : { key: new Uint8Array([1]), pinned: !!pin, serverKey },
-  pinKey: async () => 'sealed-pin',
-  openLinkKey: async () => null,
-}));
+// The real choice of key (with no pin at the server it needs no account key); only sealing a pin is stood in for.
+vi.mock('./crypto/practice', async importOriginal => ({ ...(await importOriginal<typeof import('./crypto/practice')>()), pinKey: async () => 'sealed-pin' }));
 
 import { handOver, keyForConnection, LinkLeftLive, readPractice } from './practice';
 
@@ -19,14 +14,25 @@ Object.assign(globalThis, { localStorage: { getItem: (k: string) => stored.get(k
 describe('a doctor’s connection, pinned on this device (SECURITY.md M-60)', () => {
   beforeEach(() => { stored.clear(); server.pin.mockReset(); });
 
-  it('is remembered as pinned only once the server stored the pin, so a pin the server never had does not refuse the connection from then on', async () => {
+  const KEY = 'A'.repeat(43);
+  const OTHER = 'B'.repeat(42) + 'A';
+
+  it('refuses another key once it trusted one, even when the server never stored the pin (a server that fails every pin call)', async () => {
+    server.pin.mockRejectedValue(new Error('refused'));
+    expect(await keyForConnection('conn-0001', null, KEY)).toMatchObject({ pinned: false });
+    expect(await keyForConnection('conn-0001', null, OTHER)).toEqual({ key: null, changed: true });
+  });
+
+  it('takes the same key again when the server’s pin store failed, and tries to store the pin again, so a failure there is no lock-out', async () => {
     server.pin.mockRejectedValueOnce(new Error('the network went'));
-    expect(await keyForConnection('conn-0001', null, 'c2VydmVyLWtleQ')).toMatchObject({ pinned: false });
-    expect(stored.get('spine.practice-pinned') ?? '[]').toBe('[]');
-    // The next open, the server still with no pin: the key is taken again, not refused as changed.
-    server.pin.mockResolvedValueOnce(undefined);
-    expect(await keyForConnection('conn-0001', null, 'c2VydmVyLWtleQ')).toMatchObject({ pinned: false });
-    expect(JSON.parse(stored.get('spine.practice-pinned')!)).toEqual(['conn-0001']);
+    expect(await keyForConnection('conn-0001', null, KEY)).toMatchObject({ pinned: false });
+    expect(await keyForConnection('conn-0001', null, KEY)).toMatchObject({ pinned: false });
+    expect(server.pin).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses a connection with no pin at the server that this device remembers only as pinned (the memory before it kept the key)', async () => {
+    stored.set('spine.practice-pinned', JSON.stringify(['conn-0001']));
+    expect(await keyForConnection('conn-0001', null, KEY)).toEqual({ key: null, changed: true });
   });
 });
 
