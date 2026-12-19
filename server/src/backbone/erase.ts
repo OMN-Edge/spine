@@ -8,8 +8,8 @@ import { UPLOAD_MS } from '../uploads/pieces.js';
 import { noteMembersGone, tellMember } from './members.js';
 
 /**
- * What deleting an account does to the clinics it owns on the backbone (docs/clinic-backbone.md): each passes to its next member (an admin first, then
- * whoever joined first), so a clinic's archive does not go with one person; a clinic with nobody else in it goes, with its records' files. The
+ * What deleting an account does to the clinics it owns on the backbone (docs/clinic-backbone.md): each passes to its next member (one who holds the
+ * clinic's latest key, an admin first; else whoever joined first), so a clinic's archive does not go with one person; a clinic with nobody else in it goes, with its records' files. The
  * account's own memberships go with its rows (`PRACTICE_ERASE`).
  */
 export async function handOverClinicsOf(userId: string): Promise<void> {
