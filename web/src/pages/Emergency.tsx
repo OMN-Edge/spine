@@ -86,8 +86,9 @@ export default function Emergency() {
     return () => document.removeEventListener('visibilitychange', look);
   }, []);
 
+  // The card keeps the language it is written in, the page's when it has none yet, so its printed front is that language and its second language is another.
   const current = (): CardContent => ({
-    ...card, allergies: lines(text.allergies), conditions: lines(text.conditions), medications: lines(text.medications),
+    ...card, language: card.language || lang, allergies: lines(text.allergies), conditions: lines(text.conditions), medications: lines(text.medications),
     second: second && second.language ? { language: second.language as CardLanguage, allergies: lines(second.allergies), conditions: lines(second.conditions), medications: lines(second.medications), notes: second.notes } : null,
   });
   const run = async (what: () => Promise<EmergencyView>, failed: string) => {
@@ -219,7 +220,7 @@ export default function Emergency() {
           <p className="text-xs text-gray-500">{t('So a paramedic who does not read your language can read the card. Your allergies, conditions, medicines and notes are translated once by the model when you ask, shown here for you to correct, and kept as your words. Names and phone numbers are not translated.')}</p>
           <div className="flex flex-wrap items-center gap-2">
             <Combobox ariaLabel={t('Second language')} wrapperClassName="relative w-48" value={second?.language ?? ''} onChange={v => { setSaved(false); setSecond(v ? { language: v, allergies: second?.allergies ?? '', conditions: second?.conditions ?? '', medications: second?.medications ?? '', notes: second?.notes ?? '' } : null); }}
-              options={[{ value: '', label: t('None') }, ...LANGUAGES.filter(l => l.code !== card.language).map(l => ({ value: l.code, label: languageChoice(l.code, lang) }))]} />
+              options={[{ value: '', label: t('None') }, ...LANGUAGES.filter(l => l.code !== (card.language || lang)).map(l => ({ value: l.code, label: languageChoice(l.code, lang) }))]} />
             {second?.language && <button type="button" disabled={translating || busy} onClick={() => void translate()} className={action({ kind: 'outlined' })}>{translating ? t('Translating…') : t('Translate the card')}</button>}
           </div>
           {second?.language && (['allergies', 'medications', 'conditions'] as const).map(key => (
