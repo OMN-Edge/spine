@@ -12,7 +12,7 @@ import CardQr from '../components/CardQr';
 import { inputClass, Notice } from '../components/AuthCard';
 import { action, buttonClass } from '../components/buttons';
 import { Combobox } from '../components/Combobox';
-import { LANGUAGES, languageChoice, useI18n } from '../i18n';
+import { LANGUAGES, languageChoice, screensIn, useI18n } from '../i18n';
 import { languageName } from '../i18n/useTranslation';
 import { copyLink } from '../share-link';
 import { changeProfile, useProfiles } from '../profiles';
@@ -86,9 +86,11 @@ export default function Emergency() {
     return () => document.removeEventListener('visibilitychange', look);
   }, []);
 
-  // The card keeps the language it is written in, the page's when it has none yet, so its printed front is that language and its second language is another.
+  // The language the card is written in, chosen on the card (one of the screens' four: every word the card prints is written in those), the
+  // account's while the card has none; kept with the card when saved, so its printed front is that language and its second language is another.
+  const cardLanguage = card.language || screensIn(lang);
   const current = (): CardContent => ({
-    ...card, language: card.language || lang, allergies: lines(text.allergies), conditions: lines(text.conditions), medications: lines(text.medications),
+    ...card, language: cardLanguage, allergies: lines(text.allergies), conditions: lines(text.conditions), medications: lines(text.medications),
     second: second && second.language ? { language: second.language as CardLanguage, allergies: lines(second.allergies), conditions: lines(second.conditions), medications: lines(second.medications), notes: second.notes } : null,
   });
   const run = async (what: () => Promise<EmergencyView>, failed: string) => {
@@ -161,7 +163,14 @@ export default function Emergency() {
             <Combobox ariaLabel={t('Blood type')} value={card.blood_type} onChange={v => set('blood_type', v)} className={inputClass}
               options={[{ value: '', label: t('Not known') }, ...BLOOD_TYPES.map(b => ({ value: b, label: b })), ...(card.blood_type && !(BLOOD_TYPES as readonly string[]).includes(card.blood_type) ? [{ value: card.blood_type, label: card.blood_type }] : [])]} />
           </label>
+          <label className="block text-sm text-gray-700">{t('Language of the card')}
+            {/* A second language the same as the new first is dropped: one language a side, never the same on both. */}
+            <Combobox ariaLabel={t('Language of the card')} value={cardLanguage} className={inputClass}
+              onChange={v => { set('language', v); if (second?.language === v) setSecond(null); }}
+              options={LANGUAGES.filter(l => l.screens).map(l => ({ value: l.code, label: languageChoice(l.code, lang) }))} />
+          </label>
         </div>
+        <p className="text-xs text-gray-500">{t('The language you write the card in: its printed front and its headings are in it. For a paramedic who reads another, add a second language below.')}</p>
       </section>
 
       <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6 space-y-3">
@@ -220,7 +229,7 @@ export default function Emergency() {
           <p className="text-xs text-gray-500">{t('So a paramedic who does not read your language can read the card. Your allergies, conditions, medicines and notes are translated once by the model when you ask, shown here for you to correct, and kept as your words. Names and phone numbers are not translated.')}</p>
           <div className="flex flex-wrap items-center gap-2">
             <Combobox ariaLabel={t('Second language')} wrapperClassName="relative w-48" value={second?.language ?? ''} onChange={v => { setSaved(false); setSecond(v ? { language: v, allergies: second?.allergies ?? '', conditions: second?.conditions ?? '', medications: second?.medications ?? '', notes: second?.notes ?? '' } : null); }}
-              options={[{ value: '', label: t('None') }, ...LANGUAGES.filter(l => l.code !== (card.language || lang)).map(l => ({ value: l.code, label: languageChoice(l.code, lang) }))]} />
+              options={[{ value: '', label: t('None') }, ...LANGUAGES.filter(l => l.code !== cardLanguage).map(l => ({ value: l.code, label: languageChoice(l.code, lang) }))]} />
             {second?.language && <button type="button" disabled={translating || busy} onClick={() => void translate()} className={action({ kind: 'outlined' })}>{translating ? t('Translating…') : t('Translate the card')}</button>}
           </div>
           {second?.language && (['allergies', 'medications', 'conditions'] as const).map(key => (

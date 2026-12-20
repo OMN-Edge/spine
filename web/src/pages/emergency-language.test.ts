@@ -8,7 +8,14 @@ import { describe, expect, it } from 'vitest';
 describe('the emergency card page', () => {
   const page = readFileSync(new URL('./Emergency.tsx', import.meta.url), 'utf8');
   it('saves the card with its language, the page’s when it has none, and offers a second language other than it', () => {
-    expect(page).toMatch(/const current = \(\): CardContent => \(\{\s*\.\.\.card, language: card\.language \|\| lang,/);
-    expect(page).toContain('LANGUAGES.filter(l => l.code !== (card.language || lang))');
+    expect(page).toContain('const cardLanguage = card.language || screensIn(lang);');
+    expect(page).toMatch(/const current = \(\): CardContent => \(\{\s*\.\.\.card, language: cardLanguage,/);
+    expect(page).toContain('LANGUAGES.filter(l => l.code !== cardLanguage)');
+  });
+
+  it('lets the owner choose the card’s language among the screens’ four, starting from the account’s, and drops a second language that would be the same', () => {
+    expect(page).toMatch(/ariaLabel=\{t\('Language of the card'\)\} value=\{cardLanguage\}/);
+    expect(page).toContain("onChange={v => { set('language', v); if (second?.language === v) setSecond(null); }}");
+    expect(page).toContain('options={LANGUAGES.filter(l => l.screens).map(');
   });
 });

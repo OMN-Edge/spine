@@ -46,6 +46,12 @@ describe('the printed card', () => {
     expect(none).not.toContain('Alergii');
   });
 
+  it('writes a card in German all in German on its printed front, whatever the screens are in', () => {
+    const de = text(draw({ ...card, language: 'de', second: null, allergies: ['Penicillin'] }));
+    for (const word of ['Notfallkarte', 'Allergien']) expect(de).toContain(word);
+    for (const word of ['Emergency card', 'Allergies', 'Card de urgență']) expect(de).not.toContain(word);
+  });
+
   it('says nothing of the back when the back has nothing, and puts the code that holds the card on the back when the card is not online', () => {
     const one = { ...card, second: null };
     expect(text(draw(one))).not.toContain('Continues on the back');
