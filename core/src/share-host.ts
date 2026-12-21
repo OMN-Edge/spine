@@ -17,8 +17,12 @@ export interface PublishInput {
 }
 
 export interface ShareHost {
-  /** Seals and sends the copy; gives the key (base64url) it was made with, and whether anything was sent. A failure after which the server may have the copy says so (`arrived`). */
-  publish(input: PublishInput): Promise<{ key: string; published: boolean; digest: string }>;
+  /**
+   * Seals and sends the copy; gives the key (base64url) it was made with, and whether anything was sent. A failure after which the server may have the copy says so (`arrived`).
+   * `leftOut`: the pages whose image could not be read on this device (it does not open, or is damaged); the copy holds them without their image, and the digest is
+   * empty, so the next refresh tries them again.
+   */
+  publish(input: PublishInput): Promise<{ key: string; published: boolean; digest: string; leftOut?: string[] }>;
   /** A change of end time or approval that does not change what is in the copy. */
   update(link: { id: string; expiresAt: string; requireApproval: boolean }): Promise<void>;
   revoke(linkId: string): Promise<void>;

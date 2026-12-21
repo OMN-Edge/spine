@@ -49,11 +49,11 @@ export function vaultRepository(q: Query, begin: Begin): VaultRepository {
         const freed = current && current.deleted !== 1 ? Number(current.size) : 0;
         if (used - freed + o.size > maxBytes) return 'quota' as const;
         const seq = await bumpSeq(run, uid);
-        await run(`INSERT INTO vault_objects (user_id, id, profile_id, kind, seq, size, wrapped_key, deleted, created_at, updated_at)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8, $8)
+        await run(`INSERT INTO vault_objects (user_id, id, profile_id, kind, seq, size, wrapped_key, deleted, created_at, updated_at, digest)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8, $8, $9)
           ON CONFLICT (user_id, id) DO UPDATE SET profile_id = excluded.profile_id, kind = excluded.kind, seq = excluded.seq,
-            size = excluded.size, wrapped_key = excluded.wrapped_key, updated_at = excluded.updated_at,
-            created_at = CASE WHEN vault_objects.deleted = 1 THEN excluded.created_at ELSE vault_objects.created_at END, deleted = 0`, [uid, o.id, o.profileId, o.kind, seq, o.size, o.wrappedKey, now]);
+            size = excluded.size, wrapped_key = excluded.wrapped_key, updated_at = excluded.updated_at, digest = excluded.digest,
+            created_at = CASE WHEN vault_objects.deleted = 1 THEN excluded.created_at ELSE vault_objects.created_at END, deleted = 0`, [uid, o.id, o.profileId, o.kind, seq, o.size, o.wrappedKey, now, o.digest ?? '']);
         return { seq };
       });
     },
@@ -65,7 +65,7 @@ export function vaultRepository(q: Query, begin: Begin): VaultRepository {
         const current = await one(run, `SELECT ${COLUMNS} FROM vault_objects WHERE user_id = $1 AND id = $2`, [uid, id]);
         if (!current || current.deleted === 1 || Number(current.seq) !== baseSeq) return false as const;
         const seq = await bumpSeq(run, uid);
-        await run('UPDATE vault_objects SET deleted = 1, size = 0, seq = $1, updated_at = $2 WHERE user_id = $3 AND id = $4', [seq, now, uid, id]);
+        await run("UPDATE vault_objects SET deleted = 1, size = 0, digest = '', seq = $1, updated_at = $2 WHERE user_id = $3 AND id = $4", [seq, now, uid, id]);
         return { seq };
       });
     },
@@ -77,9 +77,14 @@ export function vaultRepository(q: Query, begin: Begin): VaultRepository {
         const current = await one(run, 'SELECT seq FROM vault_objects WHERE user_id = $1 AND id = $2', [uid, before.id]);
         if (!current || Number(current.seq) !== seq) return false;
         const next = await bumpSeq(run, uid);
-        await run('UPDATE vault_objects SET profile_id = $1, kind = $2, seq = $3, size = $4, wrapped_key = $5, deleted = 0, updated_at = $6 WHERE user_id = $7 AND id = $8', [before.profile_id, before.kind, next, before.size, before.wrapped_key, now, uid, before.id]);
+        await run('UPDATE vault_objects SET profile_id = $1, kind = $2, seq = $3, size = $4, wrapped_key = $5, deleted = 0, updated_at = $6, digest = $9 WHERE user_id = $7 AND id = $8', [before.profile_id, before.kind, next, before.size, before.wrapped_key, now, uid, before.id, before.digest]);
         return true;
       });
+    },
+
+    async recordDigest(userId, id, digest) {
+      const rows = await many(q, "UPDATE vault_objects SET digest = $1 WHERE user_id = $2 AND id = $3 AND deleted = 0 AND digest = '' RETURNING id", [digest, owner(userId), id]);
+      return rows.length === 1;
     },
 
     async usage(userId) {
@@ -105,7 +110,7 @@ export function vaultRepository(q: Query, begin: Begin): VaultRepository {
           await run('UPDATE vault_objects SET wrapped_key = $1, seq = $2, updated_at = $3 WHERE user_id = $4 AND id = $5', [o.wrappedKey, seq, now, uid, o.id]);
         }
         seq = await bumpSeq(run, uid);
-        await run('UPDATE vault_objects SET wrapped_key = $1, seq = $2, size = $3, updated_at = $4 WHERE user_id = $5 AND id = $6', [update.profileWrapped, seq, update.profileSize, now, uid, profileId]);
+        await run('UPDATE vault_objects SET wrapped_key = $1, seq = $2, size = $3, updated_at = $4, digest = $7 WHERE user_id = $5 AND id = $6', [update.profileWrapped, seq, update.profileSize, now, uid, profileId, update.profileDigest ?? '']);
         for (const g of update.grants) await run("UPDATE delegations SET wrapped_key = $1, updated_at = $2 WHERE owner_user_id = $3 AND profile_id = $4 AND id = $5 AND state IN ('active', 'paused')", [g.wrappedKey, now, uid, profileId, g.id]);
         return { seq };
       });

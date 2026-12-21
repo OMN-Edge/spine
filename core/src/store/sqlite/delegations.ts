@@ -53,15 +53,15 @@ export function delegationRepository(db: Database): DelegationRepository {
     const ok = promotable(delegateId, grantId, u);
     if (!ok) return null;
     const bump = (user: string) => (db.prepare('UPDATE vault_keys SET seq = seq + 1 WHERE user_id = ? RETURNING seq').get(user) as { seq: number }).seq;
-    const copy = db.prepare('INSERT INTO vault_objects (user_id, id, profile_id, kind, seq, size, wrapped_key, deleted, created_at, updated_at) SELECT ?, id, profile_id, kind, ?, COALESCE(?, size), ?, 0, created_at, ? FROM vault_objects WHERE user_id = ? AND id = ?');
-    const tombstone = db.prepare('UPDATE vault_objects SET deleted = 1, size = 0, seq = ?, updated_at = ? WHERE user_id = ? AND id = ?');
+    const copy = db.prepare('INSERT INTO vault_objects (user_id, id, profile_id, kind, seq, size, wrapped_key, deleted, created_at, updated_at, digest) SELECT ?, id, profile_id, kind, ?, COALESCE(?, size), ?, 0, created_at, ?, COALESCE(?, digest) FROM vault_objects WHERE user_id = ? AND id = ?');
+    const tombstone = db.prepare("UPDATE vault_objects SET deleted = 1, size = 0, digest = '', seq = ?, updated_at = ? WHERE user_id = ? AND id = ?");
     let seq = 0;
     for (const o of u.objects) {
-      copy.run(delegateId, bump(delegateId), null, o.wrappedKey, now, ok.from, o.id);
+      copy.run(delegateId, bump(delegateId), null, o.wrappedKey, now, null, ok.from, o.id);
       tombstone.run(bump(ok.from), now, ok.from, o.id);
     }
     seq = bump(delegateId);
-    copy.run(delegateId, seq, u.profileSize, u.profileWrapped, now, ok.from, ok.profileId);
+    copy.run(delegateId, seq, u.profileSize, u.profileWrapped, now, u.profileDigest ?? '', ok.from, ok.profileId);
     tombstone.run(bump(ok.from), now, ok.from, ok.profileId);
     // The profile is the delegate's now, with everyone else who had it paused until they choose, each holding the new key sealed to them.
     // Another person's grant is theirs only by a key the new owner could vouch for, and the new owner has none for them: it ends, and they are

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import { buildTestApp, loginAs } from './helpers/app.js';
@@ -6,7 +6,7 @@ import { OWNER_EMAIL, OWNER_ID, createTestUser } from './helpers/seed.js';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { issueUserToken } from '../identity/index.js';
-import { generateKeyPairSync, randomUUID, sign } from 'crypto';
+import { createHash, generateKeyPairSync, randomUUID, sign } from 'crypto';
 import { resetMessage } from '../reset-proof.js';
 import { objects } from '../objects/index.js';
 import { resolveDataDir } from 'spine-core/config.js';
@@ -211,6 +211,64 @@ describe('objects', () => {
     const got = await call('GET', '/api/vault/objects/object-0001');
     expect(Buffer.from(got.rawPayload)).toEqual(bytes);
     expect(got.headers).toMatchObject({ 'x-spine-seq': '1', 'x-spine-kind': 'bundle', 'x-spine-profile': PROFILE, 'x-spine-wrapped-key': KEY, 'cache-control': 'no-store' });
+  });
+
+  it('keeps the digest of what was stored, and refuses to serve bytes that changed on the disk since (S-159)', async () => {
+    const bytes = Buffer.from('sealed bytes as they were sent');
+    expect((await put('object-0009', bytes)).statusCode).toBe(200);
+    expect((await getAccountsStore().vault.get(OWNER_ID, 'object-0009'))!.digest).toBe(createHash('sha256').update(bytes).digest('base64url'));
+    expect(Buffer.from((await call('GET', '/api/vault/objects/object-0009')).rawPayload)).toEqual(bytes);
+    // One byte changes on the disk: the device is told the object is damaged, not given bytes that would not open.
+    const file = path.join(vaultDirOf(OWNER_ID), 'object-0009');
+    const changed = Buffer.from(bytes); changed[3] ^= 0x10;
+    fs.writeFileSync(file, changed);
+    const got = await call('GET', '/api/vault/objects/object-0009');
+    expect(got.statusCode).toBe(500);
+    expect(got.json()).toMatchObject({ code: 'damaged' });
+    // The read slot it held is given back: the next reads are not refused.
+    fs.writeFileSync(file, bytes);
+    for (let i = 0; i < 10; i++) expect((await call('GET', '/api/vault/objects/object-0009')).statusCode).toBe(200);
+  });
+
+  it('serves an object being written over as it is, not as damaged: its row is written before its bytes (S-159)', async () => {
+    expect((await put('object-0010', Buffer.from('the first bytes'))).statusCode).toBe(200);
+    const store = objects();
+    const real = store.put.bind(store);
+    let land!: () => void;
+    const landed = new Promise<void>(resolve => { land = resolve; });
+    const spy = vi.spyOn(store, 'put').mockImplementation(async (key, bytes) => { await landed; return real(key, bytes); });
+    try {
+      const writing = put('object-0010', Buffer.from('the second bytes'), 1);
+      await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+      const got = await call('GET', '/api/vault/objects/object-0010');
+      expect(got.statusCode).toBe(200);
+      expect(Buffer.from(got.rawPayload).toString()).toBe('the first bytes');
+      land();
+      expect((await writing).statusCode).toBe(200);
+    } finally { spy.mockRestore(); }
+    expect(Buffer.from((await call('GET', '/api/vault/objects/object-0010')).rawPayload).toString()).toBe('the second bytes');
+  });
+
+  it('writes again bytes that did not read back as sent, and refuses, leaving nothing, when they still do not (S-159)', async () => {
+    const store = objects();
+    const real = store.put.bind(store);
+    const bytes = Buffer.from('bytes the disk changes');
+    let bad = 1;
+    const spy = vi.spyOn(store, 'put').mockImplementation(async (key, given) => {
+      const changed = Buffer.from(given); if (bad-- > 0) changed[0] ^= 0x01;
+      return real(key, changed);
+    });
+    try {
+      expect((await put('object-0011', bytes)).statusCode).toBe(200);
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(Buffer.from((await call('GET', '/api/vault/objects/object-0011')).rawPayload)).toEqual(bytes);
+      bad = 99;
+      const refused = await put('object-0012', bytes);
+      expect(refused.statusCode).toBe(503);
+      expect(refused.json()).toMatchObject({ code: 'storage' });
+      expect(await getAccountsStore().vault.get(OWNER_ID, 'object-0012')).toMatchObject({ deleted: true });
+      expect(fs.existsSync(path.join(vaultDirOf(OWNER_ID), 'object-0012'))).toBe(false);
+    } finally { spy.mockRestore(); }
   });
 
   it('numbers changes per account and lists what changed since', async () => {

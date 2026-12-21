@@ -150,7 +150,7 @@ export interface SliceOptions {
     overview: string | null;
     /** The patient's own texts in it (`overviewTexts`), whose kept translations the copy carries (T-65). */
     overviewTexts?: string[] };
-  /** Where a page's image is in the share's own file system (when scans are included). */
+  /** Where a page's image is in the share's own file system (when scans are included); an empty path leaves that page's image out. */
   imagePathOf: (pageId: string, from: string) => string;
   /**
    * What is written into the copy once it is made, by what knows more than the store does: the translations the owner kept, cut to what

@@ -23,6 +23,17 @@ const SENDING = 4;
  */
 const SHARE_IMAGE_SIDE = 2400;
 
+/**
+ * Whether a page's image failed because its file could not be read on this device (it does not open with the records' key, the server says its
+ * bytes are damaged, or it is not a picture), not because the server refused or the connection was lost. Only the first leaves the page out.
+ */
+export function unreadable(err: unknown): boolean {
+  const e = err as { name?: string; status?: number; code?: string } | null;
+  if (e?.code === 'damaged') return true;
+  if (typeof e?.status === 'number') return false;
+  return !['TypeError', 'NetworkError', 'AbortError', 'TimeoutError', 'QuotaExceededError'].includes(e?.name ?? '');
+}
+
 /** A request to the server; `json` is sent as JSON. A refusal throws, with the server's words, status and code; `ok404` takes "not found" as an answer. */
 async function call(method: string, url: string, init: { headers?: Record<string, string>; body?: BodyInit; json?: unknown; ok404?: boolean } = {}): Promise<Response> {
   const res = await fetch(url, init.json === undefined ? { method, headers: init.headers, body: init.body } : jsonInit(method, init.json));
@@ -84,14 +95,16 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
       const nameOf = (pageId: string, from: string) =>
         s.to_base64(s.crypto_generichash(16, new TextEncoder().encode(`jpeg-${SHARE_IMAGE_SIDE}:${pageId}:${fs.statSync(from).size}`), keyBytes), s.base64_variants.URLSAFE_NO_PADDING);
       // The copy is built by the store, in a store of its own, and leaves it as changes: the form in which records travel, not a database file.
+      // `without`: pages whose image is left out because their file could not be read here; they go without one.
       const overview = await currentOverview(store, userId, link.overview ?? null);
-      const result = await store.slice({
+      const makeCopy = (without: ReadonlySet<string>) => store.slice({
         userId, documentIds, includeText: link.allow_chat, includeScans: link.include_scans,
         link: { id: link.id, label: link.label, createdAt: link.created_at, expiresAt: link.expires_at, language: link.language, allowChat: link.allow_chat, allowDownload: link.allow_download, overview, overviewTexts: overviewTexts(parseOverview(overview)) },
-        imagePathOf: (pageId, from) => { const name = nameOf(pageId, from); names.set(pageId, name); return SHARE_IMAGE(name); },
+        imagePathOf: (pageId, from) => { if (without.has(pageId)) return ''; const name = nameOf(pageId, from); names.set(pageId, name); return SHARE_IMAGE(name); },
         // What the owner already had translated goes with it, so a reader in that language is not kept waiting for the model again.
         finish: copy => carryTranslations(userId, documentIds, copy),
       });
+      const result = await makeCopy(new Set());
       const changes = result.changes;
       // A keyed hash of what the copy holds (without the clocks, which differ every time it is made), so that a copy that would be the
       // same is not sent again. The key makes it useless to anyone who sees it beside the sealed copy.
@@ -100,7 +113,8 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
       if (unlessUnchanged && !newKey && have && (await store.shareLinks.copyDigest(userId, link.id)) === digest) return { key, published: false, digest };
 
       const at = `/api/shared/${encodeURIComponent(link.id)}`;
-      const sealed = await sealPart(key, link.id, 'records', new TextEncoder().encode(JSON.stringify({ v: 1, owner: userId, changes })));
+      const sealRecords = (copy: typeof changes) => sealPart(key, link.id, 'records', new TextEncoder().encode(JSON.stringify({ v: 1, owner: userId, changes: copy })));
+      let sealed = await sealRecords(changes);
       const passCheck = await sharePassCheck(key, link.id);
       // Whether the server may have the copy: it was sent, and not refused.
       let arrived = false;
@@ -117,27 +131,45 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
       // A link that follows the records is only ever sent again: one the server does not hold was never published from here, whoever wrote it into them (S-105).
       if (unlessUnchanged && !known) return { key, published: false, digest };
       const wanted = [...new Map(result.images.map(i => [names.get(i.pageId)!, i.from])).entries()];
-      // The first image that fails stops the rest: the publish has failed, and the images left would be sealed and sent for nothing.
+      // A page whose image cannot be read here (its file does not open, is damaged, or is not a picture) is left out, and the rest of the link
+      // is made: one damaged file must not stop every link. A refusal of the server or a lost connection still stops it, as the publish failed.
+      const leftOut = new Set<string>();
+      const unreadableNames = new Set<string>();
+      // The first send that fails stops the rest: the publish has failed, and the images left would be sealed and sent for nothing.
       const sendImages = () => mapLimit(wanted.filter(([name]) => !known?.has(name)), SENDING, async ([name, from]) => {
-        const { jpeg } = await uprightJpeg(from, { maxSide: SHARE_IMAGE_SIDE, maxPixels: 100_000_000 });
+        let jpeg: Buffer;
+        try {
+          ({ jpeg } = await uprightJpeg(from, { maxSide: SHARE_IMAGE_SIDE, maxPixels: 100_000_000 }));
+        } catch (err) {
+          if (!unreadable(err)) throw err;
+          unreadableNames.add(name);
+          for (const [pageId, n] of names) if (n === name) leftOut.add(pageId);
+          console.warn('a page image could not be read and is left out of the link:', (err as Error).name, (err as Error).message);
+          return;
+        }
         await call('PUT', `${at}/blob/${name}`, { headers: { 'content-type': 'application/octet-stream' }, body: (await sealPart(key, link.id, `blob-${name}`, new Uint8Array(jpeg))) as BodyInit });
       });
+      // The copy again, naming no image that was left out, so a reader is never sent to an image the server does not have.
+      const withoutLeftOut = async () => { if (leftOut.size > 0) sealed = await sealRecords((await makeCopy(leftOut)).changes); };
       try {
         if (known) {
           // A link that is open somewhere: the new images first, then the records that name them, then the images nothing names any more, so a
           // reader never has a copy that names an image the server does not have.
           await sendImages();
+          await withoutLeftOut();
           await sendRecords();
-          await call('POST', `${at}/blobs/keep`, { json: { names: wanted.map(([name]) => name) } });
+          await call('POST', `${at}/blobs/keep`, { json: { names: wanted.map(([name]) => name).filter(name => !unreadableNames.has(name)) } });
         } else {
-          // A new link has no address yet: the server takes images only for a copy it holds.
+          // A new link has no address yet: the server takes images only for a copy it holds. A copy that names an image left out is replaced at once.
           await sendRecords();
           await sendImages();
+          if (leftOut.size > 0) { await withoutLeftOut(); await sendRecords(); }
         }
       } catch (err) {
         throw Object.assign(err as Error, { arrived });
       }
-      return { key, published: true, digest };
+      // A copy with pages left out is not taken for the whole one: the next refresh makes it again and tries them.
+      return leftOut.size > 0 ? { key, published: true, digest: '', leftOut: [...leftOut] } : { key, published: true, digest };
     },
 
     async update(link) {

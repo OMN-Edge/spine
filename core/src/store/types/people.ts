@@ -147,7 +147,7 @@ export interface DelegationRepository {
    */
   promote(
     delegateId: string, grantId: string,
-    update: { profileWrapped: string; profileSize: number; objects: Array<{ id: string; wrappedKey: string }>; grants: Array<{ id: string; wrappedKey: string | null }>; former: { grantId: string; wrappedKey: string } },
+    update: { profileWrapped: string; profileSize: number; profileDigest?: string; objects: Array<{ id: string; wrappedKey: string }>; grants: Array<{ id: string; wrappedKey: string | null }>; former: { grantId: string; wrappedKey: string } },
     now: string, before: (move: { fromUserId: string; profileId: string; objectIds: string[] }) => Promise<void>,
   ): Promise<{ seq: number; fromUserId: string; objectIds: string[] } | null | 'no_vault'>;
   /** The owner's, after a profile key rotates: the new sealed key for each remaining grant of the profile. */

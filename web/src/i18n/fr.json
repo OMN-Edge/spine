@@ -3857,6 +3857,15 @@
  "The patient will no longer be able to write to you, and Open records will no longer open what they shared. The links themselves stop opening the next time the patient opens Spine, when their device ends them. They cannot connect with you again. What was written stays here for you to read.": "Le patient ne pourra plus vous écrire, et Ouvrir le dossier n’ouvrira plus ce qu’il a partagé. Les liens eux-mêmes ne s’ouvrent plus dès que le patient ouvre Spine la prochaine fois, quand son appareil y met fin. Il ne pourra plus se connecter avec vous. Ce qui a été écrit reste ici, pour que vous puissiez le lire.",
  "The connection has ended, but what you shared with {name} could not be ended and stays open to them until {when}. Check your connection and try again, or end it from Share.": "La connexion a pris fin, mais ce que vous avez partagé avec {name} n’a pas pu prendre fin et lui reste ouvert jusqu’au {when}. Vérifiez votre connexion et réessayez, ou mettez-y fin depuis Partager.",
  "The connection has ended, and nothing you shared with {name} opens for them any more.": "La connexion a pris fin, et rien de ce que vous avez partagé avec {name} ne s’ouvre plus pour lui.",
+ "page {pages}|pages {pages}": "page {pages}|pages {pages}",
+ "The link was made without some pictures": "Le lien a été créé sans certaines images",
+ "These pages could not be read on this device, so the link holds them without their picture:": "Ces pages n’ont pas pu être lues sur cet appareil ; le lien les contient donc sans leur image :",
+ "no reason was given": "aucune raison n’a été donnée",
  "Language of the card": "Langue de la carte",
- "The language you write the card in: its printed front and its headings are in it. For a paramedic who reads another, add a second language below.": "La langue dans laquelle vous écrivez la carte : son recto imprimé et ses titres sont dans cette langue. Pour des secours qui en lisent une autre, ajoutez une deuxième langue ci-dessous."
+ "The language you write the card in: its printed front and its headings are in it. For a paramedic who reads another, add a second language below.": "La langue dans laquelle vous écrivez la carte : son recto imprimé et ses titres sont dans cette langue. Pour des secours qui en lisent une autre, ajoutez une deuxième langue ci-dessous.",
+ "The link for {clinic} is ready": "Le lien pour {clinic} est prêt",
+ "Some pages go without their picture, as the note above says. Go back to {app} to give the clinic the link.": "Certaines pages partent sans leur image, comme l’indique la note ci-dessus. Revenez à {app} pour donner le lien à la clinique.",
+ "To put the pictures back, upload that document again.|To put the pictures back, upload those documents again.": "Pour remettre les images, téléversez à nouveau ce document.|Pour remettre les images, téléversez à nouveau ces documents.",
+ "The link was not made: something in these records could not be prepared, so trying again may not help. Write to support and say what failed.": "Le lien n’a pas été créé : quelque chose dans ces dossiers n’a pas pu être préparé, et réessayer risque de ne rien changer. Écrivez au support en indiquant ce qui a échoué.",
+ "What failed:": "Ce qui a échoué :"
 }
