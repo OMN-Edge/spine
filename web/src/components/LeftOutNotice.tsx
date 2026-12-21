@@ -44,13 +44,13 @@ export default function LeftOutNotice() {
 
 /** The heading, the list and what to do, for the notice and for the app-link page. */
 export function LeftOutWords({ leftOut }: { leftOut: LeftOut[] }) {
-  const { t } = useI18n();
+  const { t, tn } = useI18n();
   return (
     <>
       <p className="font-medium">{t('The link was made without some pictures')}</p>
       <p className="mt-1">{t('These pages could not be read on this device, so the link holds them without their picture:')}</p>
       <LeftOutList leftOut={leftOut} />
-      <p className="mt-2">{t('To put the pictures back, upload the document again.')}</p>
+      <p className="mt-2">{tn(leftOut.length, 'To put the pictures back, upload that document again.', 'To put the pictures back, upload those documents again.')}</p>
     </>
   );
 }

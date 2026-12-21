@@ -3860,11 +3860,12 @@
  "page {pages}|pages {pages}": "pagina {pages}|paginile {pages}|paginile {pages}",
  "The link was made without some pictures": "Linkul a fost făcut fără unele imagini",
  "These pages could not be read on this device, so the link holds them without their picture:": "Aceste pagini nu au putut fi citite pe acest dispozitiv, așa că linkul le are fără imagine:",
- "To put the pictures back, upload the document again.": "Ca să pui imaginile înapoi, încarcă documentul din nou.",
- "The link was given to {clinic}": "Linkul a fost dat clinicii {clinic}",
- "Some pages went without their picture, as the note above says. The clinic can open the rest.": "Unele pagini au plecat fără imagine, cum spune nota de mai sus. Clinica poate deschide restul.",
- "The link was not made: something in these records could not be prepared, so trying again may not help. Write to support and say what failed: {reason}": "Linkul nu a fost făcut: ceva din aceste documente nu a putut fi pregătit, așa că o nouă încercare s-ar putea să nu ajute. Scrie-ne la suport și spune ce nu a mers: {reason}",
  "no reason was given": "nu s-a dat niciun motiv",
  "Language of the card": "Limba cardului",
- "The language you write the card in: its printed front and its headings are in it. For a paramedic who reads another, add a second language below.": "Limba în care scrii cardul: fața tipărită și titlurile lui sunt în ea. Pentru un paramedic care citește alta, adaugă mai jos a doua limbă."
+ "The language you write the card in: its printed front and its headings are in it. For a paramedic who reads another, add a second language below.": "Limba în care scrii cardul: fața tipărită și titlurile lui sunt în ea. Pentru un paramedic care citește alta, adaugă mai jos a doua limbă.",
+ "The link for {clinic} is ready": "Linkul pentru {clinic} e gata",
+ "Some pages go without their picture, as the note above says. Go back to {app} to give the clinic the link.": "Unele pagini merg fără imagine, cum spune nota de mai sus. Întoarce-te în {app} ca să dai linkul clinicii.",
+ "To put the pictures back, upload that document again.|To put the pictures back, upload those documents again.": "Ca să pui imaginile înapoi, încarcă din nou acel document.|Ca să pui imaginile înapoi, încarcă din nou acele documente.|Ca să pui imaginile înapoi, încarcă din nou acele documente.",
+ "The link was not made: something in these records could not be prepared, so trying again may not help. Write to support and say what failed.": "Linkul nu a fost făcut: ceva din aceste documente nu a putut fi pregătit, așa că o nouă încercare s-ar putea să nu ajute. Scrie-ne la suport și spune ce nu a mers.",
+ "What failed:": "Ce nu a mers:"
 }

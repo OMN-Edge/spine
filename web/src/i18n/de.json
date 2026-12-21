@@ -3860,11 +3860,12 @@
  "page {pages}|pages {pages}": "Seite {pages}|Seiten {pages}",
  "The link was made without some pictures": "Der Link wurde ohne einige Bilder erstellt",
  "These pages could not be read on this device, so the link holds them without their picture:": "Diese Seiten konnten auf diesem Gerät nicht gelesen werden, daher enthält der Link sie ohne ihr Bild:",
- "To put the pictures back, upload the document again.": "Um die Bilder wiederherzustellen, laden Sie das Dokument erneut hoch.",
- "The link was given to {clinic}": "Der Link wurde an {clinic} gegeben",
- "Some pages went without their picture, as the note above says. The clinic can open the rest.": "Einige Seiten gingen ohne ihr Bild mit, wie der Hinweis oben sagt. Die Praxis kann den Rest öffnen.",
- "The link was not made: something in these records could not be prepared, so trying again may not help. Write to support and say what failed: {reason}": "Der Link wurde nicht erstellt: Etwas in diesen Unterlagen konnte nicht vorbereitet werden, daher hilft ein neuer Versuch vielleicht nicht. Schreiben Sie dem Support, was fehlgeschlagen ist: {reason}",
  "no reason was given": "es wurde kein Grund genannt",
  "Language of the card": "Sprache der Karte",
- "The language you write the card in: its printed front and its headings are in it. For a paramedic who reads another, add a second language below.": "Die Sprache, in der Sie die Karte schreiben: Ihre gedruckte Vorderseite und ihre Überschriften sind in dieser Sprache. Für Rettungskräfte, die eine andere lesen, fügen Sie unten eine zweite Sprache hinzu."
+ "The language you write the card in: its printed front and its headings are in it. For a paramedic who reads another, add a second language below.": "Die Sprache, in der Sie die Karte schreiben: Ihre gedruckte Vorderseite und ihre Überschriften sind in dieser Sprache. Für Rettungskräfte, die eine andere lesen, fügen Sie unten eine zweite Sprache hinzu.",
+ "The link for {clinic} is ready": "Der Link für {clinic} ist bereit",
+ "Some pages go without their picture, as the note above says. Go back to {app} to give the clinic the link.": "Einige Seiten gehen ohne ihr Bild mit, wie der Hinweis oben sagt. Kehren Sie zu {app} zurück, um der Praxis den Link zu geben.",
+ "To put the pictures back, upload that document again.|To put the pictures back, upload those documents again.": "Um die Bilder wiederherzustellen, laden Sie dieses Dokument erneut hoch.|Um die Bilder wiederherzustellen, laden Sie diese Dokumente erneut hoch.",
+ "The link was not made: something in these records could not be prepared, so trying again may not help. Write to support and say what failed.": "Der Link wurde nicht erstellt: Etwas in diesen Unterlagen konnte nicht vorbereitet werden, daher hilft ein neuer Versuch vielleicht nicht. Schreiben Sie dem Support, was fehlgeschlagen ist.",
+ "What failed:": "Was fehlgeschlagen ist:"
 }
