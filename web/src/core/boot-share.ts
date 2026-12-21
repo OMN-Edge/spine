@@ -13,7 +13,8 @@ import { deviceSettings } from './native/settings';
 import { resetStore } from 'spine-core/store/index';
 import type { Change } from 'spine-core/store/types';
 import { publicShareRoutes } from 'spine-core/routes/public-share';
-import { keptLookup, openKept, openPart, openPartNow, sealKept, sharePassCheck } from './share/keys';
+import { keptLookup, openKept, openPart, openPartNow, pageIsAsSaved, sealKept, sharePassCheck } from './share/keys';
+import { openObjectWithDataKeyNow } from '../crypto/keys';
 import { useKeptTranslations, type KeptCall } from 'spine-core/translation';
 import { useTokenUrl } from './native/relay-auth';
 import { useRelayHooks } from 'spine-core/llm/adapters/relay';
@@ -39,26 +40,42 @@ export async function startShareCore(shareId: string, key: string): Promise<Shar
     throw Object.assign(new Error(bundle.status === 410 ? 'this link is no longer active' : bundle.status === 429 ? 'this link is not available just now' : 'this link could not be opened'), { status: bundle.status, code });
   }
   // A wrong key is the same failure as a changed copy: it does not open.
-  const copy = JSON.parse(new TextDecoder().decode(await openPart(key, shareId, 'records', new Uint8Array(await bundle.arrayBuffer())))) as { v: number; owner: string; changes: Change[] };
+  const copy = JSON.parse(new TextDecoder().decode(await openPart(key, shareId, 'records', new Uint8Array(await bundle.arrayBuffer())))) as { v: number; owner: string; changes: Change[]; keys?: Record<string, { k?: unknown; h?: unknown }> };
   if (copy.v !== 1) throw new Error('this link was made by a newer version of Spine');
+  // The keys of the pages the vault holds, each of one object and no other, with the hash of what the owner saved (SECURITY.md S-160): the key is held
+  // by more than this link (its other readers, the owner's devices), so what opens with it is checked against what the copy, sealed under this link's
+  // own key, says the page is.
+  const objectKeys = new Map(Object.entries(copy.keys ?? {}).filter((e): e is [string, { k: string; h: string }] => typeof e[1]?.k === 'string' && typeof e[1]?.h === 'string'));
 
   // The page images are sealed files beside the copy, fetched when one is asked for: the copy names each (`<name>.jpg`, or `<n>.png` in a
   // copy made before images had names).
+  // A page the vault holds is `/share/vault/<object>.jpg`, served through the link and opened with that object's key from the copy.
   const image = /^\/share\/pages\/([A-Za-z0-9_-]{1,64})\.(?:jpg|png)$/;
+  const inVault = /^\/share\/vault\/([A-Za-z0-9_-]{8,64})\.jpg$/;
   for (const c of copy.changes) {
     const path = c.t === 'pages' ? c.r?.image_path : null;
-    if (typeof path === 'string' && image.test(path)) memory.known(path, 0);
+    if (typeof path === 'string' && (image.test(path) || (inVault.test(path) && objectKeys.has(inVault.exec(path)![1]!)))) memory.known(path, 0);
   }
-  memory.useLoader(path => {
-    const name = image.exec(path)?.[1];
-    if (!name) throw Object.assign(new Error('not a file of this share'), { code: 'ENOENT' });
+  const read = (url: string): Uint8Array => {
     const xhr = new XMLHttpRequest();
-    xhr.open('GET', `/api/shared/${id}/blob/${name}`, false);
+    xhr.open('GET', url, false);
     xhr.setRequestHeader('x-spine-check', check);
     xhr.responseType = 'arraybuffer';
     xhr.send();
     if (xhr.status !== 200) throw Object.assign(new Error(`could not read a page of the share (${xhr.status})`), { code: 'EIO' });
-    return openPartNow(key, shareId, `blob-${name}`, new Uint8Array(xhr.response as ArrayBuffer));
+    return new Uint8Array(xhr.response as ArrayBuffer);
+  };
+  memory.useLoader(path => {
+    const object = inVault.exec(path)?.[1];
+    const objectKey = object ? objectKeys.get(object) : undefined;
+    if (object && objectKey) {
+      const page = openObjectWithDataKeyNow(objectKey.k, 'blob', object, read(`/api/shared/${id}/object/${object}`));
+      if (!pageIsAsSaved(page, objectKey.h)) throw Object.assign(new Error('a page of the share is not what its owner saved'), { code: 'EIO' });
+      return page;
+    }
+    const name = image.exec(path)?.[1];
+    if (!name) throw Object.assign(new Error('not a file of this share'), { code: 'ENOENT' });
+    return openPartNow(key, shareId, `blob-${name}`, read(`/api/shared/${id}/blob/${name}`));
   });
 
   // Model calls (translating, a question) go through the relay with a pass for this share alone.

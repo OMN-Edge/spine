@@ -1101,7 +1101,8 @@ try {
   const g3Console = [];
   const g3Refused = [];
   g3.on('workercreated', w => w.on?.('console', m => { if (process.env.SPINE_CHECK_DEBUG) g3Console.push(`worker: ${m.text().slice(0, 300)}`); }));
-  g3.on('response', r => { if (r.status() === 401) g3Refused.push(new URL(r.url()).pathname); });
+  const g3Paths = [];
+  g3.on('response', r => { g3Paths.push(new URL(r.url()).pathname); if (r.status() === 401) g3Refused.push(new URL(r.url()).pathname); });
   g3.on('console', m => { if (process.env.SPINE_CHECK_DEBUG || /could not|warn|error|fail/i.test(m.text())) g3Console.push(m.text().slice(0, 300)); });
   const g3Text = () => g3.evaluate(() => document.body.innerText);
   const g3Wait = async (what, ms = 30000) => { for (let t = 0; t < ms; t += 250) { if (hasText(await g3Text(), what)) return true; await wait(250); } return false; };
@@ -1208,6 +1209,8 @@ try {
   await wait(3000);
   check(await g3Wait('Connected documents', 15000) && /requested by/.test(await g3Text()), 'the recipient sees the connection between the two shared documents');
   check((await g3.evaluate(() => [...document.querySelectorAll('img')].map(i => i.naturalWidth))).some(w => w > 500), 'the recipient sees the page images of a link that includes scans');
+  // The pages the vault holds are served from there with their own keys, not sealed and sent again for the link (SECURITY.md S-160).
+  check(g3Paths.some(at => /^\/api\/shared\/[^/]+\/object\/[A-Za-z0-9_-]+$/.test(at)) && !g3Paths.some(at => /^\/api\/shared\/[^/]+\/blob\//.test(at)), 'the page images of the link come from the vault, each opened with its own key');
   if (process.env.SPINE_CHECK_DEBUG) console.log(JSON.stringify(await g3.evaluate(() => ({ imgs: [...document.querySelectorAll('img')].map(i => [i.naturalWidth, i.alt, i.src.slice(0, 20)]), buttons: [...document.querySelectorAll('button,a')].map(b => b.innerText.trim()).filter(Boolean).slice(0, 40), inputs: [...document.querySelectorAll('textarea,input')].map(i => [i.tagName, i.placeholder, i.getAttribute('aria-label')]) }))));
   // The recipient reads in another language: the translation is made on their device, through the relay, with the pass the share gives.
   {

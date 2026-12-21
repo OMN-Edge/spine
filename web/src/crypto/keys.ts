@@ -290,6 +290,24 @@ export function openObjectNow(profileKey: Uint8Array, kind: string, id: string, 
   return openObjectWith(sodiumNow(), profileKey, kind, id, body, wrappedKey);
 }
 
+/**
+ * One object's own data key, opened from its wrapped key with the profile key, base64url. A link hands it to its reader for a page image the vault
+ * already holds, so the page is not sealed and sent again for every link (SECURITY.md S-160): it opens that object and no other, since every object
+ * is sealed under a key of its own, made for it alone, and a new one each time it is written.
+ */
+export async function objectDataKey(profileKey: Uint8Array, id: string, wrappedKey: string): Promise<string> {
+  const s = await sodium();
+  const dataKey = openWith(s, profileKey, fromB64(s, wrappedKey), CTX.dataKey(id));
+  try { return toB64(s, dataKey); } finally { s.memzero(dataKey); }
+}
+
+/** A link's reader: opens a vault object with its data key (`objectDataKey`), bound to the object's kind and id. libsodium must already be loaded. */
+export function openObjectWithDataKeyNow(dataKeyB64: string, kind: string, id: string, body: Uint8Array): Uint8Array {
+  const s = sodiumNow();
+  const dataKey = fromB64(s, dataKeyB64);
+  try { return openWith(s, dataKey, body, objectContext(kind, id)); } finally { s.memzero(dataKey); }
+}
+
 /** Forget the keys held in memory (signing out). */
 export async function lock(unlocked: UnlockedKeys): Promise<void> {
   const s = await sodium();

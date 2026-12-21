@@ -13,7 +13,7 @@ declare module 'fastify' {
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { landingSetting, receiptKeysSetting, sharedLimits } from '../config.js';
 import { accountEntitlements, liveSharesFor } from '../plans/entitlements.js';
-import { BLOB_NAME, KEPT_LOOKUP, KEPT_NAME, SHARE_ID, blobNames, inboxNames, keptNames, blobSize, readKept, removeBlob, removeBlobs, removeInbox, removeShare, streamBlob, streamBundle, writeBlob, writeBundle, writeKept } from '../shared-files.js';
+import { BLOB_NAME, KEPT_LOOKUP, KEPT_NAME, SHARE_ID, blobNames, inboxNames, keptNames, blobSize, keptObjectIds, readKept, readObjectList, removeBlob, removeKeptObject, streamKeptObject, removeBlobs, removeInbox, removeShare, streamBlob, streamBundle, writeBlob, writeBundle, writeKept, writeObjectList } from '../shared-files.js';
 import { createHash } from 'crypto';
 import { RECEIPT_TASKS, receiptKeys, receiptMessage, receiptSchema, signedBy } from 'spine-core/relay/receipt.js';
 import { readSlots } from '../read-slots.js';
@@ -21,8 +21,8 @@ import { readBudget } from '../read-budget.js';
 import { spaceFor } from '../disk-space.js';
 import { RangeNotSatisfiable } from '../objects/types.js';
 import { bytesSent, rangeAsked, rangeRefused, streamedHeaders } from '../ranges.js';
-import { OBJECT_ID } from '../vault-files.js';
-import { keepsPerson } from './vault.js';
+import { OBJECT_ID, streamObject } from '../vault-files.js';
+import { damagedOnDisk, keepsPerson } from './vault.js';
 
 /** The most page images one share may hold. */
 const MAX_BLOBS = 10_000;
@@ -357,6 +357,39 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     return reply.send({ removed });
   });
 
+  /**
+   * A vault object a link may serve (SECURITY.md S-160): a file (`blob`) of the owner's own vault, live, and of the person the link is of. Asked when the
+   * list is written, and again at every read together with the digest kept when it was listed, so an object written again under its id is not served.
+   */
+  const servable = (bundle: SharedBundle, meta: import('spine-core/store/types.js').VaultObjectMeta | null | undefined) =>
+    !!meta && !meta.deleted && meta.kind === 'blob' && !!bundle.profileId && meta.profile_id === bundle.profileId;
+
+  // Which of the owner's vault objects the link serves its reader: the page images its copy names, whose keys it carries. `add` puts them beside
+  // those listed (before a copy that names them is sent); without it the list is exactly these (after), and what was kept of one no longer named
+  // goes. One the link may not serve refuses them all. Only a link that says whose records it is of may list any.
+  app.put<{ Params: { id: string }; Body: { ids?: unknown; add?: unknown } }>('/api/shared/:id/objects', { preHandler: requireAuth, config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const { ids, add } = req.body ?? {};
+    if (!Array.isArray(ids) || ids.length > MAX_BLOBS || !ids.every(i => typeof i === 'string' && OBJECT_ID.test(i)) || (add !== undefined && typeof add !== 'boolean')) {
+      return reply.status(400).send({ error: 'the ids of the vault objects the link serves are needed' });
+    }
+    const bundle = await ownBundle(req.userId, req.params.id);
+    if (!bundle) return reply.status(404).send({ error: 'not found' });
+    const wanted = [...new Set(ids as string[])];
+    // The owner's vault listed once, not one read for each object.
+    const vault = wanted.length > 0 ? new Map((await getAccountsStore().vault.list(req.userId, 0)).map(o => [o.id, o])) : new Map();
+    const refused = wanted.filter(id => !servable(bundle, vault.get(id)));
+    if (refused.length > 0) return reply.status(409).send({ error: 'a link serves only files of the records it is of, as the vault holds them now', code: 'objects_refused', refused });
+    const fresh = wanted.map(id => ({ id, digest: vault.get(id)!.digest }));
+    const listed = add === true ? [...new Map([...(await readObjectList(bundle.id)), ...fresh].map(o => [o.id, o])).values()] : fresh;
+    if (listed.length > MAX_BLOBS) return reply.status(413).send({ error: 'a share holds at most 10,000 page images', code: 'full' });
+    await writeObjectList(bundle.id, listed);
+    if (add !== true) {
+      const named = new Set(listed.map(o => o.id));
+      for (const kept of await keptObjectIds(bundle.id)) if (!named.has(kept)) await removeKeptObject(bundle.id, kept);
+    }
+    return reply.send({ ok: true, objects: listed.length });
+  });
+
   app.patch<{ Params: { id: string }; Body: { expires_at?: unknown; require_approval?: unknown } }>('/api/shared/:id', { preHandler: requireAuth }, async (req, reply) => {
     const { expires_at: expires, require_approval: approval } = req.body ?? {};
     if (expires !== undefined && (typeof expires !== 'string' || !ISO.test(expires) || Date.parse(expires) <= Date.now() || Date.parse(expires) - Date.now() > 31 * 24 * 60 * 60 * 1000)) return reply.status(400).send({ error: 'expires_at must be a time within the next 31 days' });
@@ -473,6 +506,27 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     const refused = await limited(bundle);
     if (refused) return reply.status(429).send(refused === 'plan' ? LINK_LIMIT : LINK_PAUSED);
     return sendSealed(req, reply, `blob:${bundle.id}`, () => streamBlob(bundle.id, name, rangeAsked(req.headers)), bundle.kind === 'share' ? { userId: bundle.userId, view: false } : undefined);
+  });
+
+  // A page the vault holds, served to a link's reader if the link lists it (S-160): sealed under that object's own key, which only the link's copy
+  // carries. As the vault holds it, when it is still what was listed (checked as the vault's own reads are, S-159); else the copy the link kept when
+  // the owner removed it. Read, counted and limited as the link's own page images are.
+  app.get<{ Params: { id: string; o: string } }>('/api/shared/:id/object/:o', { config: { rateLimit: opts.readPerSource ?? { max: 600, timeWindow: '1 minute' } }, preHandler: liveShare({ key: 'header', card: 'refused' }) }, async (req, reply) => {
+    const bundle = req.share;
+    const objectId = req.params.o;
+    const listed = OBJECT_ID.test(objectId) ? (await readObjectList(bundle.id)).find(o => o.id === objectId) : undefined;
+    if (!listed) return reply.status(404).send({ error: 'not found' });
+    const refused = await limited(bundle);
+    if (refused) return reply.status(429).send(refused === 'plan' ? LINK_LIMIT : LINK_PAUSED);
+    const meta = await getAccountsStore().vault.get(bundle.userId, objectId);
+    if (servable(bundle, meta) && meta!.digest === listed.digest) {
+      if (!req.headers.range && (await damagedOnDisk(bundle.userId, objectId, meta!))) {
+        req.log.error({ account: bundle.userId, object: objectId }, 'a sealed object a link serves is not what was stored: its bytes changed on the disk');
+        return reply.status(500).send({ error: 'this page’s stored bytes are damaged', code: 'damaged' });
+      }
+      return sendSealed(req, reply, `blob:${bundle.id}`, () => streamObject(bundle.userId, objectId, rangeAsked(req.headers, `"${meta!.seq}"`)), { userId: bundle.userId, view: false });
+    }
+    return sendSealed(req, reply, `blob:${bundle.id}`, () => streamKeptObject(bundle.id, objectId, rangeAsked(req.headers)), { userId: bundle.userId, view: false });
   });
 
   // A browser asks to be let in. It sends its own public key; on approval the owner's device wraps the share key to it, so a leaked

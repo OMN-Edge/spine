@@ -43,6 +43,9 @@ export async function rotateImage(src: string, dest: string, degrees: number): P
   context.rotate((degrees * Math.PI) / 180);
   context.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
   bitmap.close();
-  fs.writeFileSync(dest, await bytesOf(canvas, 'image/png'));
+  // In the form its name says (the page's own, a staged `<page>.turning` beside it): a page read from a PDF is a JPEG, and stays one, so a link serves it as
+  // it is (SECURITY.md S-160) and it is not ten times larger once turned.
+  const jpeg = /\.jpe?g$/i.test(dest.replace(/\.turning$/, ''));
+  fs.writeFileSync(dest, jpeg ? await bytesOf(canvas, 'image/jpeg', 0.92) : await bytesOf(canvas, 'image/png'));
   return { width: canvas.width, height: canvas.height };
 }

@@ -21,6 +21,15 @@ import {
 } from '../share-scope.js';
 
 /**
+ * A request that failed because the connection did: a `fetch` says so with a TypeError, a synchronous read (a page's file fetched while it is
+ * read) with a `NetworkError`, which Safari raises when a phone that slept wakes with its requests cut, and a request stopped part-way with an
+ * `AbortError` or `TimeoutError`. Trying again may well work; nothing in the records is wrong.
+ */
+export function connectionLost(err: unknown): boolean {
+  return err instanceof TypeError || ['NetworkError', 'AbortError', 'TimeoutError'].includes((err as { name?: string } | null)?.name ?? '');
+}
+
+/**
  * How long a link lives, from `expires_hours` (1 to 720) or `expires_days` (1 to 30), not both; seven days when neither is given
  * (FR-SHR-02: from one hour to thirty days). Whole numbers only, so a typo cannot make a link that already ended.
  */
@@ -460,7 +469,7 @@ export async function shareRoutes(app: HttpApp) {
       await getStore().shareLinks.revoke(req.userId, id, new Date().toISOString());
       const status = (err as { status?: number }).status;
       // `unreachable`: the server could not be reached at all, which only the connection explains; anything else failed on this device or at the server.
-      const code = (err as { code?: string }).code ?? (err instanceof TypeError ? 'unreachable' : undefined);
+      const code = (err as { code?: string }).code ?? (connectionLost(err) ? 'unreachable' : undefined);
       return reply.status(status && status >= 400 && status < 500 ? status : 502).send({ error: (err as Error).message || 'the link could not be published', code });
     }
     // `approval_mail`: whether the owner will be told by mail. Without a mailer the requests wait on the Share links page.

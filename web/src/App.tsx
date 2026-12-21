@@ -64,6 +64,7 @@ import { vaultState } from './crypto/vault-state';
 import UnlockScreen from './components/UnlockScreen';
 import SyncNotice from './components/SyncNotice';
 import LeftOutNotice from './components/LeftOutNotice';
+import MakingLinkNotice from './components/MakingLinkNotice';
 import TopBar from './components/TopBar';
 import SaveStatus from './components/SaveStatus';
 import DemoBanner from './components/DemoBanner';
@@ -324,7 +325,7 @@ function PrivateRoute({ children, inDemo = true }: { children: React.ReactNode; 
   // The records are sealed in the vault and open only on this device, with the key made from the password.
   if (authenticated && deviceState === 'starting') return <div className="min-h-screen flex items-center justify-center text-gray-500">{t('Opening…')}</div>;
   if (authenticated && deviceState === 'locked') return <UnlockScreen opened={deviceOpened} signOut={() => setAuthenticated(false)} notice={leftPayment(location) ? t('You left the payment page. Nothing was charged.') : undefined} />;
-  return authenticated ? <Layout><SaveStatus /><SyncNotice /><LeftOutNotice /><DemoCarryOver />{children}</Layout> : <Navigate to="/login" replace state={{ from: signedOutOnPurpose ? '/' : wherePersonWas(location) }} />;
+  return authenticated ? <Layout><SaveStatus /><SyncNotice /><LeftOutNotice /><MakingLinkNotice /><DemoCarryOver />{children}</Layout> : <Navigate to="/login" replace state={{ from: signedOutOnPurpose ? '/' : wherePersonWas(location) }} />;
 }
 
 /** The page an app sends a person to: the window, behind the gate that opens the records, or, when the app asked for no window (`prompt=none`), the silent answer, which needs none of it. */

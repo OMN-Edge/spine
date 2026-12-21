@@ -304,6 +304,9 @@ describe('share links made by a device', () => {
   it('tells a link that failed for want of the server from one that failed on the device', async () => {
     failWith = new TypeError('Failed to fetch');
     expect((await create()).json()).toMatchObject({ code: 'unreachable' });
+    // Safari's synchronous read of a page's file, cut when a phone that slept wakes: a DOMException named NetworkError, not a TypeError.
+    failWith = Object.assign(new Error('A network error occurred.'), { name: 'NetworkError' });
+    expect((await create()).json()).toMatchObject({ code: 'unreachable' });
     failWith = Object.assign(new Error('could not open: wrong key, wrong place or changed bytes'), { name: 'OpenError' });
     const res = await create();
     expect(res.statusCode).toBe(502);

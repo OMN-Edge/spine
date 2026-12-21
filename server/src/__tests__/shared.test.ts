@@ -10,6 +10,7 @@ import { verifyToken } from '../relay/token.js';
 import { sweepShares } from '../routes/shared.js';
 import { testSecret } from './helpers/secrets.js';
 import { resetMailer, type MailMessage } from '../mail/index.js';
+import { digestOf, writeObject } from '../vault-files.js';
 
 const SECRET = testSecret('shared');
 const id = () => randomBytes(16).toString('base64url');
@@ -129,6 +130,85 @@ describe('sealed shares on the server', () => {
     expect((await getAccountsStore().shared.get(share))!).toMatchObject({ blobs: 2, blobBytes: 3700 });
     for (const bad of ['..', 'a.b', 'x'.repeat(65)]) expect((await putBlob(bad, third)).statusCode).not.toBe(201);
     expect((await post(`/api/shared/${share}/blobs/keep`, { names: ['../db'] }, owner)).statusCode).toBe(400);
+  });
+
+  it('serves a link’s reader the vault objects its owner listed for it, and nothing else of the vault (S-160)', async () => {
+    const store = getAccountsStore();
+    const ownerId = (await store.users.findByEmail('owner@spine.test'))!.id;
+    const otherId = (await store.users.findByEmail('other@spine.test'))!.id;
+    const now = new Date().toISOString();
+    const keys = { kdf_salt: 's', kdf_params: '{}', wrapped_by_master: 'm', wrapped_by_recovery: 'r', wrapped_private_key: 'w' };
+    await store.vault.putKeys(ownerId, { ...keys, public_key: 'pk-owner' }, now);
+    await store.vault.putKeys(otherId, { ...keys, public_key: 'pk-other' }, now);
+    const object = async (userId: string, objectId: string, kind = 'blob', profileId = 'profile-page-1', baseSeq = 0) => {
+      const bytes = randomBytes(300);
+      await store.vault.put(userId, { id: objectId, profileId, kind, size: bytes.length, wrappedKey: 'k', digest: digestOf(bytes), baseSeq }, now, 1 << 20);
+      await writeObject(userId, objectId, bytes);
+      return bytes;
+    };
+    const page = await object(ownerId, 'page-object-1');
+    await object(ownerId, 'page-object-2');
+    const third = await object(ownerId, 'page-object-3');
+    await object(ownerId, 'records-object', 'bundle');
+    await object(ownerId, 'someone-elses-page', 'blob', 'profile-other-1');
+    await object(otherId, 'their-page-object');
+    const share = id();
+    await publish(share, randomBytes(100), owner, { 'x-spine-profile': 'profile-page-1' });
+    const serve = (ids: unknown, cookie = owner, add?: boolean, link = share) => app.inject({ method: 'PUT', url: `/api/shared/${link}/objects`, headers: { cookie }, payload: { ids, ...(add ? { add } : {}) } });
+    const read = (objectId: string, check = 'c'.repeat(43), link = share) => app.inject({ method: 'GET', url: `/api/shared/${link}/object/${objectId}`, headers: { 'x-spine-check': check } });
+
+    // Not listed yet: nothing.
+    expect((await read('page-object-1')).statusCode).toBe(404);
+    expect((await serve(['page-object-1'])).statusCode).toBe(200);
+    const res = await read('page-object-1');
+    expect(res.statusCode).toBe(200);
+    expect(Buffer.from(res.rawPayload).equals(page)).toBe(true);
+    // Only with what the link's key makes; only what is listed.
+    expect((await read('page-object-1', 'd'.repeat(43))).statusCode).toBe(403);
+    expect((await read('page-object-2')).statusCode).toBe(404);
+    // The owner's alone to list, and only files of their own vault, of the person the link is of: the records themselves, another person's page or
+    // another account's object refuses the whole list, and the list stays as it was.
+    expect((await serve(['page-object-2'], other)).statusCode).toBe(404);
+    for (const bad of ['records-object', 'someone-elses-page', 'their-page-object', 'no-such-object']) {
+      const refused = await serve(['page-object-2', bad]);
+      expect(refused.statusCode, bad).toBe(409);
+      expect(refused.json()).toMatchObject({ code: 'objects_refused', refused: [bad] });
+    }
+    expect((await read('page-object-2')).statusCode).toBe(404);
+    for (const bad of ['../db', 'short', 5]) expect((await serve([bad])).statusCode).toBe(400);
+    // A link that does not say whose records it is of lists nothing.
+    const nobody = id();
+    await publish(nobody, randomBytes(100));
+    expect((await serve(['page-object-1'], owner, false, nobody)).statusCode).toBe(409);
+    // Added beside, then set to exactly what the new copy names.
+    expect((await serve(['page-object-2'], owner, true)).json()).toMatchObject({ objects: 2 });
+    expect((await read('page-object-1')).statusCode).toBe(200);
+    expect((await serve(['page-object-2', 'page-object-3'])).json()).toMatchObject({ objects: 2 });
+    expect((await read('page-object-1')).statusCode).toBe(404);
+    expect((await read('page-object-2')).statusCode).toBe(200);
+
+    // Written again under its id since it was listed: not served in its place.
+    const before = await store.vault.get(ownerId, 'page-object-2');
+    await object(ownerId, 'page-object-2', 'blob', 'profile-page-1', before!.seq);
+    expect((await read('page-object-2')).statusCode).toBe(404);
+
+    // Removed from the vault by the owner's device (a page turned or deleted): the link keeps it as it was listed, until a new list no longer names it.
+    const listed = await store.vault.get(ownerId, 'page-object-3');
+    expect((await app.inject({ method: 'DELETE', url: `/api/vault/objects/page-object-3?base=${listed!.seq}`, headers: { cookie: owner } })).statusCode).toBe(200);
+    const kept = await read('page-object-3');
+    expect(kept.statusCode).toBe(200);
+    expect(Buffer.from(kept.rawPayload).equals(third)).toBe(true);
+    await serve(['page-object-1']);
+    expect((await read('page-object-3')).statusCode).toBe(404);
+
+    // Bytes changed on the disk since they were stored are not sent (S-159).
+    await writeObject(ownerId, 'page-object-1', randomBytes(300));
+    expect((await read('page-object-1')).json()).toMatchObject({ code: 'damaged' });
+    await writeObject(ownerId, 'page-object-1', page);
+
+    // An ended link serves nothing, and its list goes with it.
+    expect((await app.inject({ method: 'DELETE', url: `/api/shared/${share}`, headers: { cookie: owner } })).statusCode).toBe(200);
+    expect((await read('page-object-1')).statusCode).toBe(410);
   });
 
   it('ends a share when it is revoked, and deletes what it held', async () => {

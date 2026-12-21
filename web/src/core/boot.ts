@@ -109,7 +109,15 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
   }
   // Links are sealed here and sent to the server (docs/crypto-design.md, stage 4). The demo has no account to send them for: with no host,
   // every owner share route answers 503.
-  useShareHost(options.shares === false ? null : { ...createShareHost({ store: () => store, mail: relayMail, profileId: vault?.profileId }), recordsMark: vault?.keyMark, neverLetIn: vault?.neverLetIn });
+  // The vault's files as a link needs them: a page's file fetched before it is read, saved before it is named, and its own key, so a link serves the
+  // page the vault holds rather than a copy sealed and sent again (SECURITY.md S-160). A save waits for `flush`, defined below, which is set by then.
+  const pageFiles = persistence && !options.readOnly ? {
+    ensure: (path: string) => persistence.ensure(path),
+    save: () => flush(),
+    savedAs: (path: string) => persistence.savedAs(path),
+    dataKeys: vault!.objects.dataKeys ? (ids: readonly string[]) => vault!.objects.dataKeys!(ids) : undefined,
+  } : undefined;
+  useShareHost(options.shares === false ? null : { ...createShareHost({ store: () => store, mail: relayMail, profileId: vault?.profileId, files: pageFiles }), recordsMark: vault?.keyMark, neverLetIn: vault?.neverLetIn });
   // The dates of the reminders go to the server, so it can mail the person on the day; the words never do. Tried at once and every half minute: it sends
   // only when what it holds changed (`reminders/index.ts`), so a reminder confirmed, moved, done or lost with its document reaches the server soon after.
   useReminderHost(options.reminders ? { replace: options.reminders } : null);

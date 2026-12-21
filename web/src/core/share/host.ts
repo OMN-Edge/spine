@@ -22,6 +22,31 @@ const SENDING = 4;
  * that is brought down to it. A PNG of a scanned page is several times larger, and every one is sent to the server and to each reader.
  */
 const SHARE_IMAGE_SIDE = 2400;
+/**
+ * A page served from the vault (SECURITY.md S-160): the link's copy names it so, and carries the key of that one object. Its reader fetches the sealed
+ * object through the link, which serves only the objects the owner's device listed for it.
+ */
+export const VAULT_IMAGE = (objectId: string) => `/share/vault/${objectId}.jpg`;
+/** A page's own file is served as it is when it is already a JPEG no larger than this (a page read from a PDF here is one, of some 0.3 to 1.5 MB). */
+const SERVED_AS_IS_BYTES = 3 * 1024 * 1024;
+/**
+ * The link-sized JPEG kept beside a page's file that is not one (a photographed page is a PNG of 10 MB and more), made the first time a link needs it
+ * and named after the file it was made from, so a page turned or read again gets a new one. In the page's own folder, so it goes with its upload.
+ */
+export const linkImagePath = (from: string, hash: string) => `${from.replace(/\.[^./]*$/, '')}.link-${hash.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 16)}.jpg`;
+/** Link-sized JPEGs made at once. Each decodes a whole page, which on a phone is tens of megabytes of pixels. */
+const MAKING = 2;
+
+/** What a link needs of the vault's files, on a device that has a vault (`boot.ts`). */
+export interface PageFiles {
+  /** Fetches a file before it is read, so a read never waits on the network synchronously. */
+  ensure(path: string): Promise<void>;
+  /** Saves what was written, so the vault holds it under the object `savedAs` names. */
+  save(): Promise<void>;
+  savedAs(path: string): { objectId: string; seq: number; hash: string; size: number } | null;
+  /** The keys of these objects; absent where the vault is not the account's own, and the pages are sent as before. */
+  dataKeys?: (ids: readonly string[]) => Promise<Map<string, string>>;
+}
 
 /**
  * Whether a page's image failed because its file could not be read on this device (it does not open with the records' key, the server says its
@@ -33,6 +58,55 @@ export function unreadable(err: unknown): boolean {
   if (typeof e?.status === 'number') return false;
   return !['TypeError', 'NetworkError', 'AbortError', 'TimeoutError', 'QuotaExceededError'].includes(e?.name ?? '');
 }
+
+/** The file a link serves for a page's file: itself where it is a JPEG of a link's size, else its link-sized JPEG. */
+const servedFile = (from: string, saved: { hash: string; size: number }) => (/\.jpe?g$/i.test(from) && saved.size <= SERVED_AS_IS_BYTES ? from : linkImagePath(from, saved.hash));
+
+/**
+ * The pages a link can serve from the vault now, by page id, from what this device knows alone (nothing is fetched, made or saved): the object of the
+ * file served for each, and its hash, which the reader checks what it opens against. A page whose served file is not in the vault yet is not here.
+ */
+function vaultPlan(files: PageFiles, images: ReadonlyArray<{ pageId: string; from: string }>): Map<string, { objectId: string; hash: string }> {
+  const plan = new Map<string, { objectId: string; hash: string }>();
+  for (const { pageId, from } of images) {
+    const saved = files.savedAs(from);
+    const served = saved && files.savedAs(servedFile(from, saved));
+    if (served) plan.set(pageId, { objectId: served.objectId, hash: served.hash });
+  }
+  return plan;
+}
+
+/**
+ * Makes what a link needs to serve its pages from the vault: what was written and not saved is saved, the link-sized JPEG of each page that lacks one is
+ * made, kept beside its file and saved, and the one made of an earlier state of the file goes. Only files the vault holds as one object; a file that
+ * cannot be read here is left to the old path, which leaves its page out.
+ */
+async function prepareVault(files: PageFiles, images: ReadonlyArray<{ pageId: string; from: string }>): Promise<void> {
+  await files.save();
+  let made = false;
+  await mapLimit([...new Set(images.map(i => i.from))], MAKING, async from => {
+    const saved = files.savedAs(from);
+    if (!saved) return;
+    const link = servedFile(from, saved);
+    if (link === from || fs.existsSync(link)) return;
+    try {
+      await files.ensure(from);
+      const { jpeg } = await uprightJpeg(from, { maxSide: SHARE_IMAGE_SIDE, maxPixels: 100_000_000 });
+      fs.writeFileSync(link, jpeg);
+      made = true;
+    } catch (err) {
+      if (!unreadable(err)) throw err;
+      return;
+    }
+    const dir = from.slice(0, from.lastIndexOf('/'));
+    const stem = link.slice(dir.length + 1, link.lastIndexOf('.link-') + '.link-'.length);
+    for (const name of fs.readdirSync(dir) as string[]) if (name.startsWith(stem) && name.endsWith('.jpg') && `${dir}/${name}` !== link) fs.rmSync(`${dir}/${name}`);
+  });
+  if (made) await files.save();
+}
+
+/** A failure of the connection itself, which no other way of sending the pages would get past: the link fails, and says so. */
+const connectionLost = (err: unknown) => ['TypeError', 'NetworkError', 'AbortError', 'TimeoutError'].includes((err as { name?: string } | null)?.name ?? '');
 
 /** A request to the server; `json` is sent as JSON. A refusal throws, with the server's words, status and code; `ok404` takes "not found" as an answer. */
 async function call(method: string, url: string, init: { headers?: Record<string, string>; body?: BodyInit; json?: unknown; ok404?: boolean } = {}): Promise<Response> {
@@ -56,7 +130,7 @@ async function endedOrDone(id: string, answer: Response): Promise<void> {
  * visitors did, and answers a browser that asks to be let in. The route files (`routes/share.ts`) call this; nothing here is sent to the
  * server unsealed except the end time and the approval setting.
  */
-export function createShareHost(deps: { store: () => Store; mail: () => boolean; profileId?: string }): ShareHost {
+export function createShareHost(deps: { store: () => Store; mail: () => boolean; profileId?: string; files?: PageFiles }): ShareHost {
   /**
    * What readers of the owner's live links had translated (SECURITY.md M-56): opened with each link's key, checked against these records (the
    * relay's receipt, for the link's pass, for this text and model), and kept in the profile's translations, so the owner never pays for it again.
@@ -97,23 +171,68 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
       // The copy is built by the store, in a store of its own, and leaves it as changes: the form in which records travel, not a database file.
       // `without`: pages whose image is left out because their file could not be read here; they go without one.
       const overview = await currentOverview(store, userId, link.overview ?? null);
-      const makeCopy = (without: ReadonlySet<string>) => store.slice({
+      // Each copy names its images afresh: a page the vault now serves is not also sealed and sent.
+      const makeCopy = (without: ReadonlySet<string>) => (names.clear(), store.slice({
         userId, documentIds, includeText: link.allow_chat, includeScans: link.include_scans,
         link: { id: link.id, label: link.label, createdAt: link.created_at, expiresAt: link.expires_at, language: link.language, allowChat: link.allow_chat, allowDownload: link.allow_download, overview, overviewTexts: overviewTexts(parseOverview(overview)) },
-        imagePathOf: (pageId, from) => { if (without.has(pageId)) return ''; const name = nameOf(pageId, from); names.set(pageId, name); return SHARE_IMAGE(name); },
+        imagePathOf: (pageId, from) => {
+          if (without.has(pageId)) return '';
+          const served = inVault.get(pageId);
+          if (served) return VAULT_IMAGE(served);
+          const name = nameOf(pageId, from);
+          names.set(pageId, name);
+          return SHARE_IMAGE(name);
+        },
         // What the owner already had translated goes with it, so a reader in that language is not kept waiting for the model again.
         finish: copy => carryTranslations(userId, documentIds, copy),
-      });
-      const result = await makeCopy(new Set());
-      const changes = result.changes;
+      }));
+      // The pages the vault serves, by page: the object, whose key and hash the copy carries (SECURITY.md S-160). First as this device knows them
+      // alone, so a copy that would be the same is found so with nothing fetched, made or saved; then, for a copy that is sent, the link-sized JPEGs
+      // that are missing are made and the keys are found, and the copy is made again naming what was found. A page not found is sealed and sent with
+      // the link as before; and so is every page when the vault cannot be asked for a reason other than the connection (a save it refuses, say).
+      const inVault = new Map<string, string>();
+      const objectKeys = new Map<string, { k: string; h: string }>();
+      const vaultFiles = deps.files?.dataKeys ? deps.files : undefined;
+      const digestOf = (made: typeof result) => {
+        const canonical = made.changes.map(c => JSON.stringify([c.t, c.k, c.r])).sort().join('\n') + '\n' + made.images.map(i => `${i.pageId}:${fs.statSync(i.from).size}`).sort().join(',') + `\n${link.label}|${link.expires_at}|${link.language}|${link.allow_chat}|${link.include_scans}|${link.require_approval}`;
+        return s.to_base64(s.crypto_generichash(24, new TextEncoder().encode(canonical), keyBytes), s.base64_variants.URLSAFE_NO_PADDING);
+      };
+      let result = await makeCopy(new Set());
+      if (vaultFiles && result.images.length > 0) {
+        for (const [pageId, { objectId }] of vaultPlan(vaultFiles, result.images)) inVault.set(pageId, objectId);
+        if (inVault.size > 0) result = await makeCopy(new Set());
+      }
       // A keyed hash of what the copy holds (without the clocks, which differ every time it is made), so that a copy that would be the
       // same is not sent again. The key makes it useless to anyone who sees it beside the sealed copy.
-      const canonical = changes.map(c => JSON.stringify([c.t, c.k, c.r])).sort().join('\n') + '\n' + result.images.map(i => `${i.pageId}:${fs.statSync(i.from).size}`).sort().join(',') + `\n${link.label}|${link.expires_at}|${link.language}|${link.allow_chat}|${link.include_scans}|${link.require_approval}`;
-      digest = s.to_base64(s.crypto_generichash(24, new TextEncoder().encode(canonical), keyBytes), s.base64_variants.URLSAFE_NO_PADDING);
+      digest = digestOf(result);
       if (unlessUnchanged && !newKey && have && (await store.shareLinks.copyDigest(userId, link.id)) === digest) return { key, published: false, digest };
+      if (vaultFiles && result.images.length > 0) {
+        inVault.clear();
+        try {
+          await prepareVault(vaultFiles, result.images);
+          const plan = vaultPlan(vaultFiles, result.images);
+          const keys = await vaultFiles.dataKeys!([...new Set([...plan.values()].map(p => p.objectId))]);
+          for (const [pageId, { objectId, hash }] of plan) {
+            const k = keys.get(objectId);
+            if (!k) continue;
+            inVault.set(pageId, objectId);
+            objectKeys.set(objectId, { k, h: hash });
+          }
+        } catch (err) {
+          if (connectionLost(err)) throw err;
+          console.warn('the pages of a link are sealed and sent with it: the vault could not serve them', (err as Error)?.name, (err as Error)?.message);
+          inVault.clear();
+          objectKeys.clear();
+        }
+        result = await makeCopy(new Set());
+        digest = digestOf(result);
+      }
+      const changes = result.changes;
 
       const at = `/api/shared/${encodeURIComponent(link.id)}`;
-      const sealRecords = (copy: typeof changes) => sealPart(key, link.id, 'records', new TextEncoder().encode(JSON.stringify({ v: 1, owner: userId, changes: copy })));
+      // `keys`: the data key of each vault object the copy names, and of no other, with the hash of what it holds, which its reader checks.
+      const keys = Object.fromEntries(objectKeys);
+      const sealRecords = (copy: typeof changes) => sealPart(key, link.id, 'records', new TextEncoder().encode(JSON.stringify({ v: 1, owner: userId, changes: copy, ...(objectKeys.size > 0 ? { keys } : {}) })));
       let sealed = await sealRecords(changes);
       const passCheck = await sharePassCheck(key, link.id);
       // Whether the server may have the copy: it was sent, and not refused.
@@ -130,7 +249,11 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
       const known = held.status === 404 ? null : new Set(((await held.json()) as { names: string[] }).names);
       // A link that follows the records is only ever sent again: one the server does not hold was never published from here, whoever wrote it into them (S-105).
       if (unlessUnchanged && !known) return { key, published: false, digest };
-      const wanted = [...new Map(result.images.map(i => [names.get(i.pageId)!, i.from])).entries()];
+      const wanted = [...new Map(result.images.filter(i => names.has(i.pageId)).map(i => [names.get(i.pageId)!, i.from])).entries()];
+      // Which vault objects the link may serve: added before the copy that names them is sent, and set to exactly these after, so a reader never has a
+      // copy that names an object the link does not serve, and an object the copy no longer names is served no more.
+      const objectIds = [...objectKeys.keys()];
+      const serveObjects = (add: boolean) => call('PUT', `${at}/objects`, { json: { ids: objectIds, ...(add ? { add: true } : {}) } });
       // A page whose image cannot be read here (its file does not open, is damaged, or is not a picture) is left out, and the rest of the link
       // is made: one damaged file must not stop every link. A refusal of the server or a lost connection still stops it, as the publish failed.
       const leftOut = new Set<string>();
@@ -139,6 +262,9 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
       const sendImages = () => mapLimit(wanted.filter(([name]) => !known?.has(name)), SENDING, async ([name, from]) => {
         let jpeg: Buffer;
         try {
+          // Fetched before it is read: a read of a file not here yet would wait on the network synchronously, holding up the core, and a connection
+          // lost meanwhile would fail it in a way a browser does not report as one.
+          await deps.files?.ensure(from);
           ({ jpeg } = await uprightJpeg(from, { maxSide: SHARE_IMAGE_SIDE, maxPixels: 100_000_000 }));
         } catch (err) {
           if (!unreadable(err)) throw err;
@@ -155,13 +281,16 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
         if (known) {
           // A link that is open somewhere: the new images first, then the records that name them, then the images nothing names any more, so a
           // reader never has a copy that names an image the server does not have.
+          if (objectIds.length > 0) await serveObjects(true);
           await sendImages();
           await withoutLeftOut();
           await sendRecords();
+          await serveObjects(false);
           await call('POST', `${at}/blobs/keep`, { json: { names: wanted.map(([name]) => name).filter(name => !unreadableNames.has(name)) } });
         } else {
           // A new link has no address yet: the server takes images only for a copy it holds. A copy that names an image left out is replaced at once.
           await sendRecords();
+          if (objectIds.length > 0) await serveObjects(false);
           await sendImages();
           if (leftOut.size > 0) { await withoutLeftOut(); await sendRecords(); }
         }

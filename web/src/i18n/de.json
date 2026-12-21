@@ -3867,5 +3867,7 @@
  "Some pages go without their picture, as the note above says. Go back to {app} to give the clinic the link.": "Einige Seiten gehen ohne ihr Bild mit, wie der Hinweis oben sagt. Kehren Sie zu {app} zurück, um der Praxis den Link zu geben.",
  "To put the pictures back, upload that document again.|To put the pictures back, upload those documents again.": "Um die Bilder wiederherzustellen, laden Sie dieses Dokument erneut hoch.|Um die Bilder wiederherzustellen, laden Sie diese Dokumente erneut hoch.",
  "The link was not made: something in these records could not be prepared, so trying again may not help. Write to support and say what failed.": "Der Link wurde nicht erstellt: Etwas in diesen Unterlagen konnte nicht vorbereitet werden, daher hilft ein neuer Versuch vielleicht nicht. Schreiben Sie dem Support, was fehlgeschlagen ist.",
- "What failed:": "Was fehlgeschlagen ist:"
+ "What failed:": "Was fehlgeschlagen ist:",
+ "Preparing the link…": "Der Link wird vorbereitet…",
+ "Its pages are sealed on this device before they are sent. Keep this page open, and the screen on, until it is ready.": "Seine Seiten werden auf diesem Gerät verschlüsselt, bevor sie gesendet werden. Lassen Sie diese Seite geöffnet und den Bildschirm an, bis er fertig ist."
 }

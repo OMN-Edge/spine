@@ -116,6 +116,10 @@ export function sharedRepository(q: Query, begin: Begin): SharedRepository {
         if (ids.length > 0) for (const [table, key] of BUNDLE_TABLES) await run(`UPDATE ${table} SET user_id = $1 WHERE ${key} = ANY($2)`, [to, ids]);
       });
     },
+    async liveIds(userId, now) {
+      return (await many<{ id: string }>(q, "SELECT id FROM shared_bundles WHERE user_id = $1 AND kind = 'share' AND revoked_at IS NULL AND expires_at > $2", [owner(userId), now])).map(r => r.id);
+    },
+
     async usage(userId, now) {
       const row = (await one<{ bundles: number; bytes: number }>(q, "SELECT COUNT(*) AS bundles, COALESCE(SUM(size + blob_bytes), 0) AS bytes FROM shared_bundles WHERE user_id = $1 AND kind = 'share' AND revoked_at IS NULL AND expires_at > $2", [owner(userId), now]))!;
       return { bundles: Number(row.bundles), bytes: Number(row.bytes) };

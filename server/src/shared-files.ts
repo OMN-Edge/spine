@@ -43,6 +43,36 @@ export const removeBlobs = async (id: string): Promise<void> => {
   for (const key of await objects().list(keyOf(id, 'blob-'))) await objects().remove(key);
 };
 
+/**
+ * The vault objects a link may serve its reader (SECURITY.md S-160): the page images the owner's device named for it, which the link's copy carries the
+ * keys of, each with the SHA-256 of its sealed bytes as the vault kept it when it was listed, so an object written again under its id is not served in
+ * its place. Kept beside the copy, as a list, and gone with it; nothing else of the vault is reachable through a link.
+ */
+export interface ListedObject { id: string; digest: string }
+export const writeObjectList = (id: string, listed: readonly ListedObject[]): Promise<void> => objects().put(keyOf(id, 'objects'), Buffer.from(JSON.stringify(listed)));
+export const readObjectList = async (id: string): Promise<ListedObject[]> => {
+  const bytes = await objects().get(keyOf(id, 'objects'));
+  if (!bytes) return [];
+  const listed = JSON.parse(bytes.toString('utf8')) as unknown;
+  return Array.isArray(listed) ? listed.filter((o): o is ListedObject => typeof o?.id === 'string' && typeof o?.digest === 'string') : [];
+};
+
+/**
+ * A listed object's sealed bytes kept with the link when the owner's device removes it from the vault (a page turned, read again or deleted): the link
+ * has what it had until its copy is sent again, and a link that is not sent again (S-88) keeps it. Removed when a new list no longer names it.
+ */
+const keptObjectKey = (id: string, objectId: string): string => {
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(objectId)) throw new Error('invalid object id');
+  return keyOf(id, `obj-${objectId}`);
+};
+export const keepObjectCopy = (id: string, objectId: string, bytes: Buffer): Promise<void> => objects().put(keptObjectKey(id, objectId), bytes);
+export const streamKeptObject = (id: string, objectId: string, range?: ByteRange) => objects().stream(keptObjectKey(id, objectId), range);
+export const keptObjectIds = async (id: string): Promise<string[]> => {
+  const prefix = keyOf(id, 'obj-');
+  return (await objects().list(prefix)).map(key => key.slice(prefix.length));
+};
+export const removeKeptObject = (id: string, objectId: string): Promise<void> => objects().remove(keptObjectKey(id, objectId));
+
 export const removeShare = (id: string): Promise<void> => {
   if (!SHARE_ID.test(id)) throw new Error('invalid share id');
   return objects().removeAll(`shares/${id}/`);

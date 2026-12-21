@@ -148,6 +148,8 @@ describe('P1 — deny by default', () => {
     'GET /api/shared/:id/bundle',
     'GET /api/shared/:id/config',
     'GET /api/shared/:id/blob/:n',
+    // A page the vault holds, served to a link's reader only if the link lists it and with what its key makes (S-160, shared.test.ts).
+    'GET /api/shared/:id/object/:o',
     'POST /api/shared/:id/access-request',
     'GET /api/shared/:id/access-request/:rid',
     'POST /api/shared/:id/opened',
