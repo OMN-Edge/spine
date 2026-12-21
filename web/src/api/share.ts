@@ -2,16 +2,17 @@
 import type { ShareScope } from 'spine-core/share-scope';
 import { path, req, readReplyStream } from './http';
 import { tellLeftOut, type LeftOut } from './left-out';
+import { whileMakingLink } from './making-link';
 import type { TrendName, TrendSeries, SharedConnections, ChatSource, ChatStreamHandlers, ShareLink, ShareRequest, ShareLinkDetail, ShareLinkChange, TranslatedDocument, SharedListDocument, SharedDocument } from './types';
 
 export const shareApi = {
   share: {
     list: () => req<ShareLink[]>('/api/share-links'),
     create: (body: { label?: string; scope: ShareScope; scope_value?: unknown; expires_days?: number; expires_hours?: number; include_scans?: boolean; language?: string | null; require_approval?: boolean; allow_chat?: boolean; allow_download?: boolean; overview?: import('spine-core/share-overview').ShareOverview | null; opens_at?: string; expires_at?: string }) =>
-      req<{ id: string; url: string; expires_at: string; approval_mail: boolean | null; left_out?: LeftOut[] }>('/api/share-links', {
+      whileMakingLink(() => req<{ id: string; url: string; expires_at: string; approval_mail: boolean | null; left_out?: LeftOut[] }>('/api/share-links', {
         method: 'POST',
         body: JSON.stringify(body),
-      }).then(made => { if (made.left_out?.length) tellLeftOut(made.left_out); return made; }),
+      })).then(made => { if (made.left_out?.length) tellLeftOut(made.left_out); return made; }),
     /** The documents a scope picks, as a link of that scope would share them, with nothing made (the file export takes exactly these). */
     scopeDocuments: (scope: ShareScope, scopeValue: unknown) => req<Array<{ id: string; title: string | null; doc_date: string | null; provider: string | null; doc_type: string | null; ai_summary: string | null; language: string | null; page_start: number; page_end: number }>>('/api/share-links/scope-documents', { method: 'POST', body: JSON.stringify({ scope, scope_value: scopeValue }) }),
     revoke: (id: string) => req(path`/api/share-links/${id}`, { method: 'DELETE' }),
@@ -21,7 +22,7 @@ export const shareApi = {
     /** A live link's address, made again on the device from the key it keeps, with whose records and the note, for its paper. */
     address: (id: string) => req<{ url: string; by: string | null; note: string | null }>(path`/api/share-links/${id}/address`),
     change: (id: string, change: ShareLinkChange) =>
-      req<{ ok: true; left_out?: LeftOut[] }>(path`/api/share-links/${id}`, { method: 'PATCH', body: JSON.stringify(change) }).then(done => { if (done.left_out?.length) tellLeftOut(done.left_out); return done; }),
+      whileMakingLink(() => req<{ ok: true; left_out?: LeftOut[] }>(path`/api/share-links/${id}`, { method: 'PATCH', body: JSON.stringify(change) })).then(done => { if (done.left_out?.length) tellLeftOut(done.left_out); return done; }),
     requests: () => req<ShareRequest[]>('/api/share-requests'),
     request: (id: string) => req<ShareRequest>(path`/api/share-requests/${id}`),
     decide: (id: string, decision: 'approve' | 'deny') =>
