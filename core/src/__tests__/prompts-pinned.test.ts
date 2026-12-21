@@ -87,7 +87,7 @@ const PINNED: Record<string, string> = {
   agent: 'ad93b2d4ae637a36',
   chat: 'e3f302047e29c9da',
   continuation: '2ac8573faccfd2e7',
-  extraction: '09755cce78c84785',
+  extraction: '564fc6df72f11544',
   grouping: 'ea887aece6ba44e8',
   help: 'f0e3135a724bb948',
   linking: '7a5daf962df6b26f',
