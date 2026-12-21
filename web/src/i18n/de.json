@@ -2723,8 +2723,8 @@
  "What the patient wrote is shown in a machine translation. “Show original” shows their own words.": "Was die Patientin oder der Patient geschrieben hat, wird in maschineller Übersetzung angezeigt. „Original anzeigen“ zeigt die eigenen Worte.",
  "Being translated into {language}, {done} of {n}. You can send it now: the rest appears as it is translated.": "Wird übersetzt ({language}), {done} von {n}. Sie können den Link schon jetzt senden: Der Rest erscheint, sobald er übersetzt ist.",
  "Ready, except {n} document that could not be translated; its reader will see the original.|Ready, except {n} documents that could not be translated; their reader will see the originals.": "Bereit, bis auf {n} Dokument, das nicht übersetzt werden konnte; wer es liest, sieht das Original.|Bereit, bis auf {n} Dokumente, die nicht übersetzt werden konnten; wer sie liest, sieht die Originale.",
- "+{n} more: scan the code on the front": "+{n} weitere: Code auf der Vorderseite scannen",
- "+{n} more: scan the code": "+{n} weitere: Code scannen",
+ "{n} more line: scan the code on the front|{n} more lines: scan the code on the front": "{n} weitere Zeile: Code auf der Vorderseite scannen|{n} weitere Zeilen: Code auf der Vorderseite scannen",
+ "{n} more line: scan the code|{n} more lines: scan the code": "{n} weitere Zeile: Code scannen|{n} weitere Zeilen: Code scannen",
  "Blood": "Blutgruppe",
  "Contact": "Kontakt",
  "Continued from the front": "Fortsetzung der Vorderseite",
@@ -2739,7 +2739,7 @@
  "To keep a copy, ask {name} for the files.": "Für eine Kopie bitten Sie {name} um die Dateien.",
  "To keep a copy, ask the person who shared this for the files.": "Für eine Kopie bitten Sie die Person, die dies geteilt hat, um die Dateien.",
  "On the back: {language}": "Auf der Rückseite: {language}",
- "+{n} more: scan the code on the back": "+{n} weitere: Code auf der Rückseite scannen",
+ "{n} more line: scan the code on the back|{n} more lines: scan the code on the back": "{n} weitere Zeile: Code auf der Rückseite scannen|{n} weitere Zeilen: Code auf der Rückseite scannen",
  "Add a translated summary of each document in another language, in {language}": "Eine übersetzte Zusammenfassung jedes Dokuments in einer anderen Sprache hinzufügen, auf {language}",
  "could not be told": "nicht erkennbar",
  "country could not be told": "Land nicht erkennbar",
@@ -3864,5 +3864,7 @@
  "The link was given to {clinic}": "Der Link wurde an {clinic} gegeben",
  "Some pages went without their picture, as the note above says. The clinic can open the rest.": "Einige Seiten gingen ohne ihr Bild mit, wie der Hinweis oben sagt. Die Praxis kann den Rest öffnen.",
  "The link was not made: something in these records could not be prepared, so trying again may not help. Write to support and say what failed: {reason}": "Der Link wurde nicht erstellt: Etwas in diesen Unterlagen konnte nicht vorbereitet werden, daher hilft ein neuer Versuch vielleicht nicht. Schreiben Sie dem Support, was fehlgeschlagen ist: {reason}",
- "no reason was given": "es wurde kein Grund genannt"
+ "no reason was given": "es wurde kein Grund genannt",
+ "Language of the card": "Sprache der Karte",
+ "The language you write the card in: its printed front and its headings are in it. For a paramedic who reads another, add a second language below.": "Die Sprache, in der Sie die Karte schreiben: Ihre gedruckte Vorderseite und ihre Überschriften sind in dieser Sprache. Für Rettungskräfte, die eine andere lesen, fügen Sie unten eine zweite Sprache hinzu."
 }

@@ -10,6 +10,7 @@
 
 ### For people who use Spine
 
+- The printed emergency card is one language on each side. Its front mixed two: the headings Allergies, Medicines and Conditions came from the language the card was written in (English, for a card that had never kept one) and its other words from the screens' (Romanian, say). Every word of the front is now the card's language, chosen on the card's page ("Language of the card", one of the four the screens are written in, starting from your account's) and kept with the card; a card saved before has your account's until you save it, and a second language can no longer be the same as the first. The line that counts what did not fit says "3 more lines: scan the code" instead of "+3 more".
 - A link is made even when a page's picture cannot be read on this device (its file is damaged, or does not open): the page goes without its picture, and Spine says which document and pages, to upload again. One damaged file used to stop every link, with a message that blamed the connection.
 - When a link for a clinic's app is not made for a reason other than the connection, the page says what failed instead of asking to check the connection.
 

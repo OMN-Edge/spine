@@ -7,7 +7,7 @@ import { saveBlob } from '../save-blob';
 import { paperFonts } from '../pdf-style';
 import CardQr from './CardQr';
 import { LogoMark } from './Logo';
-import { useI18n } from '../i18n';
+import { useI18n, wordsIn, type LanguageCode } from '../i18n';
 import { useFormat } from '../format';
 import { languageName } from '../i18n/useTranslation';
 import { DETAIL_LABELS } from '../detailLabels';
@@ -44,10 +44,15 @@ const MAX_STEPS = 200;
  * Made from the card others read, so a detail that is off is not on the paper.
  */
 export default function PrintCard({ card, qr, onFit }: { card: CardContent; qr: { text: string; online: boolean }; onFit?: (left: LeftOut[]) => void }) {
-  const { t } = useI18n();
+  const { lang } = useI18n();
   const format = useFormat();
-  const labels = CARD_LABELS[isSupportedLanguage(card.language) ? card.language : 'en'];
+  // Each side is one language, every word on it (T-52): the front in the card's own language where it has one, else the page's (a card saved
+  // before it kept its language has none); the back of a card in two languages in the second. Not the screens' language beside the card's.
+  const frontLanguage: LanguageCode = isSupportedLanguage(card.language) ? card.language : lang;
   const second = card.second;
+  const { t, tn } = useMemo(() => wordsIn(frontLanguage), [frontLanguage]);
+  const backWords = useMemo(() => (second ? wordsIn(second.language) : { t, tn }), [second, t, tn]);
+  const labels = CARD_LABELS[frontLanguage];
   const [firstRows, secondRows] = useMemo((): [CardRow[], CardRow[]] => [
     [
       { kind: 'allergies', items: card.allergies }, { kind: 'medicines', items: card.medications }, { kind: 'conditions', items: card.conditions },
@@ -89,8 +94,12 @@ export default function PrintCard({ card, qr, onFit }: { card: CardContent; qr: 
   ));
   const two = twoLanguages(plan) && !!second;
   // What a face left out is counted on it, and says where the code is.
-  const moreFront = plan.omitted.front > 0 ? (qr.online ? t('+{n} more: scan the code', { n: plan.omitted.front }) : t('+{n} more: scan the code on the back', { n: plan.omitted.front })) : '';
-  const moreBack = plan.omitted.back > 0 ? (qr.online ? t('+{n} more: scan the code on the front', { n: plan.omitted.back }) : t('+{n} more: scan the code', { n: plan.omitted.back })) : '';
+  const moreFront = plan.omitted.front > 0 ? (qr.online ? tn(plan.omitted.front, '{n} more line: scan the code', '{n} more lines: scan the code') : tn(plan.omitted.front, '{n} more line: scan the code on the back', '{n} more lines: scan the code on the back')) : '';
+  // The back's count is in the back's language: the second where the card has two.
+  const backSide = two ? backWords : { t, tn };
+  // Called through `t` and `tn` by name, as every screen string is, so the translations' checks find them.
+  const moreBack = (({ tn }: typeof backSide) => (plan.omitted.back > 0 ? (qr.online ? tn(plan.omitted.back, '{n} more line: scan the code on the front', '{n} more lines: scan the code on the front') : tn(plan.omitted.back, '{n} more line: scan the code', '{n} more lines: scan the code')) : ''))(backSide);
+  const sayBack = (({ t }: typeof backSide) => t('This code holds the card. Anyone who sees it can read it.'))(backSide);
   const code = (mm: number) => (
     <div className="card-side" style={{ width: `${mm}mm` }}>
       <p className="card-full">{t('Full card')}</p>
@@ -102,7 +111,7 @@ export default function PrintCard({ card, qr, onFit }: { card: CardContent; qr: 
   return (
     <div className="print-card" aria-hidden="true">
       <div className="card-strip">
-        <div ref={front} className={`card-face card-front${plan.small.front ? ' small' : ''}`} lang={card.language || undefined}>
+        <div ref={front} className={`card-face card-front${plan.small.front ? ' small' : ''}`} lang={frontLanguage}>
           {qr.online && code(20)}
           <p className="card-head">{t('Emergency card')}</p>
           {card.name && <p className="card-name">{card.name}</p>}
@@ -113,8 +122,8 @@ export default function PrintCard({ card, qr, onFit }: { card: CardContent; qr: 
           {moreFront && <p className="card-more">{moreFront}</p>}
           {/* A card in two languages is one a side: the front says which is on the back; a card in one says that it continues there. */}
           <div ref={foot} className="card-foot">
-            {two ? <p className="card-turn" dir={cardDirection(card.language)}>{turn(t('On the back: {language}', { language: ownName(second.language) }))}</p>
-              : plan.moved.length > 0 && <p className="card-turn" dir={cardDirection(card.language)}>{turn(t('Continues on the back'))}</p>}
+            {two ? <p className="card-turn" dir={cardDirection(frontLanguage)}>{turn(t('On the back: {language}', { language: ownName(second.language) }))}</p>
+              : plan.moved.length > 0 && <p className="card-turn" dir={cardDirection(frontLanguage)}>{turn(t('Continues on the back'))}</p>}
             <p className="card-brand front-brand">{card.checked_on && <span className="card-checked">{t('Checked {date}', { date: format.date(card.checked_on) })}</span>}<LogoMark className="card-mark" /><span>Spine</span></p>
           </div>
         </div>
@@ -128,14 +137,14 @@ export default function PrintCard({ card, qr, onFit }: { card: CardContent; qr: 
               </div>
             )}
             {!two && plan.moved.length > 0 && (
-              <div lang={card.language || undefined} className="card-part-rows">
+              <div lang={frontLanguage} className="card-part-rows">
                 <p className="card-part">{t('Continued from the front')}</p>
                 {rows(plan.moved, labels)}
               </div>
             )}
           </dl>
           {moreBack && <p className="card-more">{moreBack}</p>}
-          {!qr.online && <p className="card-say">{t('This code holds the card. Anyone who sees it can read it.')}</p>}
+          {!qr.online && <p className="card-say">{sayBack}</p>}
         </div>
       </div>
     </div>
@@ -156,7 +165,7 @@ export function CardFitNotice({ left, card, online }: { left: LeftOut[]; card: P
     if (n === 0) return [];
     const what = rows.map(x => `${names[x.kind]} (${x.n})`).join(', ');
     if (!two) return [tn(n, 'The printed card leaves out {n} line: {what}.', 'The printed card leaves out {n} lines: {what}.', { what })];
-    const language = languageName(side === 'first' ? card.language || 'en' : card.second!.language, lang);
+    const language = languageName(side === 'first' ? (isSupportedLanguage(card.language) ? card.language : lang) : card.second!.language, lang);
     return [tn(n, 'The printed card leaves out {n} line on its side in {language}: {what}.', 'The printed card leaves out {n} lines on its side in {language}: {what}.', { what, language })];
   });
   const then = two ? t('A card in one language has room for more, on its back.') : online ? t('Whoever scans the code on it reads all of it.') : '';

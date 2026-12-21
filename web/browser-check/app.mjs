@@ -1998,7 +1998,8 @@ try {
     // A second language: asking for the card's words in it fills the boxes at once, for the person to correct, and nothing is kept until they save (the stand-in model gives each word back as T[word]).
     const allergyBox = second => p.evaluateHandle(two => [...document.querySelectorAll('label')].find(l => /^Allergies/.test(l.innerText.trim()) && l.innerText.includes(', in ') === two)?.querySelector('textarea') ?? null, second);
     await (await el(p, two => [...document.querySelectorAll('label')].find(l => /^Allergies/.test(l.innerText.trim()) && l.innerText.includes(', in ') === two)?.querySelector('textarea'), false)).type('penicilină');
-    await choose('Second language', 'English');
+    // Another language than the card's own (English, the page's): a card's second language is never its first.
+    await choose('Second language', 'Română (Romanian)');
     await click('Translate the card');
     let translated = '';
     for (let t = 0; t < 20000 && !translated; t += 250) { translated = await p.evaluate(el => el?.value ?? '', await allergyBox(true)); if (!translated) await wait(250); }

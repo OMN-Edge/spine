@@ -35,6 +35,23 @@ describe('the printed card', () => {
     expect(draw(card).split('card-face card-back')[0]).toContain('card-side');
   });
 
+  it('writes the whole front in the card’s own language, whatever the screens are in, and in the page’s where the card has none (T-52)', () => {
+    // The screens here are in English; the card was written in Romanian.
+    const ro = text(draw({ ...card, language: 'ro', second: null, allergies: ['Penicilină'] }));
+    for (const word of ['Card de urgență', 'Cardul complet', 'Data nașterii', 'Alergii', 'Medicamente']) expect(ro).toContain(word);
+    for (const word of ['Emergency card', 'Full card', 'Born', 'Allergies', 'Medicines']) expect(ro).not.toContain(word);
+    // A card saved before it kept its language: every word in the page's language, none in another.
+    const none = text(draw({ ...card, language: '', second: null }));
+    for (const word of ['Emergency card', 'Full card', 'Born', 'Allergies', 'Medicines', 'Contact']) expect(none).toContain(word);
+    expect(none).not.toContain('Alergii');
+  });
+
+  it('writes a card in German all in German on its printed front, whatever the screens are in', () => {
+    const de = text(draw({ ...card, language: 'de', second: null, allergies: ['Penicillin'] }));
+    for (const word of ['Notfallkarte', 'Allergien']) expect(de).toContain(word);
+    for (const word of ['Emergency card', 'Allergies', 'Card de urgență']) expect(de).not.toContain(word);
+  });
+
   it('says nothing of the back when the back has nothing, and puts the code that holds the card on the back when the card is not online', () => {
     const one = { ...card, second: null };
     expect(text(draw(one))).not.toContain('Continues on the back');
