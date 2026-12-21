@@ -4,8 +4,8 @@ import { api, type AppForConsent, type AppScope, type PublicPractice } from '../
 import { device } from '../core/client';
 import { vaultState } from '../crypto/vault-state';
 import { newInbox, pinAppKey } from '../crypto/inbox';
-import { sealForApp, type AppPayload } from '../crypto/apps';
-import { errorTo, refusalTo, requestOf } from '../app-requests';
+import { sealForApp, sealMemberKeys, type AppPayload } from '../crypto/apps';
+import { errorTo, refusalTo, requestOf, withMemberKeys } from '../app-requests';
 import { copyKeyParts, copyKeyPublic, NotPinned, unlockable, unlockRedirect } from '../copy-key';
 import { appKeyState, pageKeySigned, rememberAppKey, sealAppPin } from '../crypto/app-pin';
 import { rememberable, rememberedRedirect } from '../remembered';
@@ -51,6 +51,8 @@ export default function ConnectApp() {
   const [keyChanged, setKeyChanged] = useState(false);
   // The key the notice was shown for: Allow goes on for it, and asks again for any other.
   const changeShownFor = useRef<string | null>(null);
+  // A clinic sign-in whose page sent a key: whether this account may keep the person's clinic keys (a second step at sign-in), asked when the window opens.
+  const [memberKeys, setMemberKeys] = useState<{ second_step: boolean } | null>(null);
 
   useEffect(() => {
     if (!request || !app || going !== 'trying' || askedRemembered.current || !(unlockable(request) || request.prompt === 'unlock')) return;
@@ -100,6 +102,11 @@ export default function ConnectApp() {
     }).catch(() => undefined);
     return () => { live = false; };
   }, [app, going]);
+
+  useEffect(() => {
+    if (!app || !request?.member_page_key) return;
+    void api.apps.memberKeys(app.id).then(r => setMemberKeys({ second_step: r.second_step })).catch(() => setMemberKeys(null));
+  }, [app, request]);
 
   useEffect(() => {
     if (!request) return;
@@ -193,13 +200,23 @@ export default function ConnectApp() {
         payload.copy_key = parts.copy_key;
         page = { page_sealed: parts.page_sealed };
       }
+      // A clinic sign-in whose page sent a key: the person's keys for the app's clinics that they keep in their account, made here from the account's key and each
+      // label, with a new one when the page asked for it (a clinic it sets up or joins), sealed to the page. Only with a second step at sign-in; without one, none.
+      // They go to the page in the fragment of the address it gets back, which no request carries: never through Spine's server, which could otherwise keep them.
+      let memberSealed: string | null = null;
+      if (request.member_page_key && scope.includes('clinic') && (await api.apps.memberKeys(app.id)).second_step) {
+        const slots = [...(await api.apps.openMemberKeys(app.id)).slots, ...(request.member_key ? [request.member_key] : [])];
+        if (slots.length > 0) memberSealed = await sealMemberKeys(unlocked, app.id, slots, request.member_page_key);
+      }
       const sealed = await sealForApp(unlocked, app, payload);
       const { redirect } = await api.apps.consent({
         client_id: request.client_id, version: app.version, redirect_uri: request.redirect_uri, scope, state: request.state, nonce: request.nonce, code_challenge: request.code_challenge, code_challenge_method: 'S256',
         sealed, ...(inbox ? { inbox } : {}), ...(doctor && withDoctor ? { practice: request.doctor! } : {}), ...(page ?? {}), copy_key_version: version, app_pin: await sealAppPin(unlocked, app),
       });
       rememberAppKey(unlocked, app);
-      window.location.assign(redirect);
+      // Only to the address the app's request named: the keys go nowhere else, whatever the answer says.
+      const sameBack = (() => { try { const u = new URL(redirect); u.hash = ''; u.search = ''; return u.toString() === new URL(request.redirect_uri).toString(); } catch { return false; } })();
+      window.location.assign(memberSealed && sameBack ? withMemberKeys(redirect, memberSealed) : redirect);
     } catch (err) {
       // The app changed after this page showed it (its name, its addresses or its keys): it is shown again as it is now, and nothing was allowed.
       // Or the key for the copies moved on while the page was open (the person ended and approved the app again elsewhere): the same, look again and nothing was allowed.
@@ -231,6 +248,8 @@ export default function ConnectApp() {
       </ul>
       {(ticked.has('visits') || ticked.has('links')) && who && <p className="mt-3 text-sm text-gray-700">{t('Visits go into the records open now: {name}. To choose another person, open their records first.', { name: who })}</p>}
       <p className="mt-3 text-sm text-gray-600">{t('You can end this at any time from Account. What {app} has already received, it keeps.', { app: app.name })}</p>
+      {request.member_key && memberKeys?.second_step && <div className="mt-3"><Notice kind="notice">{t('Your key for this clinic will be kept in your Spine account, so any device you sign in on opens the clinic. Anyone who gets into your account could too: keep your password and your second step to yourself.')}</Notice></div>}
+      {request.member_page_key && memberKeys && !memberKeys.second_step && <div className="mt-3"><Notice kind="notice">{t('To keep your clinic keys in your Spine account, turn on a second step at sign-in under Account first. Until then {app} keeps them on this device.', { app: app.name })}</Notice></div>}
       {keyChanged && <div className="mt-3"><Notice kind="notice">{t('{app} has changed its keys since you allowed it. If you did not expect that, ask the clinic before you allow it again.', { app: app.name })}</Notice></div>}
       <DrainNote drained={drained} app={app.name} />
       {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}

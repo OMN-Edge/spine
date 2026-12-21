@@ -3869,5 +3869,11 @@
  "The link was not made: something in these records could not be prepared, so trying again may not help. Write to support and say what failed.": "Le lien n’a pas été créé : quelque chose dans ces dossiers n’a pas pu être préparé, et réessayer risque de ne rien changer. Écrivez au support en indiquant ce qui a échoué.",
  "What failed:": "Ce qui a échoué :",
  "Preparing the link…": "Préparation du lien…",
- "Its pages are sealed on this device before they are sent. Keep this page open, and the screen on, until it is ready.": "Ses pages sont chiffrées sur cet appareil avant d’être envoyées. Gardez cette page ouverte, et l’écran allumé, jusqu’à ce qu’il soit prêt."
+ "Its pages are sealed on this device before they are sent. Keep this page open, and the screen on, until it is ready.": "Ses pages sont chiffrées sur cet appareil avant d’être envoyées. Gardez cette page ouverte, et l’écran allumé, jusqu’à ce qu’il soit prêt.",
+ "A new recovery key for a clinic": "Une nouvelle clé de récupération pour une clinique",
+ "{by} made a new recovery key for {clinic}": "{by} a créé une nouvelle clé de récupération pour {clinic}",
+ "Your key for this clinic will be kept in your Spine account, so any device you sign in on opens the clinic. Anyone who gets into your account could too: keep your password and your second step to yourself.": "Votre clé pour cette clinique sera gardée dans votre compte Spine : tout appareil sur lequel vous vous connectez ouvrira la clinique. Quiconque entrerait dans votre compte le pourrait aussi : gardez votre mot de passe et votre deuxième étape pour vous.",
+ "To keep your clinic keys in your Spine account, turn on a second step at sign-in under Account first. Until then {app} keeps them on this device.": "Pour garder vos clés de clinique dans votre compte Spine, activez d’abord une deuxième étape de connexion dans Compte. D’ici là, {app} les garde sur cet appareil.",
+ "A clinic member’s key changed": "La clé d’un membre de la clinique a changé",
+ "The key {by} uses for {clinic} was changed": "La clé que {by} utilise pour {clinic} a été changée"
 }

@@ -195,6 +195,28 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     return reply.header('Cache-Control', 'no-store').send({ version: copyKeyVersionNow(grant), pin: grant?.app_pin ?? null });
   });
 
+  // Whether this person may keep clinic keys in their account (a second step at sign-in), for the window to say so (docs/clinic-backbone.md, step 11).
+  app.get<{ Params: { id: string } }>('/api/oauth/apps/:id/member-keys', { preHandler: [requireAuth], config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const a = APP_ID.test(req.params.id) ? await store().apps.byId(req.params.id) : null;
+    if (!a || (a.state !== 'open' && a.state !== 'review')) return reply.status(404).send({ error: 'no such app' });
+    const who = await store().users.findById(req.userId);
+    return reply.header('Cache-Control', 'no-store').send({ second_step: !!who && !!(await secondFactorMethod(who)) });
+  });
+
+  // The labels of the keys this person keeps in their account for the app's clinics, as the device is about to make the keys and seal them to a clinic sign-in's
+  // page (docs/clinic-backbone.md, step 11): each clinic's log says the key was opened on a device. Only for an account with a second step at sign-in; the labels
+  // say nothing without the account's own key, and the sealed keys go from the device to the app's page in the address's fragment, never through this server.
+  app.post<{ Params: { id: string } }>('/api/oauth/apps/:id/member-keys/open', { preHandler: [requireAuth], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const a = APP_ID.test(req.params.id) ? await store().apps.byId(req.params.id) : null;
+    if (!a || (a.state !== 'open' && a.state !== 'review')) return reply.status(404).send({ error: 'no such app' });
+    const who = await store().users.findById(req.userId);
+    if (!who || !(await secondFactorMethod(who))) return reply.status(403).send({ error: 'turn on a second step at sign-in first', code: 'second_step' });
+    const slots = await store().backbone.memberKeySlots(req.userId, a.id);
+    const now = new Date().toISOString();
+    for (const m of slots) await store().backbone.log({ id: randomUUID(), clinic_id: m.clinic_id, member_id: m.member_id, action: 'key_opened', target_id: m.member_id, file_id: null, record_id: null, at: now });
+    return reply.header('Cache-Control', 'no-store').send({ slots: slots.map(m => m.key_slot) });
+  });
+
   // The clinic an appointment link is for (docs/integrations.md, steps 5 and 6; SECURITY.md M-61): the person's device seals the link's address to this clinic's
   // drop box, once it has checked the app's certificate of the key, so the app's server carries it and cannot open it. Only a clinic of this app, and only to a person who let this app ask for links.
   app.get<{ Params: { id: string; cid: string } }>('/api/oauth/apps/:id/clinics/:cid', { preHandler: [requireAuth], config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
@@ -229,6 +251,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     // which the app's server redeems.
     const clinic = scopes.includes('clinic');
     if (clinic && (scopes.some(x => PATIENT_SCOPES.includes(x)) || (b.page_sealed !== undefined && b.page_sealed !== null))) return reply.status(400).send({ error: 'a clinic sign-in asks for no patient’s scope (health, visits, links) and carries no key for the app’s copies', code: 'clinic_alone' });
+
     const state = b.state === undefined ? null : exact(b.state, 500);
     const nonce = b.nonce === undefined ? null : exact(b.nonce, 200);
     if (state === null && b.state !== undefined || nonce === null && b.nonce !== undefined) return reply.status(400).send({ error: 'state and nonce are short text' });

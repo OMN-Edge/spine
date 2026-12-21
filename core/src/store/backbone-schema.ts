@@ -24,7 +24,11 @@ CREATE TABLE IF NOT EXISTS backbone_clinics (
   deposit_roles TEXT NOT NULL DEFAULT 'owner,admin,doctor',
   deposit_confirm_mb INTEGER NOT NULL DEFAULT 100,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  -- Which printed recovery key the clinic has now, from 1, and whose account made it ('' for one made before it was kept): a new one replaces the
+  -- clinic's key sealed to the old, and each care file's as it is sealed again (docs/clinic-backbone.md, "Replacing the recovery key").
+  recovery_set INTEGER NOT NULL DEFAULT 1,
+  recovery_by TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_backbone_clinics_user ON backbone_clinics(user_id);
 
@@ -38,6 +42,9 @@ CREATE TABLE IF NOT EXISTS backbone_members (
   state TEXT NOT NULL DEFAULT 'active',
   created_at TEXT NOT NULL,
   removed_at TEXT,
+  -- The label of the member's key made from their Spine account on each of their devices, when they keep it there (docs/clinic-backbone.md, "A member's
+  -- key in their Spine account"): random, and nothing without the account's own key. Null for a key kept on a device alone.
+  key_slot TEXT,
   UNIQUE (clinic_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_backbone_members_user ON backbone_members(user_id);
@@ -51,8 +58,8 @@ CREATE TABLE IF NOT EXISTS backbone_keys (
   PRIMARY KEY (clinic_id, version, member_id)
 );
 
--- Each version of the clinic's key sealed to the recovery key's public half: written once for each version, never replaced, so nobody (an admin
--- included) can take the owner's way back from them.
+-- Each version of the clinic's key sealed to the recovery key's public half: written once for each version, and replaced only when the owner makes a new
+-- recovery key (all of them at once), so nobody else (an admin included) can take the owner's way back from them.
 CREATE TABLE IF NOT EXISTS backbone_recovery (
   clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
   version INTEGER NOT NULL,
@@ -123,7 +130,8 @@ CREATE TABLE IF NOT EXISTS backbone_care (
 );
 CREATE INDEX IF NOT EXISTS idx_backbone_care_member ON backbone_care(member_id);
 
--- A care file's key of each version, sealed to a member who opens it, or to the recovery key's public half (holder 'recovery'): never replaced.
+-- A care file's key of each version, sealed to a member who opens it, or to a recovery key's public half (holder 'recovery' for the clinic's first, 'recovery:<n>'
+-- for its nth): replaced only by the owner, once a new recovery key was made, and the earlier recovery key's copies then go (a member adds, and replaces nothing).
 CREATE TABLE IF NOT EXISTS backbone_file_keys (
   clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
   file_id TEXT NOT NULL,

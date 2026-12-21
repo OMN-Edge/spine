@@ -81,6 +81,10 @@ const IN_PLACE: InPlace[] = [
   ['backbone_clinics', 'pending', 'BIGINT NOT NULL DEFAULT 0'],
   // The drop box patients send files to for review, and the sessions that may only do that (docs/clinic-backbone.md, "Deposits from patients").
   ['backbone_clinics', 'dropbox_version', 'INTEGER NOT NULL DEFAULT 0'],
+  // The clinic's printed recovery key replaced, and a member's key kept in their Spine account (docs/clinic-backbone.md): none before.
+  ['backbone_clinics', 'recovery_set', 'INTEGER NOT NULL DEFAULT 1'],
+  ['backbone_clinics', 'recovery_by', "TEXT NOT NULL DEFAULT ''"],
+  ['backbone_members', 'key_slot', 'TEXT'],
   ['backbone_clinics', 'dropbox_stale', 'INTEGER NOT NULL DEFAULT 0'],
   ['backbone_clinics', 'deposit_roles', "TEXT NOT NULL DEFAULT 'owner,admin,doctor'"],
   ['backbone_clinics', 'deposit_confirm_mb', 'INTEGER NOT NULL DEFAULT 100'],

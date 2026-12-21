@@ -6,7 +6,13 @@ import { isChallenge, isPageKey } from './crypto/apps';
  * PKCE) and a link for an appointment (`/app-link`). Read here, checked, and nothing else taken from it; where the person goes back to is always an
  * address the server says the app registered.
  */
-export interface Request { client_id: string; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; doctor: string | null; /** What the app asked for in `prompt` (`login`, `consent`: show the window; `unlock`: the key for its copies alone), if anything. */ prompt?: string; /** The key the app's page made for this sign-in, to seal the key for its copies of the chart to (docs/clinic-backbone.md, step 10), and the app's signature of it (`crypto/app-pin.ts`). */ page_key?: string; page_key_sig?: string }
+export interface Request { client_id: string; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; doctor: string | null; /** What the app asked for in `prompt` (`login`, `consent`: show the window; `unlock`: the key for its copies alone), if anything. */ prompt?: string; /** The key the app's page made for this sign-in, to seal the key for its copies of the chart to (docs/clinic-backbone.md, step 10), and the app's signature of it (`crypto/app-pin.ts`). */ page_key?: string; page_key_sig?: string;
+  /**
+   * A clinic sign-in's page key (docs/clinic-backbone.md, "A member's key in their Spine account"): the keys this person keeps in their account for the app's clinics
+   * are made on this device and sealed to it, with a new one for `member_key` (a label the page made, for a clinic it sets up or joins). No signature: the code goes
+   * only to the app's page, in the fragment, and only that page redeems it, with its PKCE verifier and its DPoP key.
+   */
+  member_page_key?: string; member_key?: string }
 
 /** The app's request, from the address: null when it is not one this page can answer. */
 export function requestOf(search: string): Request | null {
@@ -16,7 +22,13 @@ export function requestOf(search: string): Request | null {
   if (q.get('response_type') !== 'code' || !client || !back || !isChallenge(challenge) || q.get('code_challenge_method') !== 'S256') return null;
   if (!scope.includes('openid') || scope.some(s => !(APP_SCOPES as readonly string[]).includes(s))) return null;
   const doctor = q.get('spine_doctor');
-  const pageKey = q.get('page_key'), pageKeySig = q.get('page_key_sig');
+  const pageKey = q.get('page_key'), pageKeySig = q.get('page_key_sig'), memberKey = q.get('member_key');
+  // A clinic sign-in's page key is for the member's own keys, and needs no signature; a label for a new one comes only with it.
+  if (scope.includes('clinic')) {
+    if (pageKeySig !== null || (pageKey !== null && !isPageKey(pageKey)) || (memberKey !== null && (pageKey === null || !/^[A-Za-z0-9_-]{22,43}$/.test(memberKey)))) return null;
+    return { client_id: client, redirect_uri: back, scope: [...new Set(scope)] as AppScope[], state: q.get('state') ?? undefined, nonce: q.get('nonce') ?? undefined, code_challenge: challenge, prompt: q.get('prompt') || undefined, ...(pageKey ? { member_page_key: pageKey } : {}), ...(memberKey ? { member_key: memberKey } : {}), doctor: doctor && /^[a-z0-9]{10}$/.test(doctor) ? doctor : null };
+  }
+  if (memberKey !== null) return null;
   // A page key comes with the app's signature of it (64 bytes), and only with one.
   if ((pageKey !== null || pageKeySig !== null) && (!isPageKey(pageKey) || !pageKeySig || !/^[A-Za-z0-9_-]{86}$/.test(pageKeySig))) return null;
   return { client_id: client, redirect_uri: back, scope: [...new Set(scope)] as AppScope[], state: q.get('state') ?? undefined, nonce: q.get('nonce') ?? undefined, code_challenge: challenge, prompt: q.get('prompt') || undefined, ...(pageKey && pageKeySig ? { page_key: pageKey, page_key_sig: pageKeySig } : {}), doctor: doctor && /^[a-z0-9]{10}$/.test(doctor) ? doctor : null };
@@ -34,6 +46,16 @@ export function silentBody(search: string): Record<string, string> {
     if (v !== null) body[k] = v;
   }
   return body;
+}
+
+/** A clinic sign-in's answer (its code is in the fragment) with the member's sealed keys beside it, as `member_sealed`: the browser sends no fragment, so only the app's page reads it. */
+export function withMemberKeys(redirect: string, memberSealed: string): string {
+  const back = new URL(redirect);
+  const f = new URLSearchParams(back.hash.replace(/^#/, ''));
+  if (!f.has('code')) return redirect;
+  f.set('member_sealed', memberSealed);
+  back.hash = f.toString();
+  return back.toString();
 }
 
 /** The address to send the person back to when they say no (RFC 6749 §4.1.2.1), with the issuer, as a yes has (RFC 9207). */

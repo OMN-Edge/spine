@@ -70,6 +70,39 @@ export async function copyKeyProof(seed: Uint8Array, appId: string, version: num
   return toB64(s, out);
 }
 
+/**
+ * A clinic member's key kept in their Spine account (docs/clinic-backbone.md, "A member's key in their Spine account"): made from the account key under the
+ * app's id and the membership's label, so every device of the account makes the same one, and what Spine keeps (the label) does not make it. Its 32-byte seed
+ * is what the app's page gets, sealed to its page key, in the fragment of the address it comes back to; the key pair is `crypto_box_seed_keypair(seed)`. What
+ * this trusts is in the guide: the account, the app's page, and Spine's own server at each sign-in (which serves this page and the request it reads).
+ */
+export async function memberKeyFor(unlocked: UnlockedKeys, appId: string, slot: string): Promise<{ seed: Uint8Array; publicKey: string }> {
+  if (!/^[A-Za-z0-9_-]{22}$/.test(appId) || !/^[A-Za-z0-9_-]{22,43}$/.test(slot)) throw new Error('not an app id and a key label');
+  const s = await sodium();
+  const label = s.from_string(`spine/v1/clinic-member/${appId}/${slot}`);
+  const input = new Uint8Array(unlocked.privateKey.length + label.length);
+  input.set(unlocked.privateKey, 0);
+  input.set(label, unlocked.privateKey.length);
+  const seed = s.crypto_generichash(32, input, null);
+  input.fill(0);
+  return { seed, publicKey: toB64(s, s.crypto_box_seed_keypair(seed).publicKey) };
+}
+
+/**
+ * The member's keys for an app's clinics, sealed to the clinic sign-in's page key (`crypto_box_seal` of `{"v":1,"keys":[{"slot","seed"}]}`), as the token response
+ * carries it (`spine_member_sealed`): one for each label given, the seeds wiped here. The page makes each key pair and finds its clinic by the public key.
+ */
+export async function sealMemberKeys(unlocked: UnlockedKeys, appId: string, slots: readonly string[], pageKey: string): Promise<string> {
+  const s = await sodium();
+  const keys: Array<{ slot: string; seed: string }> = [];
+  for (const slot of [...new Set(slots)]) {
+    const { seed } = await memberKeyFor(unlocked, appId, slot);
+    keys.push({ slot, seed: toB64(s, seed) });
+    seed.fill(0);
+  }
+  return toB64(s, s.crypto_box_seal(s.from_string(JSON.stringify({ v: 1, keys })), fromB64(s, pageKey)));
+}
+
 /** The seed sealed to the key the app's page made for this sign-in (`crypto_box_seal`), as the token response carries it (`spine_page_sealed`): only that page opens it. */
 export async function sealToPage(seed: Uint8Array, pageKey: string): Promise<string> {
   const s = await sodium();

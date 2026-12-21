@@ -10,7 +10,7 @@ import { subjectFor } from '../apps/tokens.js';
  * (`member_added`, `member_role`, `member_removed`, with the clinic, the member, their role and, for a removal, why); and the app's key reads one clinic's
  * whole list (`membersOf`). Each names the person by the identifier that app knows (`sub`), never the account, and nothing of anyone outside the clinic.
  */
-export type MemberChange = 'member_added' | 'member_role' | 'member_removed';
+export type MemberChange = 'member_added' | 'member_role' | 'member_removed' | 'member_key';
 /** Why someone left a clinic: removed by its owner or an admin, or their Spine account deleted. */
 export type LeftBecause = 'removed' | 'account_deleted';
 

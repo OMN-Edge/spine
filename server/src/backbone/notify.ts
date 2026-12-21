@@ -14,12 +14,22 @@ import { named, recipientLanguage, recipientOf, tm, type Recipient } from '../ma
  * not by the app, to the people it concerns: by mail, and in the app's entry under Account (`dropbox_keyed`, `clinic_created`), naming who made it. Never
  * a record's content: the clinic's name, the app's, who, and when. Best effort: what was made stands whatever this does.
  */
-export type KeyChange = 'dropbox_keyed' | 'clinic_created';
+export type KeyChange = 'dropbox_keyed' | 'clinic_created' | 'recovery_replaced' | 'member_rekeyed';
 
 const KEYED = {
   subject: 'A new key for a clinic’s drop box',
   intro: '{by} made a new key for the drop box of {clinic}, in {app}. The files and appointment links patients send from now on are sealed to it, and only the people it was given to can open them.',
   outro: 'If it was expected, there is nothing to do. If nobody in the clinic made it, someone may hold a key they should not: tell the clinic’s owner, and end the app’s access under your account.',
+};
+const RECOVERY = {
+  subject: 'A new recovery key for a clinic',
+  intro: '{by} made a new printed recovery key for {clinic}, in {app}. The clinic’s keys are sealed to it from now on, and the old paper opens only what was not sealed to the new one yet.',
+  outro: 'If it was expected, keep the new paper where the clinic keeps its other important papers. If nobody in the clinic made it, end the app’s access under your account and tell the clinic.',
+};
+const MEMBER_KEY = {
+  subject: 'A clinic member’s key changed',
+  intro: 'The key {by} uses for {clinic}, in {app}, was changed. What the clinic’s people seal to them from now on is sealed to the new one.',
+  outro: 'If it was expected, there is nothing to do. If not, someone may be using their account: tell the clinic’s owner, and end the app’s access under your account.',
 };
 const CREATED = {
   subject: 'A clinic was created under your account',
@@ -29,7 +39,7 @@ const CREATED = {
 
 export function keyChangeMail(to: Recipient, kind: KeyChange, o: { clinic: string; app: string; by: string; at: string }): MailMessage {
   const lang = recipientLanguage(to);
-  const words = kind === 'dropbox_keyed' ? KEYED : CREATED;
+  const words = kind === 'dropbox_keyed' ? KEYED : kind === 'recovery_replaced' ? RECOVERY : kind === 'member_rekeyed' ? MEMBER_KEY : CREATED;
   const values = { clinic: o.clinic, app: o.app, by: o.by };
   return composeMail({
     to,
@@ -82,7 +92,8 @@ export async function tellKeyChange(log: FastifyBaseLogger, kind: KeyChange, cli
   try {
     const s = getAccountsStore();
     const members = (await s.backbone.members(clinic.id)).filter(m => m.state === 'active');
-    const told = new Set(members.filter(m => m.role === 'owner' || (kind === 'dropbox_keyed' && reviewers.includes(m.id))).map(m => m.user_id));
+    // `reviewers`: for a drop-box key, those it was sealed to; for a member's key, that member.
+    const told = new Set(members.filter(m => m.role === 'owner' || ((kind === 'dropbox_keyed' || kind === 'member_rekeyed') && reviewers.includes(m.id))).map(m => m.user_id));
     const app = (await s.apps.byId(clinic.app_id))?.name ?? '—';
     const by = named(await s.users.findById(byUserId));
     const now = new Date().toISOString();
@@ -90,7 +101,7 @@ export async function tellKeyChange(log: FastifyBaseLogger, kind: KeyChange, cli
       const user = await s.users.findById(userId);
       if (!user) continue;
       await noteApp(log, userId, clinic.app_id, kind, clinic.id, undefined, { clinic: clinic.name, by });
-      mailAfter(userId, keyChangeMail(recipientOf(user), kind, { clinic: clinic.name, app, by, at: now }), kind === 'dropbox_keyed' ? 'drop-box key' : 'new clinic');
+      mailAfter(userId, keyChangeMail(recipientOf(user), kind, { clinic: clinic.name, app, by, at: now }), kind === 'dropbox_keyed' ? 'drop-box key' : kind === 'recovery_replaced' ? 'new recovery key' : kind === 'member_rekeyed' ? 'member key' : 'new clinic');
     }
   } catch (err) {
     log.warn({ err: (err as Error).message, kind }, 'the clinic’s people were not told of a key change');
