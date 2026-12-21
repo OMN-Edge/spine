@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from '../shims/fs';
-import { createShareHost, unreadable } from './host';
+import { createShareHost, linkImagePath, unreadable, type PageFiles } from './host';
+import { openPart } from './keys';
 
 const made = vi.hoisted(() => ({ images: [] as string[] }));
 vi.mock('../native/image-ops', () => ({
@@ -14,7 +15,7 @@ vi.mock('../native/image-ops', () => ({
 
 /** What the owner's device tells the server about cards, and what it collects from it. The server is a stand-in. */
 afterEach(() => vi.unstubAllGlobals());
-const host = (store: object = {}, profileId?: string) => createShareHost({ store: () => store as never, mail: () => false, profileId });
+const host = (store: object = {}, profileId?: string, files?: PageFiles) => createShareHost({ store: () => store as never, mail: () => false, profileId, files });
 
 describe('an emergency card that another account published', () => {
   const server = (meta: number) => vi.stubGlobal('fetch', async (url: string) => new Response('{}', { status: url.endsWith('/meta') ? meta : 404 }));
@@ -151,5 +152,147 @@ describe('an image that cannot be read', () => {
     expect(unreadable(Object.assign(new Error('x'), { status: 503 }))).toBe(false);
     expect(unreadable(new TypeError('Failed to fetch'))).toBe(false);
     expect(unreadable(new DOMException('x', 'NetworkError'))).toBe(false);
+  });
+});
+
+describe('pages the vault holds (S-160)', () => {
+  const link = { id: 'vault-link', label: null, overview: null, created_at: '2026-01-01T00:00:00.000Z', expires_at: '2099-01-01T00:00:00.000Z', language: null, allow_chat: false, allow_download: false, include_scans: true, require_approval: false };
+  const dir = '/data/pages/upload-v';
+  // A page read from a PDF (a JPEG), a photographed page (a PNG), and one written but not in the vault yet.
+  const images = [{ pageId: 'jpeg', from: `${dir}/page-1.jpg` }, { pageId: 'photo', from: `${dir}/page-2.png` }, { pageId: 'unsaved', from: `${dir}/page-3.png` }];
+  const setUp = (opts: { keys?: boolean; photoHash?: string } = {}) => {
+    made.images = [];
+    if (opts.photoHash === undefined) fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    for (const i of images) fs.writeFileSync(i.from, new Uint8Array([1, 2]));
+    const registry = new Map<string, { objectId: string; seq: number; hash: string; size: number }>([
+      [`${dir}/page-1.jpg`, { objectId: 'object-jpeg-1', seq: 4, hash: 'hash-jpeg', size: 800_000 }],
+      [`${dir}/page-2.png`, { objectId: 'object-photo-1', seq: 5, hash: opts.photoHash ?? 'hash-photo-one', size: 20_000_000 }],
+    ]);
+    const asked = { ensure: [] as string[], saves: 0, keysFor: [] as string[] };
+    const files: PageFiles = {
+      ensure: async path => { asked.ensure.push(path); },
+      // Saving gives each link-sized JPEG written since an object of its own.
+      save: async () => {
+        asked.saves++;
+        for (const name of fs.readdirSync(dir) as string[]) if (name.includes('.link-') && !registry.has(`${dir}/${name}`)) registry.set(`${dir}/${name}`, { objectId: `object-${name.replace(/[^A-Za-z0-9]/g, '')}`.slice(0, 40), seq: 9, hash: 'h', size: 3 });
+      },
+      savedAs: path => (fs.existsSync(path) ? registry.get(path) ?? null : null),
+      dataKeys: opts.keys === false ? undefined : async ids => { asked.keysFor.push(...ids); return new Map(ids.map(id => [id, `key-of-${id}`])); },
+    };
+    const copies: Array<Array<{ pageId: string; path: string }>> = [];
+    const store = {
+      slice: async (o: { imagePathOf: (pageId: string, from: string) => string }) => {
+        const named = images.map(i => ({ ...i, to: o.imagePathOf(i.pageId, i.from) })).filter(i => i.to !== '');
+        copies.push(named.map(i => ({ pageId: i.pageId, path: i.to })));
+        return { changes: [], images: named };
+      },
+      shareLinks: { keyFor: async () => null },
+    };
+    return { files, store, copies, asked, registry };
+  };
+  const server = (known: boolean) => {
+    const calls: Array<{ call: string; body?: unknown }> = [];
+    let records: Uint8Array | null = null;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push({ call: `${method} ${url.includes('/blob/') ? 'blob' : url}`, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined });
+      if (method === 'PUT' && url === `/api/shared/${link.id}`) records = new Uint8Array(init!.body as Uint8Array);
+      if (url.endsWith('/blobs') && method === 'GET') return known ? Response.json({ names: [] }) : new Response('{}', { status: 404 });
+      return Response.json({ ok: true });
+    });
+    return { calls, records: () => records };
+  };
+
+  it('are named by the copy and served from the vault with their keys: only what is not in the vault is sealed and sent', async () => {
+    const { files, store, copies } = setUp();
+    const { calls, records } = server(false);
+    const { key } = await host(store, 'profile', files).publish({ link: link as never, userId: 'u', documentIds: [], newKey: true });
+    const photoLink = linkImagePath(`${dir}/page-2.png`, 'hash-photo-one');
+    const final = copies.at(-1)!;
+    expect(final.find(p => p.pageId === 'jpeg')!.path).toBe('/share/vault/object-jpeg-1.jpg');
+    expect(final.find(p => p.pageId === 'photo')!.path).toMatch(/^\/share\/vault\/object-/);
+    expect(final.find(p => p.pageId === 'unsaved')!.path).toMatch(/^\/share\/pages\//);
+    // The photographed page's link-sized JPEG is made from it once, kept beside it; the PDF's page is served as it is.
+    expect(fs.existsSync(photoLink)).toBe(true);
+    expect(made.images.filter(f => f === `${dir}/page-2.png`)).toHaveLength(1);
+    expect(made.images).not.toContain(`${dir}/page-1.jpg`);
+    // The copy carries the key of each object it names, and of no other.
+    const opened = JSON.parse(new TextDecoder().decode(await openPart(key, link.id, 'records', records()!))) as { keys: Record<string, { k: string; h: string }> };
+    const served = final.filter(p => p.path.startsWith('/share/vault/')).map(p => /vault\/(.+)\.jpg$/.exec(p.path)![1]!);
+    expect(Object.keys(opened.keys).sort()).toEqual([...served].sort());
+    for (const id of served) expect(opened.keys[id]!.k).toBe(`key-of-${id}`);
+    // With the hash of what the owner saved, which the reader checks what opens against: the key is held by more than this link.
+    expect(opened.keys['object-jpeg-1']!.h).toBe('hash-jpeg');
+    // A new link: the copy first (it makes the address), then the objects it serves, then the one page sealed and sent.
+    const order = calls.map(c => c.call);
+    expect(order.filter(c => c === 'PUT blob')).toHaveLength(1);
+    expect(order.indexOf(`PUT /api/shared/${link.id}/objects`)).toBeGreaterThan(order.indexOf(`PUT /api/shared/${link.id}`));
+    expect(calls.find(c => c.call === `PUT /api/shared/${link.id}/objects`)!.body).toEqual({ ids: served });
+  });
+
+  it('are listed beside the old before a known link’s copy is sent, and exactly after', async () => {
+    const { files, store } = setUp();
+    const withKey = { ...store, shareLinks: { keyFor: async () => 'A'.repeat(43), copyDigest: async () => 'other' } };
+    const { calls } = server(true);
+    await host(withKey, 'profile', files).publish({ link: link as never, userId: 'u', documentIds: [], newKey: false });
+    const order = calls.map(c => `${c.call}${(c.body as { add?: boolean } | undefined)?.add ? ' add' : ''}`);
+    const records = order.indexOf(`PUT /api/shared/${link.id}`);
+    expect(order.indexOf(`PUT /api/shared/${link.id}/objects add`)).toBeLessThan(records);
+    expect(order.indexOf(`PUT /api/shared/${link.id}/objects`)).toBeGreaterThan(records);
+    expect(order.indexOf(`POST /api/shared/${link.id}/blobs/keep`)).toBeGreaterThan(records);
+  });
+
+  it('make a page’s link-sized JPEG once, and again only when its file changed, keeping one', async () => {
+    const first = setUp();
+    server(false);
+    await host(first.store, 'profile', first.files).publish({ link: link as never, userId: 'u', documentIds: [], newKey: true });
+    await host(first.store, 'profile', first.files).publish({ link: link as never, userId: 'u', documentIds: [], newKey: true });
+    expect(made.images.filter(f => f === `${dir}/page-2.png`)).toHaveLength(1);
+    // The page turned: its file is another, and so is its link-sized JPEG; the one made of the old goes.
+    const turned = setUp({ photoHash: 'hash-photo-two' });
+    server(false);
+    await host(turned.store, 'profile', turned.files).publish({ link: link as never, userId: 'u', documentIds: [], newKey: true });
+    expect(fs.existsSync(linkImagePath(`${dir}/page-2.png`, 'hash-photo-two'))).toBe(true);
+    expect(fs.existsSync(linkImagePath(`${dir}/page-2.png`, 'hash-photo-one'))).toBe(false);
+  });
+
+  it('are sealed and sent as before when the vault will not take a save, and the link is made; a lost connection fails it', async () => {
+    const refused = setUp();
+    refused.files.save = async () => { throw new Error('the key of these records is one that was replaced'); };
+    const { calls } = server(false);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await host(refused.store, 'profile', refused.files).publish({ link: link as never, userId: 'u', documentIds: [], newKey: true });
+    expect(refused.copies.at(-1)!.every(p => p.path.startsWith('/share/pages/'))).toBe(true);
+    expect(calls.filter(c => c.call === 'PUT blob')).toHaveLength(3);
+    const offline = setUp();
+    offline.files.save = async () => { throw new TypeError('Failed to fetch'); };
+    server(false);
+    await expect(host(offline.store, 'profile', offline.files).publish({ link: link as never, userId: 'u', documentIds: [], newKey: true })).rejects.toThrow('Failed to fetch');
+  });
+
+  it('of a copy that would be the same are found so with nothing saved, made or asked for', async () => {
+    const first = setUp();
+    server(false);
+    const made = await host(first.store, 'profile', first.files).publish({ link: link as never, userId: 'u', documentIds: [], newKey: true });
+    const { calls } = server(true);
+    const saves = first.asked.saves;
+    const asked = first.asked.keysFor.length;
+    const same = { ...first.store, shareLinks: { keyFor: async () => made.key, copyDigest: async () => made.digest } };
+    const again = await host(same, 'profile', first.files).publish({ link: link as never, userId: 'u', documentIds: [], newKey: false, unlessUnchanged: true });
+    expect(again.published).toBe(false);
+    expect(first.asked.saves).toBe(saves);
+    expect(first.asked.keysFor.length).toBe(asked);
+    expect(calls.filter(c => c.call !== 'GET /api/shared/vault-link/blobs')).toEqual([]);
+  });
+
+  it('are sealed and sent as before where the vault is not the account’s own, each fetched before it is read', async () => {
+    const { files, store, copies, asked } = setUp({ keys: false });
+    const { calls } = server(false);
+    await host(store, 'profile', files).publish({ link: link as never, userId: 'u', documentIds: [], newKey: true });
+    expect(copies.at(-1)!.every(p => p.path.startsWith('/share/pages/'))).toBe(true);
+    expect(calls.filter(c => c.call === 'PUT blob')).toHaveLength(3);
+    expect(calls.some(c => c.call.endsWith('/objects'))).toBe(false);
+    expect(asked.ensure.sort()).toEqual(images.map(i => i.from).sort());
   });
 });

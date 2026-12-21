@@ -80,3 +80,13 @@ export async function unwrapShareKey(wrappedB64: string, keys: { publicKey: stri
     return null;
   }
 }
+
+/**
+ * Whether a page a link serves from the vault, opened with its object's key, is the one its owner saved (SECURITY.md S-160): the hash the owner's device
+ * keeps of each file (`persist.ts`), which the link's copy carries under the link's own key. The object's key is held by more than this link (its other
+ * readers, the owner's devices), so what opens with it is not taken on that alone. libsodium must already be loaded.
+ */
+export function pageIsAsSaved(page: Uint8Array, hash: string): boolean {
+  const s = sodiumNow();
+  return s.to_base64(s.crypto_generichash(24, page, null), s.base64_variants.URLSAFE_NO_PADDING) === hash;
+}

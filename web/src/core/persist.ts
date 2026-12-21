@@ -37,6 +37,8 @@ export interface ObjectStore {
   remove(id: string, baseSeq: number): Promise<unknown>;
   /** Every object of the account whose sequence is above `since`. */
   list(since: number): Promise<{ objects: ObjectMeta[] }>;
+  /** The data keys of these files' objects, for a link that hands them to its reader (SECURITY.md S-160); none where the vault is not this account's own. */
+  dataKeys?(ids: readonly string[]): Promise<Map<string, string>>;
   /** Whether the vault gave a key for these records that was replaced since: nothing is sealed under it until the person says an earlier state is expected (SECURITY.md S-107). */
   oldKey?(): boolean;
   acceptKey?(): Promise<void>;
@@ -396,6 +398,16 @@ export class Persistence {
       this.fetching.set(path, run);
     }
     await run;
+  }
+
+  /**
+   * The one vault object a file is saved as now, for a link that serves it from there (SECURITY.md S-160): null for a file not saved yet, or saved in
+   * pieces. Asked after a save, so what the registry names is what the vault holds.
+   */
+  savedAs(path: string): { objectId: string; seq: number; hash: string; size: number } | null {
+    const part = this.registry.get(path);
+    if (!part || !part.objectId || part.objectId.startsWith(PIECES)) return null;
+    return { objectId: part.objectId, seq: part.seq, hash: part.hash, size: part.size };
   }
 
   /** A file the vault holds, fetched when something reads it. Checked against what was saved. */

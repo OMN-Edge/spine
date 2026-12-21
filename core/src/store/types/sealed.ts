@@ -166,6 +166,8 @@ export interface SharedRepository {
   revokeOf(userId: string, profileId: string, now: string): Promise<string[]>;
   /** When someone's access to a person ends, the emergency cards they published of that person become the owner's: the printed code goes on working, and is the owner's to replace or turn off (S-85). */
   handBackCards(userId: string, profileId: string, ownerId: string): Promise<void>;
+  /** The ids of the owner's live shares (not the emergency card): those whose copy may still name an object of their vault (SECURITY.md S-160). */
+  liveIds(userId: string, now: string): Promise<string[]>;
   /** Live shares (not the emergency card) and the bytes they hold, for the owner's limits. */
   usage(userId: string, now: string): Promise<{ bundles: number; bytes: number }>;
   /** Bundles that have ended (past their end, or revoked) and still have files: their wrapped keys are forgotten and their sizes zeroed, and the ids come back so the caller deletes the files. */

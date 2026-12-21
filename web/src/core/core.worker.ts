@@ -156,6 +156,8 @@ async function openProfile(profileId: string, listed: Listing): Promise<void> {
       put: (kind, id, data, seq) => s.put(records, kind, id, data, seq),
       get: (id, kind) => s.get(id, kind),
       getSync: (id, kind) => s.getSync(id, kind),
+      // Only from the account's own vault: a link is made in the account that keeps the records, and the server serves it only their own objects.
+      dataKeys: view ? undefined : ids => s.dataKeys(records, ids),
       remove: (id, seq) => s.remove(id, seq),
       oldKey: () => s.hasOldKey(records),
       acceptKey: () => s.acceptKey(records),

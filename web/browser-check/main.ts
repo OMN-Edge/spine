@@ -105,6 +105,14 @@ useDigests(browserDigests); // what the core registers when it starts: the share
   await step(out, 'photo', async () => { const p = await normalisePhoto('ph', '/data/originals/photo.jpg'); return fs.statSync(p[0].image_path).size; });
   await step(out, 'bundle', async () => { await bundlePhotos(['/data/originals/photo.jpg', '/data/originals/photo.jpg'], '/data/set.pdf'); const t = await parseDocument('/data/set.pdf'); const r = await rasterizePdf('set', '/data/set.pdf'); return { bytes: fs.statSync('/data/set.pdf').size, pagesRead: r.length }; });
   await step(out, 'rotate', async () => rotateImage('/data/pages/ph/page-1.png', '/data/rot.png', 90));
+  // A page read from a PDF is a JPEG: turned through its staged file, it is still one (SECURITY.md S-160).
+  await step(out, 'turnjpg', async () => {
+    fs.writeFileSync('/data/pages/ph/page-2.jpg', new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg' })).arrayBuffer()));
+    await rotateImage('/data/pages/ph/page-2.jpg', '/data/pages/ph/page-2.jpg.turning', 90);
+    const b = fs.readFileSync('/data/pages/ph/page-2.jpg.turning') as Uint8Array;
+    if (b[0] !== 0xff || b[1] !== 0xd8) throw new Error('a turned JPEG page was written as another format');
+    return b.length;
+  });
   await step(out, 'txt', async () => { fs.writeFileSync('/data/originals/n.txt', 'Epicriză\nPacient: Ionescu Maria, ă ș ț î â.\n'); const r = await convertUpload('/data/originals/n.txt'); const t = await parseDocument(r!.path); return { from: r!.from, text: t.pages[0]?.elements.map(e => e.text) }; });
   await step(out, 'zip', async () => { const z = newZip(); z.addBuffer(Buffer.from('hello'), 'a.txt'); z.addFile('/data/originals/a.pdf', 'dir/a.pdf'); const chunks: Buffer[] = []; for await (const ch of z.finish() as AsyncIterable<Buffer>) chunks.push(ch); fs.writeFileSync('/data/x.zip', Buffer.concat(chunks)); const r = await ZipReader.open('/data/x.zip'); const t = (await r.readBuffer('a.txt', 100)).toString(); const e = await r.extractTo('dir/a.pdf', '/data/b.pdf', 1e7); return { names: r.entries.map(x => x.name), t, same: e.bytes === bytes.length }; });
   // stamps: a letterhead on both pages must be left out, the wide picture on the last page kept, and what is kept is a PNG at most 1000 wide

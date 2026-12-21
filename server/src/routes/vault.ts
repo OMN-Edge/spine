@@ -18,6 +18,7 @@ import { mailAfter, securityChangeMail } from '../identity/index.js';
 import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
 import { type SessionData } from '../identity/index.js';
 import { logFailure } from '../failure.js';
+import { keepForLinks } from '../link-objects.js';
 
 /**
  * The vault (SECURITY.md M-34, docs/crypto-design.md): keys wrapped on the device, and objects sealed on the device. Nothing here can
@@ -175,6 +176,18 @@ export async function listObjects(req: FastifyRequest<{ Querystring: { since?: s
   return reply.send({ seq: keys?.seq ?? 0, usage: only ? { objects: 0, bytes: 0 } : usage, objects: only ? objects.filter(o => o.profile_id === only.profileId) : objects });
 }
 
+/**
+ * Whether an object's bytes on the machine's own disk are not those its row's digest names (S-159): read twice, since a wrong read can pass, and not while
+ * a write over it has not landed yet (its row is written before its bytes) or landed meanwhile, which is changing, not damaged. Not in a bucket, where each
+ * read is fetched and paid for again, nor for an object stored before digests were kept. For a whole read only: a part would cost the whole object.
+ */
+export async function damagedOnDisk(ownerId: string, id: string, meta: { digest: string; seq: number }): Promise<boolean> {
+  if (!meta.digest || objects().kind !== 'filesystem') return false;
+  const intact = (await storedIntact(ownerId, id, meta.digest)) || (await storedIntact(ownerId, id, meta.digest));
+  if (intact !== false) return false;
+  return !(beingWritten(ownerId, id) || (await getAccountsStore().vault.get(ownerId, id))?.seq !== meta.seq);
+}
+
 export async function getObject(req: ObjectRead, reply: FastifyReply, ownerId: string, only?: ObjectScope) {
   if (!OBJECT_ID.test(req.params.id)) return reply.status(404).send({ error: 'not found' });
   const meta = await getAccountsStore().vault.get(ownerId, req.params.id);
@@ -188,14 +201,10 @@ export async function getObject(req: ObjectRead, reply: FastifyReply, ownerId: s
   // change a stored byte, or read one wrongly, and say nothing. Read again once, since a wrong read can pass; still wrong, the device is told it is
   // damaged (and leaves it out of a link) rather than given bytes that will not open. Not in a bucket, where each read is fetched and paid for again.
   // Only a whole read, which is what a device opens: a part (`Range`) or a `HEAD` would make the server read the whole object for a byte.
-  if (meta.digest && objects().kind === 'filesystem' && req.method === 'GET' && !req.headers.range) {
-    let intact: boolean | null;
-    try {
-      intact = (await storedIntact(ownerId, req.params.id, meta.digest)) || (await storedIntact(ownerId, req.params.id, meta.digest));
-      // A write over it that has not landed yet (its row is written before its bytes), or landed meanwhile: not damaged, only changing. Served as it is.
-      if (intact === false && (beingWritten(ownerId, req.params.id) || (await getAccountsStore().vault.get(ownerId, req.params.id))?.seq !== meta.seq)) intact = null;
-    } catch (err) { release(); throw err; }
-    if (intact === false) {
+  if (req.method === 'GET' && !req.headers.range) {
+    let damaged: boolean;
+    try { damaged = await damagedOnDisk(ownerId, req.params.id, meta); } catch (err) { release(); throw err; }
+    if (damaged) {
       release();
       req.log.error({ account: ownerId, object: req.params.id }, 'a sealed object is not what was stored: its bytes changed on the disk');
       return reply.status(500).send({ error: 'this object’s stored bytes are damaged', code: 'damaged' });
@@ -306,8 +315,11 @@ export async function deleteObject(req: ObjectRemoval, reply: FastifyReply, owne
     const meta = await store.vault.get(ownerId, req.params.id);
     if (!meta || meta.profile_id !== only.profileId || meta.kind === 'profile') return reply.status(404).send({ error: 'not found' });
   }
+  const before = await store.vault.get(ownerId, req.params.id);
   const done = await store.vault.remove(ownerId, req.params.id, Number(base), new Date().toISOString());
   if (!done) return reply.status(409).send({ error: 'no such object, or it changed elsewhere', code: 'conflict' });
+  // A file a live link lists is kept with that link before its bytes go (SECURITY.md S-160); failing to, the link loses that page, not the removal.
+  if (before?.kind === 'blob' && !before.deleted) await keepForLinks(ownerId, req.params.id, before.digest).catch(logFailure('keeping a page a link lists before it left the vault', { account: ownerId }));
   await removeObject(ownerId, req.params.id);
   return reply.send({ seq: done.seq });
 }

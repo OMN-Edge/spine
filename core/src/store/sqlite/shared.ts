@@ -35,6 +35,7 @@ export function sharedRepository(db: Database): SharedRepository {
   const update = db.prepare('UPDATE shared_bundles SET expires_at = ?, require_approval = ? WHERE id = ?');
   const revoke = db.prepare('UPDATE shared_bundles SET revoked_at = ? WHERE id = ?');
   const liveOf = db.prepare("SELECT id FROM shared_bundles WHERE user_id = ? AND profile_id = ? AND kind = ? AND revoked_at IS NULL");
+  const liveIds = db.prepare("SELECT id FROM shared_bundles WHERE user_id = ? AND kind = 'share' AND revoked_at IS NULL AND expires_at > ?");
   const usage = db.prepare("SELECT COUNT(*) AS bundles, COALESCE(SUM(size + blob_bytes), 0) AS bytes FROM shared_bundles WHERE user_id = ? AND kind = 'share' AND revoked_at IS NULL AND expires_at > ?");
   const ended = db.prepare('INSERT OR IGNORE INTO ended_shares (id) VALUES (?)');
   const dropKeys = db.prepare('UPDATE shared_requests SET wrapped_key = NULL WHERE bundle_id = ?');
@@ -171,6 +172,7 @@ export function sharedRepository(db: Database): SharedRepository {
     async revoke(userId, id, now) { return revokeTx(owner(userId), id, now); },
     async revokeOf(userId, profileId, now) { return revokeOfTx(owner(userId), profileId, now); },
     async handBackCards(userId, profileId, ownerId) { handBackTx(owner(userId), profileId, owner(ownerId)); },
+    async liveIds(userId, now) { return (liveIds.all(owner(userId), now) as Array<{ id: string }>).map(r => r.id); },
     async usage(userId, now) {
       const r = usage.get(owner(userId), now) as { bundles: number; bytes: number };
       return { bundles: Number(r.bundles), bytes: Number(r.bytes) };

@@ -7,7 +7,7 @@ import { sawKey } from './freshness.js';
 import { jsonInit, responseError } from '../http.js';
 import type { DelegationRole, DelegationState as CoreDelegationState } from 'spine-core/store/types';
 import {
-  createAccountKeys, deriveFromPassword, keyMarkOf, lock, newId, newProfileKey, openObject, openObjectNow, openProfileKey, readProfileJson, sealObject, sealProfileJson,
+  createAccountKeys, deriveFromPassword, keyMarkOf, lock, newId, newProfileKey, objectDataKey, openObject, openObjectNow, openProfileKey, readProfileJson, sealObject, sealProfileJson,
   unlockWithMaster, unlockWithPasskey, type KdfParams, type UnlockedKeys, type VaultKeyPayload,
 } from './keys.js';
 import { fromInviteCode, openInviteNote, type InviteNote } from './delegation.js';
@@ -343,6 +343,31 @@ export class VaultSession {
     return !!now;
   }
 
+  /**
+   * The data keys of these page files, for a link that hands them to its reader in place of a copy (SECURITY.md S-160): of the objects of this
+   * profile that the vault lists now as live files, so a key is never given for anything else. A file's object is written once, under an id made
+   * for it, and its data key never changes (a replaced profile key seals the same data key again, under a new sequence): one found is kept for this
+   * session, so a link made again, as it is after every change to the records, does not list the whole vault again. What is not found, or does not
+   * open, is left out: its page is sealed and sent as before.
+   */
+  async dataKeys(profileId: string, wanted: readonly string[]): Promise<Map<string, string>> {
+    const keys = new Map<string, string>();
+    const missing = wanted.filter(id => { const had = this.dataKeyCache.get(`${profileId}:${id}`); if (had) keys.set(id, had); return !had; });
+    if (missing.length === 0) return keys;
+    const listed = new Map((await this.list(0)).objects.map(o => [o.id, o]));
+    for (const id of missing) {
+      const meta = listed.get(id);
+      if (!meta || meta.deleted || meta.kind !== 'blob' || meta.profile_id !== profileId || keys.has(id)) continue;
+      try {
+        const key = await objectDataKey(this.keyOf(profileId), id, meta.wrapped_key);
+        keys.set(id, key);
+        this.dataKeyCache.set(`${profileId}:${id}`, key);
+      } catch { /* not of this profile's key: sent as before */ }
+    }
+    return keys;
+  }
+  private dataKeyCache = new Map<string, string>();
+
   /** Reads and opens an object. */
   async get(id: string, kind: Exclude<ObjectKind, 'profile'>): Promise<{ plaintext: Uint8Array; seq: number; profileId: string }> {
     const keep = WRITTEN_ONCE(kind) ? this.cache : null;
@@ -495,6 +520,8 @@ export class VaultSession {
     if (this.owns) await lock(this.unlocked);
     for (const k of this.profileKeys.values()) (await sodium()).memzero(k);
     this.profileKeys.clear();
+    // The data keys found for links go with the profile keys they were opened with.
+    this.dataKeyCache.clear();
   }
 }
 

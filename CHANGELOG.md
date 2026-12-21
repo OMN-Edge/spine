@@ -4,6 +4,16 @@
 
 ## Unreleased
 
+### For people who use Spine
+
+- A link is made in seconds, not minutes: the pages your vault already holds are not downloaded, converted and uploaded again for each link. The link carries the key of each page it shows, and the server serves those pages to its reader. A photographed page gets a smaller copy made for links the first time one needs it, kept for every link after. A link made on a phone that went to sleep on the way used to fail.
+- A link that fails because the connection was lost (a phone that slept, say) now says to check the connection and try again, instead of asking to write to support.
+- A page read from a PDF stays a JPEG when you turn it, instead of becoming a PNG many times larger.
+
+### Security and privacy
+
+- The server now learns which of your sealed vault files each link serves, as random ids, and that two links show the same page; it still cannot open them. Whoever opens a link has the keys of all its pages, each of which opens that one file only, and keeps them after the link ends; the files themselves are given only through a live link that lists them. A page is checked against what you saved before it is shown (SECURITY.md S-160).
+
 ## 1.2.1
 
 ### For whoever runs an instance
