@@ -34,6 +34,8 @@ export interface VaultObjectMeta {
   deleted: boolean;
   created_at: string;
   updated_at: string;
+  /** The SHA-256 of the sealed bytes as they were stored (base64url), which a read and a backup check them against; '' for an object stored before it was kept. */
+  digest: string;
 }
 
 export interface NewVaultObject {
@@ -42,6 +44,8 @@ export interface NewVaultObject {
   kind: string;
   size: number;
   wrappedKey: string;
+  /** The SHA-256 of the sealed bytes (base64url). */
+  digest?: string;
   /** The `seq` the writer last saw for this object, 0 for a new one. A different current value is a conflict. */
   baseSeq: number;
   /** The profile's sealed key as it was when the writer took its own from it: a different current one answers `key_replaced` (SECURITY.md S-111). */
@@ -67,12 +71,17 @@ export interface VaultRepository {
   restore(userId: string, before: VaultObjectMeta, seq: number, now: string): Promise<boolean>;
   usage(userId: string): Promise<{ objects: number; bytes: number }>;
   /**
+   * The operator's (`check-vault --record`): the digest of a live object stored before digests were kept, once its bytes were found to agree with a
+   * second copy. Never replaces one already kept; false when there was one, or no such live object.
+   */
+  recordDigest(userId: string, id: string, digest: string): Promise<boolean>;
+  /**
    * The owner's: a profile's key was replaced. Every live object of the profile gets its data key sealed under the new profile key, and the
    * profile object its new wrapped key and size, in one step; the sequence advances for each, so other devices see them. `before` runs once the
    * objects named are known to be exactly the profile's live ones and before anything is changed (the new profile record is stored there), so a
    * failure of it changes nothing. `grants` are the people still let in, each with the new key sealed to them, in the same step. Null if an object is missing, not the profile's, or left out.
    */
-  rotateProfile(userId: string, profileId: string, update: { profileWrapped: string; profileSize: number; objects: Array<{ id: string; wrappedKey: string }>; grants: Array<{ id: string; wrappedKey: string }> }, now: string, before: () => Promise<void>): Promise<{ seq: number } | null>;
+  rotateProfile(userId: string, profileId: string, update: { profileWrapped: string; profileSize: number; profileDigest?: string; objects: Array<{ id: string; wrappedKey: string }>; grants: Array<{ id: string; wrappedKey: string }> }, now: string, before: () => Promise<void>): Promise<{ seq: number } | null>;
   /** Removes the vault and every object row; the ids, so the caller can delete the files. */
   erase(userId: string): Promise<string[]>;
 }

@@ -33,6 +33,10 @@ export default function AppLink() {
   /** The drop box's key Spine gave is not one the app's pinned key vouched for: no link is given, and the person goes back to the app. */
   const [unvouched, setUnvouched] = useState(false);
   const [busy, setBusy] = useState(false);
+  // What failed, in the device's own words, for the person to give support; shown apart from the sentence, which is in their language.
+  const [reason, setReason] = useState('');
+  // The link was given without some pages' pictures: the person reads which (the app's notice above) before going back, rather than being taken away.
+  const [givenWithout, setGivenWithout] = useState<string | null>(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -69,6 +73,7 @@ export default function AppLink() {
   if (clinic === 'unknown') return <Page><h1 className="font-display text-3xl text-gray-900">{t('This request is not complete')}</h1><p className="mt-3 text-gray-700">{t('{app} asked for a link for a clinic it does not have on Spine. Nothing was shared.', { app: app.name })}</p><button type="button" onClick={() => window.location.assign(backTo(request, { error: 'invalid_request' }))} className={`mt-5 ${action({ kind: 'outlined' })}`}>{t('Back to {app}', { app: app.name })}</button></Page>;
   if (clinic === 'unavailable' || clinic === null) return <Page><h1 className="font-display text-3xl text-gray-900">{t('The clinic cannot take a link now')}</h1><p className="mt-3 text-gray-700">{t('{app} has not set up who at the clinic may open it. Nothing was shared. Tell the clinic, or try again later.', { app: app.name })}</p><button type="button" onClick={() => window.location.assign(backTo(request, { error: 'clinic_unavailable' }))} className={`mt-5 ${action({ kind: 'outlined' })}`}>{t('Back to {app}', { app: app.name })}</button></Page>;
 
+  if (givenWithout) return <Page><h1 className="font-display text-3xl text-gray-900">{t('The link for {clinic} is ready', { clinic: clinic.name })}</h1><p className="mt-3 text-gray-700">{t('Some pages go without their picture, as the note above says. Go back to {app} to give the clinic the link.', { app: app.name })}</p><button type="button" onClick={() => window.location.assign(givenWithout)} className={`mt-5 ${action()}`}>{t('Back to {app}', { app: app.name })}</button></Page>;
   if (unvouched) return <Page><h1 className="font-display text-3xl text-gray-900">{t('The clinic cannot take a link now')}</h1><p className="mt-3 text-gray-700">{t('{app} has not vouched for the key {clinic} opens links with, so nothing was shared. Tell the clinic; it can set its key up again in {app}.', { app: app.name, clinic: clinic.name })}</p><button type="button" onClick={() => window.location.assign(backTo(request, { error: 'clinic_unavailable' }))} className={`mt-5 ${action({ kind: 'outlined' })}`}>{t('Back to {app}', { app: app.name })}</button></Page>;
 
   const w = windowOf(request);
@@ -101,9 +106,20 @@ export default function AppLink() {
       // The address only the clinic's reviewers open; the app's server is given it sealed, with the times it checks against the appointment.
       const sealedAddress = await sealToClinic(made.url, dropbox);
       const sealed = await sealReply(key, app.box_key, { v: 2, kind: 'link', clinic: clinic.id, dropbox_version: dropbox.version, sealed_address: sealedAddress, until: made.expires_at, ...(now.opens ? { opens: now.opens.toISOString() } : {}), appointment: request.starts.toISOString() });
-      window.location.assign(backTo(request, { sealed }));
+      const back = backTo(request, { sealed });
+      if (made.left_out?.length) { setGivenWithout(back); setBusy(false); return; }
+      window.location.assign(back);
     } catch (err) {
-      setError((err as { code?: string }).code === 'nothing_to_share' ? t('There is nothing in these records to share yet. Add your documents first, then give the link from the app again.') : t('The link was not made. Check your connection and try again.'));
+      const e = err as { code?: string; message?: string; status?: number };
+      // Written down where the person can copy it for support: what failed, never a record or a key (the message is the device's own).
+      console.error('the link for the clinic was not made:', e.code ?? '', e.status ?? '', e.message ?? '');
+      const offline = e.code === 'unreachable' || err instanceof TypeError || (typeof navigator !== 'undefined' && navigator.onLine === false);
+      setError(e.code === 'nothing_to_share'
+        ? t('There is nothing in these records to share yet. Add your documents first, then give the link from the app again.')
+        : offline
+          ? t('The link was not made. Check your connection and try again.')
+          : t('The link was not made: something in these records could not be prepared, so trying again may not help. Write to support and say what failed.'));
+      setReason(offline || e.code === 'nothing_to_share' ? '' : e.message || t('no reason was given'));
       setBusy(false);
     }
   };
@@ -119,6 +135,7 @@ export default function AppLink() {
       <p className="mt-2 text-sm text-gray-600">{t('You see each time it is opened, and you can end it sooner from Share.')}</p>
       {wrongRecords && <p role="alert" className="mt-3 text-sm text-red-700">{t('This app sends visits to other records than the ones open now. Open those records first, then come back from the app.')}</p>}
       {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
+      {error && reason && <p className="mt-1 text-xs text-gray-600">{t('What failed:')} <code className="break-words font-mono">{reason}</code></p>}
       <div className="mt-5 flex flex-wrap gap-3">
         <button type="button" disabled={busy || wrongRecords} onClick={() => void give()} className={action({ size: 'lg' })}>{t('Give the link')}</button>
         <button type="button" disabled={busy} onClick={() => window.location.assign(backTo(request, { refused: true }))} className={action({ kind: 'outlined', size: 'lg' })}>{t('No')}</button>

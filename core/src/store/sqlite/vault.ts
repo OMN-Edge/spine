@@ -18,13 +18,13 @@ export function vaultRepository(db: Database): VaultRepository {
   const bumpSeq = db.prepare('UPDATE vault_keys SET seq = seq + 1 WHERE user_id = ? RETURNING seq');
   const usage = db.prepare('SELECT COUNT(*) AS objects, COALESCE(SUM(size), 0) AS bytes FROM vault_objects WHERE user_id = ? AND deleted = 0');
   const upsert = db.prepare(`
-    INSERT INTO vault_objects (user_id, id, profile_id, kind, seq, size, wrapped_key, deleted, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+    INSERT INTO vault_objects (user_id, id, profile_id, kind, seq, size, wrapped_key, deleted, created_at, updated_at, digest)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
     ON CONFLICT(user_id, id) DO UPDATE SET profile_id = excluded.profile_id, kind = excluded.kind, seq = excluded.seq,
-      size = excluded.size, wrapped_key = excluded.wrapped_key, updated_at = excluded.updated_at,
+      size = excluded.size, wrapped_key = excluded.wrapped_key, updated_at = excluded.updated_at, digest = excluded.digest,
       created_at = CASE WHEN vault_objects.deleted = 1 THEN excluded.created_at ELSE vault_objects.created_at END, deleted = 0
   `);
-  const tombstone = db.prepare('UPDATE vault_objects SET deleted = 1, size = 0, seq = ?, updated_at = ? WHERE user_id = ? AND id = ?');
+  const tombstone = db.prepare("UPDATE vault_objects SET deleted = 1, size = 0, digest = '', seq = ?, updated_at = ? WHERE user_id = ? AND id = ?");
   const ids = db.prepare('SELECT id FROM vault_objects WHERE user_id = ?');
   const deleteObjects = db.prepare('DELETE FROM vault_objects WHERE user_id = ?');
   const deleteKeys = db.prepare('DELETE FROM vault_keys WHERE user_id = ?');
@@ -39,7 +39,7 @@ export function vaultRepository(db: Database): VaultRepository {
     const freed = current && current.deleted !== 1 ? (current.size as number) : 0;
     if (used.bytes - freed + o.size > maxBytes) return 'quota' as const;
     const { seq } = bumpSeq.get(userId) as { seq: number };
-    upsert.run(userId, o.id, o.profileId, o.kind, seq, o.size, o.wrappedKey, now, now);
+    upsert.run(userId, o.id, o.profileId, o.kind, seq, o.size, o.wrappedKey, now, now, o.digest ?? '');
     return { seq };
   });
 
@@ -51,11 +51,11 @@ export function vaultRepository(db: Database): VaultRepository {
     return { seq };
   });
 
-  const putBack = db.prepare('UPDATE vault_objects SET profile_id = ?, kind = ?, seq = ?, size = ?, wrapped_key = ?, deleted = 0, updated_at = ? WHERE user_id = ? AND id = ?');
+  const putBack = db.prepare('UPDATE vault_objects SET profile_id = ?, kind = ?, seq = ?, size = ?, wrapped_key = ?, digest = ?, deleted = 0, updated_at = ? WHERE user_id = ? AND id = ?');
   const restoreTx = db.transaction((userId: string, before: VaultObjectMeta, seq: number, now: string) => {
     if ((get.get(userId, before.id) as Record<string, unknown> | undefined)?.seq !== seq) return false;
     const next = (bumpSeq.get(userId) as { seq: number }).seq;
-    putBack.run(before.profile_id, before.kind, next, before.size, before.wrapped_key, now, userId, before.id);
+    putBack.run(before.profile_id, before.kind, next, before.size, before.wrapped_key, before.digest, now, userId, before.id);
     return true;
   });
 
@@ -73,7 +73,7 @@ export function vaultRepository(db: Database): VaultRepository {
     let seq = 0;
     for (const o of u.objects) { seq = (bumpSeq.get(userId) as { seq: number }).seq; set.run(o.wrappedKey, seq, now, userId, o.id); }
     seq = (bumpSeq.get(userId) as { seq: number }).seq;
-    db.prepare('UPDATE vault_objects SET wrapped_key = ?, seq = ?, size = ?, updated_at = ? WHERE user_id = ? AND id = ?').run(u.profileWrapped, seq, u.profileSize, now, userId, profileId);
+    db.prepare('UPDATE vault_objects SET wrapped_key = ?, seq = ?, size = ?, digest = ?, updated_at = ? WHERE user_id = ? AND id = ?').run(u.profileWrapped, seq, u.profileSize, u.profileDigest ?? '', now, userId, profileId);
     const rewrap = db.prepare("UPDATE delegations SET wrapped_key = ?, updated_at = ? WHERE owner_user_id = ? AND profile_id = ? AND id = ? AND state IN ('active', 'paused')");
     for (const g of u.grants) rewrap.run(g.wrappedKey, now, userId, profileId, g.id);
     return { seq };
@@ -132,6 +132,10 @@ export function vaultRepository(db: Database): VaultRepository {
     async usage(userId) {
       const uid = owner(userId);
       return usage.get(uid) as { objects: number; bytes: number };
+    },
+
+    async recordDigest(userId, id, digest) {
+      return db.prepare("UPDATE vault_objects SET digest = ? WHERE user_id = ? AND id = ? AND deleted = 0 AND digest = ''").run(digest, owner(userId), id).changes === 1;
     },
 
     async rotateProfile(userId, profileId, update, now, before) {

@@ -143,13 +143,13 @@ const sendAgain = (userId: string, linkId: string): Promise<boolean> => oneAtATi
  * Seals a link's copy under its key or a new one, sends it, and keeps the key. A copy that may have arrived in part is sent again by the next refresh; where it
  * was under a new key, which is lost and the server now holds the link to, the link counts as frozen, so the owner's next change makes another.
  */
-async function seal(host: ShareHost, userId: string, link: ShareLinkSummary, newKey: boolean): Promise<string> {
+async function seal(host: ShareHost, userId: string, link: ShareLinkSummary, newKey: boolean): Promise<{ key: string; leftOut: string[] }> {
   const store = getStore();
   try {
-    const { key, digest } = await host.publish({ link, userId, documentIds: await sharedDocumentIds(userId, link), newKey });
+    const { key, digest, leftOut } = await host.publish({ link, userId, documentIds: await sharedDocumentIds(userId, link), newKey });
     await store.shareLinks.setKey(userId, link.id, key, (await host.recordsMark?.()) ?? null);
     await store.shareLinks.setCopyDigest(userId, link.id, digest);
-    return key;
+    return { key, leftOut: leftOut ?? [] };
   } catch (err) {
     await store.shareLinks.setCopyDigest(userId, link.id, '');
     const had = newKey && (err as { arrived?: boolean }).arrived ? await store.shareLinks.keyFor(userId, link.id) : null;
@@ -239,6 +239,25 @@ function changed(link: ShareLinkSummary, patch: ShareLinkPatch): ShareLinkSummar
 async function sharedDocuments(userId: string, link: LinkSettings) {
   resolveStoredScope(link.scope, link.scope_value); // throws for a row that cannot be trusted, which then shares nothing: never a wider set (P2)
   return getStore().documents.listForShare(asResolvedLink(userId, link));
+}
+
+/** A document with pages whose image a link holds without, for the owner to be told which. */
+export interface LeftOut { document_id: string; title: string | null; pages: number[] }
+
+/** The pages a publish left out (by id), as the documents of the link they are in and their page numbers within each. */
+async function pagesLeftOut(userId: string, link: LinkSettings, pageIds: string[]): Promise<LeftOut[]> {
+  if (pageIds.length === 0) return [];
+  const store = getStore();
+  const wanted = new Set(pageIds);
+  const documents = await sharedDocuments(userId, link);
+  const numbers = new Map<string, Map<string, number>>();
+  const out: LeftOut[] = [];
+  for (const d of documents) {
+    if (!numbers.has(d.source_file_id)) numbers.set(d.source_file_id, new Map((await store.pages.listForSourceFile(userId, d.source_file_id)).map(p => [p.id, p.page_number])));
+    const pages = [...numbers.get(d.source_file_id)!].filter(([id, n]) => wanted.has(id) && n >= d.page_start && n <= d.page_end).map(([, n]) => n - d.page_start + 1).sort((a, b) => a - b);
+    if (pages.length > 0) out.push({ document_id: d.id, title: d.title, pages });
+  }
+  return out;
 }
 
 async function sharedDocumentIds(userId: string, link: LinkSettings): Promise<string[]> {
@@ -426,10 +445,12 @@ export async function shareRoutes(app: HttpApp) {
     const host = hostOf();
     // The sealed copy is made here and sent; the address carries its key after the # (or not at all, for a link that needs approval).
     let url: string;
+    let leftOut: LeftOut[] = [];
     try {
       const created = (await getStore().shareLinks.findFor(req.userId, id))!;
-      const key = await oneAtATime(id, () => seal(host, req.userId, created, true));
-      url = host.addressOf(id, require_approval ? null : key);
+      const sealed = await oneAtATime(id, () => seal(host, req.userId, created, true));
+      url = host.addressOf(id, require_approval ? null : sealed.key);
+      leftOut = await pagesLeftOut(req.userId, created, sealed.leftOut);
       // A link that starts in a language: its documents are translated into it, then the copy is sealed again with them, so the first
       // reader is not kept waiting and does not translate them again on the owner's plan. It says it is being prepared until then.
       if (language) void prepareLink(req.userId, id);
@@ -438,10 +459,13 @@ export async function shareRoutes(app: HttpApp) {
       await host.revoke(id).catch(() => undefined);
       await getStore().shareLinks.revoke(req.userId, id, new Date().toISOString());
       const status = (err as { status?: number }).status;
-      return reply.status(status && status >= 400 && status < 500 ? status : 502).send({ error: (err as Error).message || 'the link could not be published', code: (err as { code?: string }).code });
+      // `unreachable`: the server could not be reached at all, which only the connection explains; anything else failed on this device or at the server.
+      const code = (err as { code?: string }).code ?? (err instanceof TypeError ? 'unreachable' : undefined);
+      return reply.status(status && status >= 400 && status < 500 ? status : 502).send({ error: (err as Error).message || 'the link could not be published', code });
     }
     // `approval_mail`: whether the owner will be told by mail. Without a mailer the requests wait on the Share links page.
-    return reply.status(201).send({ id, url, expires_at: expires.toISOString(), approval_mail: require_approval ? ownerCanBeMailed() : null });
+    // `left_out`: the documents with pages whose image could not be read on this device, which the link holds without it.
+    return reply.status(201).send({ id, url, expires_at: expires.toISOString(), approval_mail: require_approval ? ownerCanBeMailed() : null, left_out: leftOut });
   });
 
   // Browsers waiting to open links that need approval (M-19), and the owner's decision. The mail's link opens the page
@@ -481,7 +505,7 @@ export async function shareRoutes(app: HttpApp) {
         // Access withdrawn: that browser has the key, so the copy is made again under a new one, and the others let in are given it (SECURITY.md S-92).
         const link = decision === 'deny' && found.status === 'approved' && found.link_active ? await store.shareLinks.findFor(req.userId, found.share_link_id) : null;
         if (link) {
-          shareKey = await seal(host, req.userId, link, true);
+          shareKey = (await seal(host, req.userId, link, true)).key;
           await letBackIn(host, req.userId, link.id, shareKey, found.id);
         }
         // One let in by a link that has ended since holds nothing the server still gives.
@@ -599,10 +623,13 @@ export async function shareRoutes(app: HttpApp) {
       const approvalChanged = link.require_approval !== before.require_approval;
       const contentChanged = (['label', 'overview', 'includeScans', 'allowChat', 'allowDownload', 'language', 'scope', 'scopeValue'] as const).some(k => patch[k] !== undefined);
       let url: string | undefined;
+      let leftOut: LeftOut[] = [];
       try {
         const newKey = approvalChanged || (await frozen(req.userId, link.id));
         if (contentChanged || newKey) {
-          const key = await seal(host, req.userId, link, newKey);
+          const sealed = await seal(host, req.userId, link, newKey);
+          const key = sealed.key;
+          leftOut = await pagesLeftOut(req.userId, link, sealed.leftOut);
           if (newKey && !approvalChanged && link.require_approval) await letBackIn(host, req.userId, link.id, key);
           url = host.addressOf(link.id, link.require_approval ? null : key);
         } else if (patch.expiresAt) await host.update({ id: link.id, expiresAt: link.expires_at, requireApproval: link.require_approval });
@@ -611,7 +638,7 @@ export async function shareRoutes(app: HttpApp) {
       }
       await store.shareLinks.update(req.userId, link.id, patch, new Date().toISOString());
       if (patch.language) void prepareLink(req.userId, link.id);
-      return reply.send({ ok: true, url });
+      return reply.send({ ok: true, url, left_out: leftOut });
     });
   });
 

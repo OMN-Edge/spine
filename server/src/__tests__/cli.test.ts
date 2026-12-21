@@ -1,8 +1,9 @@
 import { holdsRecordsInThisRun } from 'spine-core/testing/store-kind.js';
 import { receiptSigner } from '../relay/receipt-key.js';
 import { fakeVaultKeys } from 'spine-core/testing/vault.js';
-import { describe, it, expect, beforeEach } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, chmodSync } from 'fs';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, chmodSync, readFileSync } from 'fs';
+import { digestOf } from '../vault-files.js';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach } from 'vitest';
@@ -337,6 +338,73 @@ describe('delete-user', () => {
   it('reports an unknown account', async () => {
     setUp();
     expect(await runCli(['delete-user', 'ghost@example.com', '--yes'], io())).toBe(1);
+  });
+});
+
+describe('check-vault', () => {
+  const saved = { data: process.env.DATA_DIR, backup: process.env.SPINE_BACKUP_DIR };
+  let dataDir: string;
+  let backupDir: string;
+  afterEach(() => {
+    process.env.DATA_DIR = saved.data; process.env.SPINE_BACKUP_DIR = saved.backup;
+    if (saved.data === undefined) delete process.env.DATA_DIR;
+    if (saved.backup === undefined) delete process.env.SPINE_BACKUP_DIR;
+    for (const dir of [dataDir, backupDir]) if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('names an object whose bytes changed on the disk, puts it back from a good backup copy, and gives a digest to older ones whose copies agree (S-159)', async () => {
+    dataDir = mkdtempSync(path.join(tmpdir(), 'spine-check-data-'));
+    backupDir = mkdtempSync(path.join(tmpdir(), 'spine-check-backup-'));
+    process.env.DATA_DIR = dataDir;
+    process.env.SPINE_BACKUP_DIR = backupDir;
+    await createTestUser();
+    const store = getAccountsStore();
+    const keys = fakeVaultKeys();
+    const now = new Date().toISOString();
+    await store.vault.putKeys(OWNER_ID, { ...keys, kdf_params: JSON.stringify(keys.kdf_params) }, now);
+    const live = path.join(dataDir, 'vault', OWNER_ID);
+    const backup = path.join(backupDir, 'vault', OWNER_ID);
+    mkdirSync(live, { recursive: true }); mkdirSync(backup, { recursive: true });
+    const object = async (id: string, body: string, { digest = true, onDisk = body, inBackup = body }: { digest?: boolean; onDisk?: string; inBackup?: string | null } = {}) => {
+      await store.vault.put(OWNER_ID, { id, profileId: 'profile-0001', kind: 'blob', size: body.length, wrappedKey: 'k', ...(digest ? { digest: digestOf(Buffer.from(body)) } : {}), baseSeq: 0 }, now, 1 << 20);
+      writeFileSync(path.join(live, id), onDisk);
+      if (inBackup !== null) writeFileSync(path.join(backup, id), inBackup);
+    };
+    await object('obj-intact-1', 'sealed-one');
+    await object('obj-damaged1', 'sealed-two', { onDisk: 'sealed-twO' });
+    await object('obj-nobackup', 'sealed-six', { onDisk: 'sealed-siX', inBackup: null });
+    await object('obj-older-01', 'sealed-three', { digest: false });
+    await object('obj-missing1', 'sealed-five');
+    rmSync(path.join(live, 'obj-missing1'));
+    await object('obj-differs1', 'sealed-four', { digest: false, inBackup: 'sealed-fouR' });
+
+    const first = io();
+    expect(await runCli(['check-vault', '--server-stopped'], first)).toBe(1);
+    expect(first.out_).toContain(`damaged: account ${OWNER_ID} object obj-damaged1: the backup copy is good: run again with --restore`);
+    expect(first.out_).toContain(`damaged: account ${OWNER_ID} object obj-nobackup: no backup copy`);
+    expect(first.out_).toContain(`missing: account ${OWNER_ID} object obj-missing1: the backup copy is good: run again with --restore`);
+    expect(first.out_.at(-1)).toMatch(/^4 checked, 2 damaged \(0 put back\), 1 missing, 2 stored before/);
+
+    const second = io();
+    expect(await runCli(['check-vault', '--restore', '--record', '--server-stopped'], second)).toBe(1);
+    expect(second.out_).toContain(`damaged: account ${OWNER_ID} object obj-damaged1: put back from the backup`);
+    expect(second.out_).toContain(`differs from its backup copy, no digest to tell which is right: account ${OWNER_ID} object obj-differs1`);
+    expect(readFileSync(path.join(live, 'obj-damaged1'), 'utf8')).toBe('sealed-two');
+    expect(readFileSync(path.join(live, 'obj-missing1'), 'utf8')).toBe('sealed-five');
+    expect((await store.vault.get(OWNER_ID, 'obj-older-01'))!.digest).toBe(digestOf(Buffer.from('sealed-three')));
+    expect((await store.vault.get(OWNER_ID, 'obj-differs1'))!.digest).toBe('');
+    // A put back that does not read back is said as not put back, and the check still ends with its report.
+    writeFileSync(path.join(live, 'obj-damaged1'), 'sealed-twO');
+    const { objects } = await import('../objects/index.js');
+    const store_ = objects();
+    const real = store_.put.bind(store_);
+    const spy = vi.spyOn(store_, 'put').mockImplementation(async (key, given) => real(key, Buffer.concat([given, Buffer.from('!')])));
+    const third = io();
+    try { expect(await runCli(['check-vault', '--restore', '--server-stopped'], third)).toBe(1); } finally { spy.mockRestore(); }
+    expect(third.out_).toContain(`damaged: account ${OWNER_ID} object obj-damaged1: the backup copy is good: run again with --restore`);
+    expect(third.out_.at(-1)).toMatch(/checked/);
+    // A digest already kept is never replaced.
+    expect(await store.vault.recordDigest(OWNER_ID, 'obj-older-01', 'another')).toBe(false);
   });
 });
 

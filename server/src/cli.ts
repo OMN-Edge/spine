@@ -3,7 +3,8 @@ import { formatReport, usageReport } from './usage-report.js';
 import { pathToFileURL } from 'url';
 import { v4 as uuidv4 } from 'uuid';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { loadStoreConfig } from 'spine-core/config.js';
+import { loadStoreConfig, resolveBackupDir } from 'spine-core/config.js';
+import { objects } from './objects/index.js';
 import { openPool } from 'spine-core/store/postgres/pool.js';
 import { setRelayLogin } from 'spine-core/store/postgres/relay-role.js';
 import { subscriptionOpen } from 'spine-core/billing/plans.js';
@@ -56,6 +57,7 @@ import { giveApp } from './apps/give.js';
  *   npm run cli -- usage [--month=YYYY-MM] [--top=N]   what each account really used, and how near the hidden ceilings (estimates, numbers only)
  *   npm run cli -- receipt-key   a new key for the relay's receipts of translations: the line for relay.env and the line for .env (SECURITY.md M-56)
  *   npm run cli -- relay-login   the relay's own login to a Postgres database, its password read from standard input (SECURITY.md S-143)
+ *   npm run cli -- check-vault [--restore] [--record] [--server-stopped]   the vault's sealed objects checked against what was stored, with what the backup holds of each damaged one
  *   npm run check-embeddings      (with relay.env too: the embedding provider's settings are the relay's)
  *
  * Without --password-stdin a password is generated and printed once. It is never
@@ -93,6 +95,7 @@ const USAGE = `usage:
   usage [--month=YYYY-MM] [--top=N]
   receipt-key
   relay-login
+  check-vault [--restore] [--record] [--server-stopped]
   check-embeddings`;
 
 async function choosePassword(flags: string[], io: CliIo): Promise<{ password: string; generated: boolean }> {
@@ -456,6 +459,22 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
 
     // Sends one short sentence to the embedding service and says what came back: whether the endpoint, project and
     // model are right, how many numbers, how long it took. Nothing of any document is sent.
+    // A disk can change a stored byte and say nothing: each object is checked against the digest kept when it was stored (SECURITY.md S-159).
+    case 'check-vault': {
+      const { checkVault } = await import('./vault-check.js');
+      const backupDir = objects().kind === 'filesystem' ? resolveBackupDir() : null;
+      // `--server-stopped`: no write can be landing, so one that differs is not looked at again after a wait.
+      const found = await checkVault({ backupDir, restore: flags.includes('--restore'), record: flags.includes('--record'), ...(flags.includes('--server-stopped') ? { settleMs: 0 } : {}) });
+      for (const d of found.damaged) {
+        const backup = d.backup === 'good' ? (d.restored ? 'put back from the backup' : 'the backup copy is good: run again with --restore') : d.backup === 'damaged' ? 'the backup copy is damaged too: the person uploads that file again' : 'no backup copy';
+        io.out(`damaged: account ${d.account} object ${d.id}: ${backup}`);
+      }
+      for (const d of found.missing) io.out(`missing: account ${d.account} object ${d.id}: ${d.backup === 'good' ? (d.restored ? 'put back from the backup' : 'the backup copy is good: run again with --restore') : d.backup === 'damaged' ? 'the backup copy is damaged: the person uploads that file again' : 'no backup copy'}`);
+      for (const d of found.disagree) io.out(`differs from its backup copy, no digest to tell which is right: account ${d.account} object ${d.id}`);
+      io.out(`${found.checked} checked, ${found.damaged.length} damaged (${found.damaged.filter(d => d.restored).length} put back), ${found.missing.length} missing, ${found.unchecked} stored before digests were kept${flags.includes('--record') ? ` (${found.recorded} given one, agreeing with the backup)` : ' (--record gives one to those whose backup copy agrees)'}`);
+      return [...found.damaged, ...found.missing].some(d => !d.restored) || found.disagree.length > 0 ? 1 : 0;
+    }
+
     case 'check-embeddings': {
       const { getEmbedder } = await import('spine-core/embedding/index.js');
       const embedder = getEmbedder();

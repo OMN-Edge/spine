@@ -67,8 +67,9 @@ export function copySlice(source: Database, dest: Database, o: SliceOptions): Sl
       for (const p of covered) {
         if (pageIds.has(p.id as string)) continue;
         pageIds.add(p.id as string);
+        // An empty path is a page whose image is left out (its file could not be read): the page goes without one, as if scans were not shared.
         const to = o.includeScans ? o.imagePathOf(p.id as string, p.image_path as string) : '';
-        if (o.includeScans) images.push({ pageId: p.id as string, from: p.image_path as string, to });
+        if (to) images.push({ pageId: p.id as string, from: p.image_path as string, to });
         insert('pages', cut('pages', p, { image_path: to }));
       }
     }

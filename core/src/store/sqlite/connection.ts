@@ -61,6 +61,8 @@ type InPlace = [table: string, column: string, definition: string];
 const textColumns = (table: string, columns: string[]): InPlace[] => columns.map(column => [table, column, 'TEXT']);
 
 const IN_PLACE: InPlace[] = [
+  // The SHA-256 of a vault object's sealed bytes as they were stored, checked before they are served or backed up: none for an object stored before.
+  ['vault_objects', 'digest', "TEXT NOT NULL DEFAULT ''"],
   // When a file restored from an export arrived in this archive (its `uploaded_at` is when it was first uploaded, elsewhere): none for any other upload.
   ['source_files', 'received_at', 'TEXT'],
   // How many times an app changed what a person approves, and which of those each person approved (SECURITY.md M-61): none before.

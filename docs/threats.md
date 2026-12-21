@@ -110,9 +110,9 @@ Each row is something an attacker or an accident could do, what in Spine stops i
 
 | | |
 | --- | --- |
-| **The threat** | A deletion, a bug or a reset that starts over removes records that cannot be got back (ASVS V14) |
-| **What stops it** | A daily snapshot of the accounts database and a copy of the sealed vault; anything the vault removes stays in the backup for a week before it goes (**S-60**); the whole archive can be exported at any time |
-| **How it is checked** | `backup.test.ts`; the host report restores the newest snapshot onto a copy and checks it |
+| **The threat** | A deletion, a bug, a reset that starts over, or a disk that changes stored bytes without an error, removes or spoils records that cannot be got back (ASVS V14) |
+| **What stops it** | A daily snapshot of the accounts database and a copy of the sealed vault; anything the vault removes stays in the backup for a week before it goes (**S-60**); the SHA-256 of each sealed object kept as it was stored, checked when it is served, read back when it is written, and checked with its copy by every backup run, which puts a damaged one back from a good copy (**S-159**); the whole archive can be exported at any time |
+| **How it is checked** | `backup.test.ts`, `vault.test.ts`, `cli.test.ts` (`check-vault`); the host report restores the newest snapshot onto a copy and checks it |
 | **What is left** | Losing both the master password and the recovery kit means the records cannot be opened by anyone, by design |
 
 ### Personal data leaves for third parties

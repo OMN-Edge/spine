@@ -147,6 +147,7 @@ cd server && npm run cli -- open-app <client_id>             # opens a clinic ap
 cd server && npm run cli -- give-app <client_id> you@example.com  # gives a clinic app whose developer's account was deleted to another account, as the support job would
 cd server && npm run cli -- sandbox-people                   # a test copy only (SPINE_DOMAIN unset, localhost, 127.0.0.1, [::1], or a name under .localhost or .test, and every account under .test or .localhost): invented people to try a clinic app with
 cd server && npm run cli -- usage [--month=YYYY-MM] [--top=N]  # what each account used (AI cost estimate, questions, translation, links, storage) and how near the hidden ceilings
+cd server && npm run cli -- check-vault [--restore] [--record] [--server-stopped]  # the vault's sealed objects checked against the checksum kept when stored, with what the backup holds of a damaged one (SECURITY.md S-159)
 
 # Install and build (npm workspaces: one install at the root; core is built first because server and web use it)
 npm ci && npm run build

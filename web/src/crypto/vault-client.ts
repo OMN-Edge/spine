@@ -74,6 +74,14 @@ const defaultFetch: Fetch = async (input, init) => {
   return res;
 };
 
+/** The `code` of a refusal read synchronously as bytes (`{ error, code }`), such as `damaged`; none when it is not that. */
+export function refusalCode(body: unknown): string | undefined {
+  try {
+    const code = (JSON.parse(new TextDecoder().decode(body as ArrayBuffer)) as { code?: unknown }).code;
+    return typeof code === 'string' ? code : undefined;
+  } catch { return undefined; }
+}
+
 async function fail(res: Response): Promise<never> {
   const err = await responseError(res, `request failed (${res.status})`);
   if (res.status === 409 && err.code !== 'key_replaced') throw new ConflictError();
@@ -362,7 +370,7 @@ export class VaultSession {
     xhr.open('GET', `${this.base}/objects/${encodeURIComponent(id)}`, false);
     xhr.responseType = 'arraybuffer';
     xhr.send();
-    if (xhr.status !== 200) throw Object.assign(new Error(`could not read an object of the vault (${xhr.status})`), { status: xhr.status });
+    if (xhr.status !== 200) throw Object.assign(new Error(`could not read an object of the vault (${xhr.status})`), { status: xhr.status, code: refusalCode(xhr.response) });
     return openObjectNow(this.keyOf(xhr.getResponseHeader('x-spine-profile') ?? ''), kind, id, new Uint8Array(xhr.response as ArrayBuffer), xhr.getResponseHeader('x-spine-wrapped-key') ?? '');
   }
 

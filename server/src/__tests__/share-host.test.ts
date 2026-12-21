@@ -12,13 +12,15 @@ describe('share links made by a device', () => {
   let app: Awaited<ReturnType<typeof buildTestApp>>;
   let cookie: string;
   let doc: string;
+  let page: string;
+  let leftOut: string[] | undefined;
   const calls: string[] = [];
   let published: PublishInput[] = [];
   let failWith: (Error & { status?: number }) | null = null;
   let keyCounter = 0;
 
   const host: ShareHost = {
-    async publish(input) { if (failWith) throw failWith; published.push(input); calls.push(`publish${input.newKey ? ':new-key' : ''}`); return { key: `key-${++keyCounter}`, published: true, digest: `digest-${keyCounter}` }; },
+    async publish(input) { if (failWith) throw failWith; published.push(input); calls.push(`publish${input.newKey ? ':new-key' : ''}`); return { key: `key-${++keyCounter}`, published: true, digest: leftOut ? '' : `digest-${keyCounter}`, leftOut }; },
     async update(l) { calls.push(`update:${l.requireApproval}`); },
     async revoke(id) { if (failWith) throw failWith; calls.push(`revoke:${id.length > 0}`); },
     async pull() { calls.push('pull'); },
@@ -34,11 +36,11 @@ describe('share links made by a device', () => {
   beforeAll(async () => {
     app = await buildTestApp();
     cookie = await loginSession(app);
-    doc = (await seedDocument({})).id;
+    ({ id: doc, pageId: page } = (await seedDocument({})) as { id: string; pageId: string });
     useShareHost(host);
   });
   afterAll(() => useShareHost(testShareHost));
-  beforeEach(() => { calls.length = 0; published = []; failWith = null; });
+  beforeEach(() => { calls.length = 0; published = []; failWith = null; leftOut = undefined; });
 
   const call = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: unknown) => app.inject({ method, url, headers: { cookie }, payload: payload as object | undefined });
   const create = (extra: Record<string, unknown> = {}) => call('POST', '/api/share-links', { scope: 'document_ids', scope_value: [doc], ...extra });
@@ -289,4 +291,23 @@ describe('share links made by a device', () => {
     expect((await call('POST', '/api/share-requests/req-3/decision', { decision: 'approve' })).statusCode).toBe(502);
     expect((await call('GET', '/api/share-requests/req-3')).json().status).toBe('pending');
   });
+
+  it('says which documents went without the picture of a page the device could not read, and makes the link', async () => {
+    leftOut = [page];
+    const res = await create({ include_scans: true });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().left_out).toEqual([{ document_id: doc, title: null, pages: [1] }]);
+    leftOut = undefined;
+    expect((await create()).json().left_out).toEqual([]);
+  });
+
+  it('tells a link that failed for want of the server from one that failed on the device', async () => {
+    failWith = new TypeError('Failed to fetch');
+    expect((await create()).json()).toMatchObject({ code: 'unreachable' });
+    failWith = Object.assign(new Error('could not open: wrong key, wrong place or changed bytes'), { name: 'OpenError' });
+    const res = await create();
+    expect(res.statusCode).toBe(502);
+    expect(res.json().code).toBeUndefined();
+  });
 });
+
