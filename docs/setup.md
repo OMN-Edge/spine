@@ -228,6 +228,7 @@ sudo systemctl start spine-backup                             # a backup now, in
 - **Test a restore once**, before you need one: [SECURITY.md, Operational response](../SECURITY.md#operational-response).
 - **Do not load real documents and then update across a schema change** other than a new column with a default, which is added when the database is opened. There is no migration runner yet, and an older-shaped database is refused at startup (it tells you how many records it holds). Look at the history of `core/src/store/sqlite/schema-accounts.ts` and `schema-records.ts` for changes before updating, and take a backup first. (The records schema is built by each device when it opens its vault; the server's database holds accounts only.)
 - `sudo systemctl status` for any unit, and `npm run cli -- list-users` to see accounts.
+- **A backup that failed naming a vault object** found one whose bytes changed on the disk since it was stored (a disk can do that without an error, more often on a USB stick or a power supply that sags). `npm run cli -- check-vault` says what the backup holds of each; `check-vault --restore` puts back those whose backup copy is good. One whose backup copy is damaged too is a file its owner uploads again. `check-vault --record` gives a checksum to objects stored before checksums were kept, where their backup copy agrees.
 
 ## What the server keeps
 

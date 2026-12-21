@@ -97,7 +97,7 @@ export const asLogEntry = (r: OperatorLogRecord): OperatorLogRecord => ({ ...r, 
 
 // The vault.
 
-export const VAULT_OBJECT_COLUMNS = 'id, profile_id, kind, seq, size, wrapped_key, deleted, created_at, updated_at';
+export const VAULT_OBJECT_COLUMNS = 'id, profile_id, kind, seq, size, wrapped_key, deleted, created_at, updated_at, digest';
 export const VAULT_KEY_COLUMNS = 'user_id, kdf_salt, kdf_params, wrapped_by_master, wrapped_by_recovery, public_key, wrapped_private_key, reset_verifier, seq, created_at, updated_at';
 
 export const asVaultObject = (r: Row): VaultObjectMeta => ({
@@ -110,6 +110,7 @@ export const asVaultObject = (r: Row): VaultObjectMeta => ({
   deleted: Number(r.deleted) === 1,
   created_at: text(r.created_at),
   updated_at: text(r.updated_at),
+  digest: r.digest == null ? '' : text(r.digest),
 });
 
 export const asVaultKeys = (r: Row): VaultKeysRecord => ({

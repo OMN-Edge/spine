@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { objects } from './objects/index.js';
 import type { ByteRange } from './objects/types.js';
 
@@ -13,7 +14,49 @@ function keyOf(userId: string, id: string): string {
   return `vault/${userId}/${id}`;
 }
 
-export const writeObject = (userId: string, id: string, bytes: Buffer): Promise<void> => objects().put(keyOf(userId, id), bytes);
+/** What a vault object's row keeps of its sealed bytes: their SHA-256, base64url. */
+export const digestOf = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('base64url');
+
+/**
+ * Whether the bytes stored for an object are still those its row's digest names: read through once and hashed, held nowhere. Null when the store does
+ * not have them. A row without a digest (stored before it was kept) is not checked, and answers true.
+ */
+export async function storedIntact(userId: string, id: string, digest: string): Promise<boolean | null> {
+  if (!digest) return true;
+  const opened = await objects().stream(keyOf(userId, id));
+  if (!opened) return null;
+  const hash = createHash('sha256');
+  for await (const chunk of opened.body) hash.update(chunk as Buffer);
+  return hash.digest('base64url') === digest;
+}
+
+/**
+ * The objects this process is writing now. An object's row (with its new digest) is written before its bytes, so until they land the bytes on the
+ * disk are the old ones: such an object is being written, not damaged. Another process (the backup, check-vault) waits and looks again instead.
+ */
+const writing = new Set<string>();
+export const beingWritten = (userId: string, id: string): boolean => writing.has(keyOf(userId, id));
+
+export async function writeObject(userId: string, id: string, bytes: Buffer): Promise<void> {
+  const key = keyOf(userId, id);
+  writing.add(key);
+  try { await objects().put(key, bytes); } finally { writing.delete(key); }
+}
+
+/** How long a process that is not the server waits before it looks again at an object that differs from its digest: a write may be landing. */
+export const SETTLE_MS = 10_000;
+
+/**
+ * For the backup and check-vault, which do not see the server's writes: whether an object that differed from its digest still does after a while, with
+ * the row read again (a write over it brings a new digest). False when it now matches, or was written over or removed meanwhile.
+ */
+export async function stillDamaged(userId: string, id: string, digest: string, wait = SETTLE_MS, intact: () => Promise<boolean | null> = () => storedIntact(userId, id, digest)): Promise<boolean> {
+  await new Promise(resolve => setTimeout(resolve, wait));
+  const { getAccountsStore } = await import('spine-core/store/index.js');
+  const row = await getAccountsStore().vault.get(userId, id);
+  if (!row || row.deleted || row.digest !== digest) return false;
+  return (await intact()) === false;
+}
 
 export const readObject = (userId: string, id: string): Promise<Buffer | null> => objects().get(keyOf(userId, id));
 

@@ -7,6 +7,9 @@ import { buildTestApp } from './helpers/app.js';
 import { OWNER_ID } from './helpers/seed.js';
 import { getStore } from 'spine-core/store/index.js';
 import { removeFromBackup, runBackup } from '../backup.js';
+import { getAccountsStore } from 'spine-core/store/index.js';
+import { fakeVaultKeys } from 'spine-core/testing/vault.js';
+import { digestOf } from '../vault-files.js';
 
 /** P11: spine.db and data/vault/ must be restorable. */
 
@@ -139,6 +142,25 @@ describe('runBackup — vault mirror', () => {
     expect(existsSync(path.join(backupDir, 'vault', 'u1'))).toBe(false);
     expect(existsSync(removedAt('2026-11-03', 'u1', 'obj-ffffffff'))).toBe(false);
     expect(readFileSync(removedAt('2026-11-03', 'u2', 'obj-gggggggg'), 'utf8')).toBe('two'); // another account's stay
+  });
+
+  it('copies an object only as it was stored, and keeps the copy it had of one whose bytes changed on the disk (S-159)', async () => {
+    const store = getAccountsStore();
+    await store.vault.putKeys(OWNER_ID, { ...fakeVaultKeys(), kdf_params: JSON.stringify(fakeVaultKeys().kdf_params) }, new Date().toISOString());
+    const stored = (id: string, body: string) => store.vault.put(OWNER_ID, { id, profileId: 'profile-0001', kind: 'blob', size: body.length, wrappedKey: 'k', digest: digestOf(Buffer.from(body)), baseSeq: 0 }, new Date().toISOString(), 1e9);
+    await stored('obj-intact01', 'sealed-intact');
+    await stored('obj-damaged1', 'sealed-damage');
+    seedVault(OWNER_ID, 'obj-intact01', 'sealed-intact');
+    seedVault(OWNER_ID, 'obj-damaged1', 'sealed-damage', new Date('2026-11-03T21:46:57Z'));
+    expect((await runBackup({ dataDir, backupDir, keep: 7, settleMs: 0 })).vaultDamaged).toEqual([]);
+    expect(readFileSync(mirrored(OWNER_ID, 'obj-damaged1'), 'utf8')).toBe('sealed-damage');
+    // One byte changes on the disk, and the file's time and size do not.
+    seedVault(OWNER_ID, 'obj-damaged1', 'sealed-dameGe', new Date('2026-11-03T21:46:57Z'));
+    utimesSync(path.join(backupDir, 'vault', OWNER_ID, 'obj-damaged1'), new Date('2020-01-01'), new Date('2020-01-01'));
+    const second = await runBackup({ dataDir, backupDir, keep: 7, settleMs: 0 });
+    expect(second.vaultDamaged).toEqual([`${OWNER_ID}/obj-damaged1`]);
+    expect(readFileSync(mirrored(OWNER_ID, 'obj-damaged1'), 'utf8')).toBe('sealed-damage');
+    expect(readdirSync(path.join(backupDir, 'vault', OWNER_ID)).filter(f => f.endsWith('.part'))).toEqual([]);
   });
 
   it('leaves a write in flight alone and does not copy data/shares', async () => {

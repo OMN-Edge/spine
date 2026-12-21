@@ -160,9 +160,12 @@ CREATE TABLE IF NOT EXISTS vault_objects (
   deleted INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  digest TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (user_id, id)
 );
 CREATE INDEX IF NOT EXISTS idx_vault_objects_seq ON vault_objects(user_id, seq);
+-- The SHA-256 of an object's sealed bytes as they were stored, checked before they are served or backed up: '' for one stored before.
+ALTER TABLE vault_objects ADD COLUMN IF NOT EXISTS digest TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS shared_bundles (
   id TEXT PRIMARY KEY,

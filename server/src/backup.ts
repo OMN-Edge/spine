@@ -1,10 +1,12 @@
 import { privateByDefault, keepPrivate } from './permissions.js';
-import { existsSync, mkdirSync, readdirSync, statSync, copyFileSync, renameSync, rmSync, utimesSync } from 'fs';
+import { existsSync, readFileSync, mkdirSync, readdirSync, statSync, copyFileSync, renameSync, rmSync, utimesSync, openSync, readSync, writeSync, closeSync } from 'fs';
+import { createHash } from 'crypto';
 import path from 'path';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { loadStoreConfig, resolveBackupDir, resolveDataDir } from 'spine-core/config.js';
 import { useAccountsStore } from './store.js';
 import { objects } from './objects/index.js';
+import { SETTLE_MS, stillDamaged } from './vault-files.js';
 
 /**
  * SECURITY.md P11: `data/spine.db` and `data/vault/` must be restorable.
@@ -44,6 +46,8 @@ export interface BackupOptions {
   files?: boolean;
   /** Days an object the vault removed stays in the backup, in `vault-removed/<day>/` (default 7, or `SPINE_BACKUP_TRASH_DAYS`); 0 drops it at once, as the mirror used to (SECURITY.md S-60). */
   trashDays?: number;
+  /** How long to wait before looking again at an object that differs from its digest (a write may be landing); tests shorten it. */
+  settleMs?: number;
 }
 
 export interface BackupResult {
@@ -51,6 +55,11 @@ export interface BackupResult {
   snapshot: string | null;
   /** Sealed vault objects newly copied or replaced by this run. */
   vaultCopied: number;
+  /**
+   * Objects (`<account>/<id>`) whose bytes on the disk are not what was stored (their digest), read twice: not copied, so the backup keeps the copy
+   * it had. The operator restores them from it (`check-vault`).
+   */
+  vaultDamaged: string[];
   /** Older snapshots removed by retention. */
   snapshotsPruned: string[];
 }
@@ -75,8 +84,38 @@ function timestamp(now: Date): string {
  * an account's out at once when the account is deleted. A user's whole directory is removed only
  * by `deleteAccount`, so an empty or missing `data/vault` can never empty the backup.
  */
-function mirrorVault(from: string, to: string, removed: string | null): number {
-  if (!existsSync(from)) return 0;
+/**
+ * Copies `source` to `target` through a file beside it, hashing what is read, and puts it in place only if the hash is `digest`: what reaches the
+ * backup is what was stored, even when the disk reads a byte wrongly now and then. Tried twice. False when both reads differ from it.
+ */
+function copyChecked(source: string, target: string, digest: string): boolean {
+  const part = `${target}.part`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const hash = createHash('sha256');
+    const input = openSync(source, 'r');
+    const output = openSync(part, 'w', 0o600);
+    try {
+      const chunk = Buffer.alloc(1 << 20);
+      for (let n; (n = readSync(input, chunk, 0, chunk.length, null)) > 0;) {
+        hash.update(chunk.subarray(0, n));
+        writeSync(output, chunk, 0, n);
+      }
+    } finally {
+      closeSync(input);
+      closeSync(output);
+    }
+    if (hash.digest('base64url') === digest) { renameSync(part, target); return true; }
+    rmSync(part, { force: true });
+  }
+  return false;
+}
+
+/** What the mirror knows of each object it copies: its digest, '' when it was stored before digests were kept (copied unchecked). */
+type DigestOf = (userId: string, id: string) => string;
+
+function mirrorVault(from: string, to: string, removed: string | null, digestOf: DigestOf = () => ''): { copied: number; damaged: string[] } {
+  const damaged: string[] = [];
+  if (!existsSync(from)) return { copied: 0, damaged };
   let copied = 0;
   for (const user of readdirSync(from, { withFileTypes: true })) {
     if (!user.isDirectory()) continue;
@@ -99,7 +138,9 @@ function mirrorVault(from: string, to: string, removed: string | null): number {
         // a millisecond older on Linux with Node 22: about half the vault looked changed on every run.
         if (t.size === s.size && t.mtimeMs >= s.mtimeMs - MTIME_EPSILON_MS) continue;
       }
-      copyFileSync(source, target);
+      const digest = digestOf(user.name, entry.name);
+      if (!digest) copyFileSync(source, target);
+      else if (!copyChecked(source, target, digest)) { damaged.push(`${user.name}/${entry.name}`); continue; }
       utimesSync(target, s.atimeMs / 1000, s.mtimeMs / 1000);
       copied += 1;
     }
@@ -111,7 +152,19 @@ function mirrorVault(from: string, to: string, removed: string | null): number {
       renameSync(gone, path.join(removed, user.name, entry.name));
     }
   }
-  return copied;
+  return { copied, damaged };
+}
+
+/** The digests the store keeps for the objects of each account the vault has a directory for. */
+async function digestsOf(vaultDir: string): Promise<DigestOf> {
+  const known = new Map<string, Map<string, string>>();
+  if (existsSync(vaultDir)) {
+    for (const user of readdirSync(vaultDir, { withFileTypes: true })) {
+      if (!user.isDirectory()) continue;
+      known.set(user.name, new Map((await getAccountsStore().vault.list(user.name, 0)).filter(o => !o.deleted && o.digest).map(o => [o.id, o.digest])));
+    }
+  }
+  return (userId, id) => known.get(userId)?.get(id) ?? '';
 }
 
 const DAY_MS = 86_400_000;
@@ -162,6 +215,7 @@ export async function runBackup({
   database = true,
   files = true,
   trashDays,
+  settleMs = SETTLE_MS,
 }: BackupOptions): Promise<BackupResult> {
   mkdirSync(backupDir, { recursive: true, mode: 0o700 });
 
@@ -172,13 +226,24 @@ export async function runBackup({
   // SQLite); this file only decides where it goes and what to keep.
   if (snapshot) await getAccountsStore().maintenance.snapshotTo(snapshot);
 
-  // After the snapshot, never before: an object's file is written before its row, so files
-  // copied now are at least as new as the rows just snapshotted.
+  // After the snapshot, never before: an object's row is written before its file, so the files copied now are those of the rows just
+  // snapshotted, or newer.
   const days = trashDays ?? trashDaysFromEnvironment();
-  const vaultCopied = files ? mirrorVault(path.join(dataDir, 'vault'), path.join(backupDir, 'vault'), days > 0 ? path.join(backupDir, REMOVED, dayOf(now)) : null) : 0;
+  const mirrored = files ? mirrorVault(path.join(dataDir, 'vault'), path.join(backupDir, 'vault'), days > 0 ? path.join(backupDir, REMOVED, dayOf(now)) : null, await digestsOf(path.join(dataDir, 'vault'))) : { copied: 0, damaged: [] };
+  // One being written over while the mirror ran (its row first, then its bytes) differs from its digest without being damaged, and the next run
+  // copies it. Only one that still differs after a while, under the same row, is said to be damaged.
+  const given = await digestsOf(path.join(dataDir, 'vault'));
+  const damaged: string[] = [];
+  for (const object of mirrored.damaged) {
+    const [account, id] = object.split('/') as [string, string];
+    const file = path.join(dataDir, 'vault', account, id);
+    const hashed = async () => (existsSync(file) ? createHash('sha256').update(readFileSync(file)).digest('base64url') === given(account, id) : null);
+    if (await stillDamaged(account, id, given(account, id), settleMs, hashed)) damaged.push(object);
+  }
+  mirrored.damaged = damaged;
   if (files) pruneRemoved(backupDir, now, days);
 
-  return { snapshot, vaultCopied, snapshotsPruned: pruneSnapshots(backupDir, keep) };
+  return { snapshot, vaultCopied: mirrored.copied, vaultDamaged: mirrored.damaged, snapshotsPruned: pruneSnapshots(backupDir, keep) };
 }
 
 /** CLI entry point: `node dist/backup.js`, run by spine-backup.service. */
@@ -202,6 +267,9 @@ async function main(): Promise<void> {
       `${result.vaultCopied} vault object(s) mirrored, ` +
       `${result.snapshotsPruned.length} old snapshot(s) pruned`,
   );
+  // Said, and the run ends as failed, so the unit's state shows it; the backup keeps the copy it had of each.
+  for (const object of result.vaultDamaged) console.error(`backup: vault object ${object} is not what was stored (its bytes changed on the disk); the backup kept its earlier copy. Run: npm run cli -- check-vault`);
+  if (result.vaultDamaged.length > 0) process.exitCode = 1;
 }
 
 // Only when executed directly, so importing this in a test does not run it.

@@ -4,6 +4,15 @@
 
 ## Unreleased
 
+### For whoever runs an instance
+
+- The server keeps a checksum (SHA-256) of each sealed vault object when it is stored, checks it before serving an object from the machine's own disk, and the backup checks it before copying one. A disk can change a stored byte, or read one wrongly, without an error: such an object is answered as damaged rather than sent, and the backup keeps the copy it had and ends as failed, naming it. `npm run cli -- check-vault` checks every object and says what the backup holds of each damaged one; `--restore` puts back those whose backup copy is good, and `--record` gives a checksum to objects stored before, where their backup copy agrees. The column is added to an existing database in place; objects stored before have none until `--record` or their next write.
+
+### For people who use Spine
+
+- A link is made even when a page's picture cannot be read on this device (its file is damaged, or does not open): the page goes without its picture, and Spine says which document and pages, to upload again. One damaged file used to stop every link, with a message that blamed the connection.
+- When a link for a clinic's app is not made for a reason other than the connection, the page says what failed instead of asking to check the connection.
+
 ## 1.2.0
 
 ### For whoever runs an instance

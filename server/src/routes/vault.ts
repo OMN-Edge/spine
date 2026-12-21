@@ -7,7 +7,8 @@ import { chargeOwnRead } from '../plans/links.js';
 import { billingOn } from '../billing/settings.js';
 import { hashPassword, normaliseEmail } from '../identity/index.js';
 import { AUTH_VALUE, DEFAULT_KDF, parseKdfParams, parseVaultKeys, pretendSalt, sealed } from '../vault-keys.js';
-import { OBJECT_ID, readObject, removeObject, streamObject, writeObject } from '../vault-files.js';
+import { OBJECT_ID, beingWritten, digestOf, readObject, removeObject, storedIntact, streamObject, writeObject } from '../vault-files.js';
+import { objects } from '../objects/index.js';
 import { RangeNotSatisfiable } from '../objects/types.js';
 import { bytesSent, rangeAsked, rangeRefused, streamedHeaders } from '../ranges.js';
 import { readSlots } from '../read-slots.js';
@@ -183,6 +184,23 @@ export async function getObject(req: ObjectRead, reply: FastifyReply, ownerId: s
   // Counted for whoever reads: someone let in does not use up the owner's (S-115).
   const release = readSlots.take(`vault:${req.userId}`);
   if (!release) return reply.status(429).send({ error: 'too many reads are open at once; try again in a moment', code: 'too_many_reads' });
+  // On a disk of the machine's own, the bytes are checked against what was stored before any is sent, within the account's read slot: a disk can
+  // change a stored byte, or read one wrongly, and say nothing. Read again once, since a wrong read can pass; still wrong, the device is told it is
+  // damaged (and leaves it out of a link) rather than given bytes that will not open. Not in a bucket, where each read is fetched and paid for again.
+  // Only a whole read, which is what a device opens: a part (`Range`) or a `HEAD` would make the server read the whole object for a byte.
+  if (meta.digest && objects().kind === 'filesystem' && req.method === 'GET' && !req.headers.range) {
+    let intact: boolean | null;
+    try {
+      intact = (await storedIntact(ownerId, req.params.id, meta.digest)) || (await storedIntact(ownerId, req.params.id, meta.digest));
+      // A write over it that has not landed yet (its row is written before its bytes), or landed meanwhile: not damaged, only changing. Served as it is.
+      if (intact === false && (beingWritten(ownerId, req.params.id) || (await getAccountsStore().vault.get(ownerId, req.params.id))?.seq !== meta.seq)) intact = null;
+    } catch (err) { release(); throw err; }
+    if (intact === false) {
+      release();
+      req.log.error({ account: ownerId, object: req.params.id }, 'a sealed object is not what was stored: its bytes changed on the disk');
+      return reply.status(500).send({ error: 'this object’s stored bytes are damaged', code: 'damaged' });
+    }
+  }
   let opened: Awaited<ReturnType<typeof streamObject>>;
   // A `Range` reads part of it, so a large object's download cut off goes on from where it stopped.
   try { opened = await streamObject(ownerId, req.params.id, rangeAsked(req.headers, `"${meta.seq}"`)); } catch (err) {
@@ -254,7 +272,7 @@ export async function putObject(req: ObjectWrite, reply: FastifyReply, ownerId: 
   }
   // What a write over an object replaces (the index, a person's record: small ones), kept until the new bytes are stored.
   const before = held && !held.deleted && held.seq === Number(base) ? await readObject(ownerId, id) : null;
-  const result = await store.vault.put(ownerId, { id, profileId: profile, kind, size: body.length, wrappedKey, baseSeq: Number(base), profileWrapped }, new Date().toISOString(), await vaultBytesFor(ownerId));
+  const result = await store.vault.put(ownerId, { id, profileId: profile, kind, size: body.length, wrappedKey, digest: digestOf(body), baseSeq: Number(base), profileWrapped }, new Date().toISOString(), await vaultBytesFor(ownerId));
   if (result === 'no_vault') return reply.status(404).send({ error: 'this account has no vault yet', code: 'no_vault' });
   if (result === 'key_replaced') return reply.status(409).send({ error: 'the key of these records was replaced; fetch it again', code: 'key_replaced' });
   if (result === 'conflict') return reply.status(409).send({ error: 'this object changed elsewhere; fetch it again', code: 'conflict' });

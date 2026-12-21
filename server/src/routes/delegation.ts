@@ -10,7 +10,7 @@ import { accessMail, mailAfter } from '../identity/index.js';
 import { named } from '../mail/i18n.js';
 import { removeShare } from '../shared-files.js';
 import { endOtherSessions } from '../identity/index.js';
-import { OBJECT_ID, readObject, removeObject, writeObject } from '../vault-files.js';
+import { digestOf, OBJECT_ID, readObject, removeObject, writeObject } from '../vault-files.js';
 import { sealed } from '../vault-keys.js';
 import { tellDates } from './reminders.js';
 import { PASS_MS, relaySettings } from './relay.js';
@@ -328,7 +328,7 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
         }
         copied.push(grant.profile_id);
         await writeObject(req.userId, grant.profile_id, bytes);
-        done = await repo().promote(req.userId, grant.id, { profileWrapped, profileSize: bytes.length, objects: objectList.map(o => ({ id: o.id as string, wrappedKey: o.wrapped_key as string })), grants: grantList.map(g => ({ id: g.id as string, wrappedKey: g.wrapped_key === null ? null : (g.wrapped_key as string) })), former: { grantId: (formerId as string | undefined) ?? randomUUID(), wrappedKey: formerKey } }, new Date().toISOString(),
+        done = await repo().promote(req.userId, grant.id, { profileWrapped, profileSize: bytes.length, profileDigest: digestOf(bytes), objects: objectList.map(o => ({ id: o.id as string, wrappedKey: o.wrapped_key as string })), grants: grantList.map(g => ({ id: g.id as string, wrappedKey: g.wrapped_key === null ? null : (g.wrapped_key as string) })), former: { grantId: (formerId as string | undefined) ?? randomUUID(), wrappedKey: formerKey } }, new Date().toISOString(),
           // Under the step's locks: what moves is what was copied, from the owner it was copied from, or nothing changes.
           async move => {
             const moving = [...move.objectIds].sort();
@@ -386,7 +386,7 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
       const before = await readObject(req.userId, req.params.profile);
       let done: Awaited<ReturnType<typeof store.vault.rotateProfile>>;
       try {
-        done = await store.vault.rotateProfile(req.userId, req.params.profile, { profileWrapped, profileSize: bytes.length, objects: objectList.map(o => ({ id: o.id as string, wrappedKey: o.wrapped_key as string })), grants: grantList.map(g => ({ id: g.id as string, wrappedKey: g.wrapped_key as string })) }, now,
+        done = await store.vault.rotateProfile(req.userId, req.params.profile, { profileWrapped, profileSize: bytes.length, profileDigest: digestOf(bytes), objects: objectList.map(o => ({ id: o.id as string, wrappedKey: o.wrapped_key as string })), grants: grantList.map(g => ({ id: g.id as string, wrappedKey: g.wrapped_key as string })) }, now,
           () => writeObject(req.userId, req.params.profile, bytes));
       } catch (err) {
         if (before) await writeObject(req.userId, req.params.profile, before).catch(e => req.log.error({ err: e }, 'the old profile record could not be put back'));

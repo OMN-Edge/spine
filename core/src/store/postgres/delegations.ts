@@ -29,13 +29,13 @@ export function delegationRepository(q: Query, begin: Begin): DelegationReposito
         // The caller's check of what moves (it has copied the sealed files across before the step): if that fails, the step is undone.
         await before({ fromUserId: from, profileId, objectIds: live });
         const bump = async (user: string) => Number((await one<{ seq: number }>(run, 'UPDATE vault_keys SET seq = seq + 1 WHERE user_id = $1 RETURNING seq', [user]))!.seq);
-        const copy = (seq: number, size: number | null, wrapped: string, objectId: string) => run(
-          'INSERT INTO vault_objects (user_id, id, profile_id, kind, seq, size, wrapped_key, deleted, created_at, updated_at) SELECT $1, id, profile_id, kind, $2, COALESCE($3, size), $4, 0, created_at, $5 FROM vault_objects WHERE user_id = $6 AND id = $7',
-          [id, seq, size, wrapped, now, from, objectId]);
-        const tombstone = async (objectId: string) => run('UPDATE vault_objects SET deleted = 1, size = 0, seq = $1, updated_at = $2 WHERE user_id = $3 AND id = $4', [await bump(from), now, from, objectId]);
-        for (const o of update.objects) { await copy(await bump(id), null, o.wrappedKey, o.id); await tombstone(o.id); }
+        const copy = (seq: number, size: number | null, wrapped: string, objectId: string, digest: string | null) => run(
+          'INSERT INTO vault_objects (user_id, id, profile_id, kind, seq, size, wrapped_key, deleted, created_at, updated_at, digest) SELECT $1, id, profile_id, kind, $2, COALESCE($3, size), $4, 0, created_at, $5, COALESCE($8, digest) FROM vault_objects WHERE user_id = $6 AND id = $7',
+          [id, seq, size, wrapped, now, from, objectId, digest]);
+        const tombstone = async (objectId: string) => run("UPDATE vault_objects SET deleted = 1, size = 0, digest = '', seq = $1, updated_at = $2 WHERE user_id = $3 AND id = $4", [await bump(from), now, from, objectId]);
+        for (const o of update.objects) { await copy(await bump(id), null, o.wrappedKey, o.id, null); await tombstone(o.id); }
         const seq = await bump(id);
-        await copy(seq, update.profileSize, update.profileWrapped, profileId);
+        await copy(seq, update.profileSize, update.profileWrapped, profileId, update.profileDigest ?? '');
         await tombstone(profileId);
         // Another person's grant is theirs only by a key the new owner could vouch for, and the new owner has none for them: it ends, and they are
         // invited again (S-39). One given a key (a caller that can vouch) is paused holding it.
