@@ -53,12 +53,16 @@ export default function AppsCard() {
   const DID: Record<AppLogEntry['kind'], string> = {
     allowed: t('You allowed it'), signed_in: t('Signed you in'), sent: t('Sent you a visit or a request'), refused: t('Something it sent was not accepted'), study_taken: t('You took in a large file it sent'), study_declined: t('You declined a large file it sent'),
     study_expired: t('A large file it sent was not taken in time'), history_window: t('You let it send your history'), inbox_ended: t('You stopped its visits'), ended: t('You ended it'),
-    dropbox_keyed: t('A new key for a clinic’s drop box'), clinic_created: t('A clinic was created under your account'),
+    dropbox_keyed: t('A new key for a clinic’s drop box'), clinic_created: t('A clinic was created under your account'), recovery_replaced: t('A new recovery key for a clinic'), member_rekeyed: t('A clinic member’s key changed'),
   };
   /** A key change says which clinic and who made it, beside the app and in its log (SECURITY.md M-62). */
   const keyChange = (e: { kind: AppLogEntry['kind']; clinic?: string | null; by?: string | null }) => e.kind === 'dropbox_keyed'
     ? t('{by} made a new key for the drop box of {clinic}', { by: e.by ?? '—', clinic: e.clinic ?? '—' })
-    : t('The clinic {clinic} was created under your account', { clinic: e.clinic ?? '—' });
+    : e.kind === 'recovery_replaced'
+      ? t('{by} made a new recovery key for {clinic}', { by: e.by ?? '—', clinic: e.clinic ?? '—' })
+      : e.kind === 'member_rekeyed'
+        ? t('The key {by} uses for {clinic} was changed', { by: e.by ?? '—', clinic: e.clinic ?? '—' })
+      : t('The clinic {clinic} was created under your account', { clinic: e.clinic ?? '—' });
   // Allow the app to send the history now: whatever the answer (a window is open already, or was a short while ago), the card is read again and says where it stands.
   const openHistory = async (id: string) => {
     setError('');
@@ -89,7 +93,7 @@ export default function AppsCard() {
                     : log.length === 0 ? <p className="mt-1 text-sm text-gray-500">{t('Nothing in the last year.')}</p>
                       : (
                         <ol className="mt-2 space-y-1 border-l-2 border-gray-200 pl-3 text-sm">
-                          {log.map((e, i) => <li key={i} className="text-gray-700">{e.kind === 'dropbox_keyed' || e.kind === 'clinic_created' ? keyChange(e) : DID[e.kind]} <span className="text-gray-500">{format.dateTime(e.at)}</span></li>)}
+                          {log.map((e, i) => <li key={i} className="text-gray-700">{e.kind === 'dropbox_keyed' || e.kind === 'clinic_created' || e.kind === 'recovery_replaced' || e.kind === 'member_rekeyed' ? keyChange(e) : DID[e.kind]} <span className="text-gray-500">{format.dateTime(e.at)}</span></li>)}
                         </ol>
                       )
               )}

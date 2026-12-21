@@ -1,5 +1,11 @@
 /** The mail's words in Romanian, French and German: an English string to its translation (see i18n.ts). Formal address throughout, as the screens use. */
 const ro: Record<string, string> = {
+  "A clinic member’s key changed": "Cheia unui membru al clinicii s-a schimbat",
+  "The key {by} uses for {clinic}, in {app}, was changed. What the clinic’s people seal to them from now on is sealed to the new one.": "Cheia pe care {by} o folosește pentru {clinic}, în {app}, a fost schimbată. Ce sigilează de acum oamenii clinicii pentru această persoană se sigilează cu cea nouă.",
+  "If it was expected, there is nothing to do. If not, someone may be using their account: tell the clinic’s owner, and end the app’s access under your account.": "Dacă era de așteptat, nu ai nimic de făcut. Dacă nu, cineva i-ar putea folosi contul: spune-i proprietarului clinicii și încheie accesul aplicației din contul tău.",
+  "A new recovery key for a clinic": "O cheie de recuperare nouă pentru o clinică",
+  "{by} made a new printed recovery key for {clinic}, in {app}. The clinic’s keys are sealed to it from now on, and the old paper opens only what was not sealed to the new one yet.": "{by} a făcut o cheie de recuperare tipărită nouă pentru {clinic}, în {app}. Cheile clinicii sunt sigilate de acum cu ea, iar hârtia veche mai deschide doar ce nu a fost încă sigilat cu cea nouă.",
+  "If it was expected, keep the new paper where the clinic keeps its other important papers. If nobody in the clinic made it, end the app’s access under your account and tell the clinic.": "Dacă era de așteptat, păstrează hârtia nouă acolo unde clinica își ține celelalte acte importante. Dacă nimeni din clinică nu a făcut-o, încheie accesul aplicației din contul tău și anunță clinica.",
   "Your role in a clinic changed": "Rolul tău într-o clinică s-a schimbat",
   "{by} changed your role in {clinic}, in {app}, from {before} to {after}.": "{by} ți-a schimbat rolul în {clinic}, în {app}, din {before} în {after}.",
   "If this is not what you expected, ask the clinic’s owner.": "Dacă nu te așteptai la asta, întreabă proprietarul clinicii.",
@@ -243,6 +249,12 @@ const ro: Record<string, string> = {
 };
 
 const fr: Record<string, string> = {
+  "A clinic member’s key changed": "La clé d’un membre de la clinique a changé",
+  "The key {by} uses for {clinic}, in {app}, was changed. What the clinic’s people seal to them from now on is sealed to the new one.": "La clé que {by} utilise pour {clinic}, dans {app}, a été changée. Ce que les membres de la clinique lui scellent désormais l’est avec la nouvelle.",
+  "If it was expected, there is nothing to do. If not, someone may be using their account: tell the clinic’s owner, and end the app’s access under your account.": "Si c’était prévu, il n’y a rien à faire. Sinon, quelqu’un utilise peut-être son compte : prévenez le propriétaire de la clinique et mettez fin à l’accès de l’application depuis votre compte.",
+  "A new recovery key for a clinic": "Une nouvelle clé de récupération pour une clinique",
+  "{by} made a new printed recovery key for {clinic}, in {app}. The clinic’s keys are sealed to it from now on, and the old paper opens only what was not sealed to the new one yet.": "{by} a créé une nouvelle clé de récupération imprimée pour {clinic}, dans {app}. Les clés de la clinique y sont scellées désormais, et l’ancien papier n’ouvre plus que ce qui n’a pas encore été scellé à la nouvelle.",
+  "If it was expected, keep the new paper where the clinic keeps its other important papers. If nobody in the clinic made it, end the app’s access under your account and tell the clinic.": "Si c’était prévu, gardez le nouveau papier avec les autres documents importants de la clinique. Si personne de la clinique ne l’a créée, mettez fin à l’accès de l’application depuis votre compte et prévenez la clinique.",
   "Your role in a clinic changed": "Votre rôle dans une clinique a changé",
   "{by} changed your role in {clinic}, in {app}, from {before} to {after}.": "{by} a changé votre rôle dans {clinic}, dans {app}, de {before} à {after}.",
   "If this is not what you expected, ask the clinic’s owner.": "Si vous ne vous y attendiez pas, demandez au propriétaire de la clinique.",
@@ -486,6 +498,12 @@ const fr: Record<string, string> = {
 };
 
 const de: Record<string, string> = {
+  "A clinic member’s key changed": "Der Schlüssel eines Klinikmitglieds hat sich geändert",
+  "The key {by} uses for {clinic}, in {app}, was changed. What the clinic’s people seal to them from now on is sealed to the new one.": "Der Schlüssel, den {by} für {clinic} in {app} verwendet, wurde geändert. Was die Leute der Klinik ab jetzt für diese Person versiegeln, wird mit dem neuen versiegelt.",
+  "If it was expected, there is nothing to do. If not, someone may be using their account: tell the clinic’s owner, and end the app’s access under your account.": "Wenn das erwartet war, ist nichts zu tun. Wenn nicht, verwendet vielleicht jemand dieses Konto: Informieren Sie den Inhaber der Klinik und beenden Sie den Zugriff der App in Ihrem Konto.",
+  "A new recovery key for a clinic": "Ein neuer Wiederherstellungsschlüssel für eine Klinik",
+  "{by} made a new printed recovery key for {clinic}, in {app}. The clinic’s keys are sealed to it from now on, and the old paper opens only what was not sealed to the new one yet.": "{by} hat für {clinic} in {app} einen neuen gedruckten Wiederherstellungsschlüssel erstellt. Die Schlüssel der Klinik werden ab jetzt damit versiegelt, und das alte Papier öffnet nur noch, was noch nicht mit dem neuen versiegelt wurde.",
+  "If it was expected, keep the new paper where the clinic keeps its other important papers. If nobody in the clinic made it, end the app’s access under your account and tell the clinic.": "Wenn das erwartet war, bewahren Sie das neue Papier bei den anderen wichtigen Unterlagen der Klinik auf. Wenn niemand in der Klinik ihn erstellt hat, beenden Sie den Zugriff der App in Ihrem Konto und informieren Sie die Klinik.",
   "Your role in a clinic changed": "Ihre Rolle in einer Klinik hat sich geändert",
   "{by} changed your role in {clinic}, in {app}, from {before} to {after}.": "{by} hat Ihre Rolle in {clinic}, in {app}, von {before} zu {after} geändert.",
   "If this is not what you expected, ask the clinic’s owner.": "Wenn Sie das nicht erwartet haben, fragen Sie die Inhaberin oder den Inhaber der Klinik.",

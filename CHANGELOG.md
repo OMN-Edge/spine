@@ -4,8 +4,14 @@
 
 ## Unreleased
 
+### For whoever runs an instance
+
+- Two columns on a clinic (`recovery_set`, `recovery_by`) and one on its members (`key_slot`) are added to an existing database in place.
+
 ### For people who use Spine
 
+- A clinic's app can let its staff keep their clinic key in their Spine account, if the account has a second sign-in step: a new phone or browser then opens the clinic after signing in, with no paper and no new invitation. Spine makes the key on the person's device and keeps only a label; the clinic's log says when a key is kept, taken back or opened on a device.
+- A clinic's owner can hand the clinic to one of its admins, and replace its printed recovery key: the clinic's key is sealed to the new paper at once, and each patient's file as someone who holds its key opens it (or all at once with the old paper). Both people are mailed.
 - A link is made in seconds, not minutes: the pages your vault already holds are not downloaded, converted and uploaded again for each link. The link carries the key of each page it shows, and the server serves those pages to its reader. A photographed page gets a smaller copy made for links the first time one needs it, kept for every link after. A link made on a phone that went to sleep on the way used to fail.
 - A link that fails because the connection was lost (a phone that slept, say) now says to check the connection and try again, instead of asking to write to support.
 - While a link is being made, the page says so, with a spinner, and to keep the page open.

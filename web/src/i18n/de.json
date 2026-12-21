@@ -3869,5 +3869,11 @@
  "The link was not made: something in these records could not be prepared, so trying again may not help. Write to support and say what failed.": "Der Link wurde nicht erstellt: Etwas in diesen Unterlagen konnte nicht vorbereitet werden, daher hilft ein neuer Versuch vielleicht nicht. Schreiben Sie dem Support, was fehlgeschlagen ist.",
  "What failed:": "Was fehlgeschlagen ist:",
  "Preparing the link…": "Der Link wird vorbereitet…",
- "Its pages are sealed on this device before they are sent. Keep this page open, and the screen on, until it is ready.": "Seine Seiten werden auf diesem Gerät verschlüsselt, bevor sie gesendet werden. Lassen Sie diese Seite geöffnet und den Bildschirm an, bis er fertig ist."
+ "Its pages are sealed on this device before they are sent. Keep this page open, and the screen on, until it is ready.": "Seine Seiten werden auf diesem Gerät verschlüsselt, bevor sie gesendet werden. Lassen Sie diese Seite geöffnet und den Bildschirm an, bis er fertig ist.",
+ "A new recovery key for a clinic": "Ein neuer Wiederherstellungsschlüssel für eine Klinik",
+ "{by} made a new recovery key for {clinic}": "{by} hat einen neuen Wiederherstellungsschlüssel für {clinic} erstellt",
+ "Your key for this clinic will be kept in your Spine account, so any device you sign in on opens the clinic. Anyone who gets into your account could too: keep your password and your second step to yourself.": "Ihr Schlüssel für diese Klinik wird in Ihrem Spine-Konto aufbewahrt, sodass jedes Gerät, auf dem Sie sich anmelden, die Klinik öffnet. Wer in Ihr Konto gelangt, könnte das auch: Behalten Sie Ihr Passwort und Ihren zweiten Schritt für sich.",
+ "To keep your clinic keys in your Spine account, turn on a second step at sign-in under Account first. Until then {app} keeps them on this device.": "Um Ihre Klinikschlüssel in Ihrem Spine-Konto aufzubewahren, schalten Sie zuerst unter Konto einen zweiten Schritt bei der Anmeldung ein. Bis dahin bewahrt {app} sie auf diesem Gerät auf.",
+ "A clinic member’s key changed": "Der Schlüssel eines Klinikmitglieds hat sich geändert",
+ "The key {by} uses for {clinic} was changed": "Der Schlüssel, den {by} für {clinic} verwendet, wurde geändert"
 }

@@ -7,9 +7,9 @@ export type AppScope = typeof APP_SCOPES[number];
 /** An app as the consent page shows it: open, and only for a return address it registered. */
 export interface AppForConsent { id: string; name: string; box_key: string; sign_key: string; /** Which version of the app this is: an approval names it, so a change made while the window is open is not approved unseen. */ version: number }
 /** What an app did, and what the person did about it: the kind and the time, never what was sent (docs/integrations.md, "What happened"). */
-export interface AppLogEntry { kind: 'allowed' | 'signed_in' | 'sent' | 'refused' | 'study_taken' | 'study_declined' | 'study_expired' | 'history_window' | 'inbox_ended' | 'ended' | 'dropbox_keyed' | 'clinic_created'; at: string; clinic?: string | null; by?: string | null }
+export interface AppLogEntry { kind: 'allowed' | 'signed_in' | 'sent' | 'refused' | 'study_taken' | 'study_declined' | 'study_expired' | 'history_window' | 'inbox_ended' | 'ended' | 'dropbox_keyed' | 'clinic_created' | 'recovery_replaced' | 'member_rekeyed'; at: string; clinic?: string | null; by?: string | null }
 /** A key of one of the person's clinics that changed in the last month (SECURITY.md M-62): a new drop-box key, or a clinic made under their account; who made it. */
-export interface AppAlert { kind: 'dropbox_keyed' | 'clinic_created'; at: string; clinic: string | null; by: string | null }
+export interface AppAlert { kind: 'dropbox_keyed' | 'clinic_created' | 'recovery_replaced' | 'member_rekeyed'; at: string; clinic: string | null; by: string | null }
 
 export interface AppGrant {
   id: string; app: AppForConsent | null; scopes: AppScope[]; profile_id: string | null; inbox_id: string | null;
@@ -43,6 +43,10 @@ export const appsApi = {
       post<{ redirect: string }>('/api/oauth/consent', body),
     /** Which key for this app's copies of the chart the device makes now (the server counts the versions), and the app's signing key as the device pinned it with the approval (`crypto/app-pin.ts`). */
     copyKey: (id: string) => req<{ version: number; pin: string | null }>(path`/api/oauth/apps/${id}/copy-key`),
+    /** The labels of the keys this account keeps for the app's clinics, and whether it may (a second step at sign-in): docs/clinic-backbone.md, step 11. */
+    memberKeys: (id: string) => req<{ second_step: boolean }>(path`/api/oauth/apps/${id}/member-keys`),
+    /** The labels to make the keys from, as they are about to be made and sealed to a clinic sign-in's page: each clinic's log says so. `403 second_step` without one. */
+    openMemberKeys: (id: string) => req<{ slots: string[] }>(path`/api/oauth/apps/${id}/member-keys/open`, { method: 'POST' }),
     /** The app's clinic an appointment link is for, and its drop box's key (null when it has none, or waits for a new one): 404 for a clinic not of this app. */
     clinic: (id: string, clinic: string) => req<{ clinic: { id: string; name: string }; dropbox: { version: number; public_key: string; certificate: string | null } | null }>(path`/api/oauth/apps/${id}/clinics/${clinic}`),
     /** The key for the app's copies alone, within an approval that stands: where to go back to, with a code or an error (`prompt=unlock`, or a returning person whose app's page asked for it). */

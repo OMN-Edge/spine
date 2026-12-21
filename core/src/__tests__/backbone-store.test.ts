@@ -50,6 +50,51 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect((await store.backbone.memberOf('ana', 'c1'))!.clinic.bytes).toBe(0);
     });
 
+    it('replaces the printed recovery key, seals care files to it one by one, hands the clinic to an admin, and lists the keys kept in an account', async () => {
+      await clinic();
+      await store.backbone.invite('c1', { code_hash: 'h-adm', role: 'admin', created_by: 'm-ana', expires_at: T(60), created_at: T(2) });
+      await store.backbone.accept('bogdan', 'h-adm', { id: 'm-bog', public_key: 'pk-bog', key_slot: 'slot-bogdan-0000000001' }, T(3));
+      expect(await store.backbone.giveKey('c1', 'm-bog', 1, 'k1-bog')).toBe(true);
+      expect(await store.backbone.memberKeySlots('bogdan', 'app-1')).toEqual([{ clinic_id: 'c1', member_id: 'm-bog', key_slot: 'slot-bogdan-0000000001' }]);
+      expect(await store.backbone.memberKeySlots('bogdan', 'another-app')).toEqual([]);
+      expect(await store.backbone.memberKeySlots('ana', 'app-1')).toEqual([]);
+      // Two care files under the first recovery key.
+      for (const f of ['care-a', 'care-b']) expect(await store.backbone.createCareFile('c1', { file_id: f, created_by: 'm-ana', care_team: ['m-ana'], keys: [{ member_id: 'm-ana', wrapped: `${f}-ana` }, { member_id: 'm-bog', wrapped: `${f}-bog` }], recovery_wrapped: `${f}-r1`, stale: false }, T(4))).toBe(true);
+      expect(await store.backbone.fileRecoveryOf('c1', 'care-a')).toEqual([{ version: 1, wrapped: 'care-a-r1', recovery_set: 1 }]);
+      expect(await store.backbone.filesWithoutRecovery('c1', '', 100)).toEqual([]);
+
+      // A new recovery key: every version of the clinic's key, once each, or nothing changes.
+      expect(await store.backbone.replaceRecovery('c1', 'ana', 'rk2', [], T(5))).toBe('versions');
+      expect(await store.backbone.replaceRecovery('c1', 'ana', 'rk2', [{ version: 1, wrapped: 'rw1-new' }], T(5))).toBe(2);
+      expect((await store.backbone.clinicById('c1'))).toMatchObject({ recovery_key: 'rk2', recovery_set: 2 });
+      expect(await store.backbone.recoveryOf('c1')).toEqual([{ version: 1, wrapped: 'rw1-new' }]);
+      // The care files are still sealed to the old one until each is sealed again; a new one is made under the new.
+      expect(await store.backbone.filesWithoutRecovery('c1', '', 100)).toEqual(['care-a', 'care-b']);
+      expect(await store.backbone.sealFileRecovery('c1', 'care-a', [], 2)).toBe('versions');
+      // Sealed to an earlier key, or not saying (taken as the first): refused.
+      expect(await store.backbone.sealFileRecovery('c1', 'care-a', [{ version: 1, wrapped: 'x' }])).toBe('recovery_changed');
+      // A member adds the present key's copy beside the old paper's; the owner's own puts it in place, and the old paper's goes.
+      expect(await store.backbone.sealFileRecovery('c1', 'care-a', [{ version: 1, wrapped: 'care-a-by-member' }], 2)).toBe('ok');
+      expect((await store.backbone.fileRecoveryOf('c1', 'care-a')).map(r => r.recovery_set).sort()).toEqual([1, 2]);
+      expect(await store.backbone.filesWithoutRecovery('c1', '', 100, true)).toEqual(['care-a', 'care-b']);
+      expect(await store.backbone.sealFileRecovery('c1', 'care-a', [{ version: 1, wrapped: 'care-a-r2' }], 2, true)).toBe('ok');
+      expect(await store.backbone.fileRecoveryOf('c1', 'care-a')).toEqual([{ version: 1, wrapped: 'care-a-r2', recovery_set: 2 }]);
+      expect(await store.backbone.filesWithoutRecovery('c1', '', 100)).toEqual(['care-b']);
+      expect(await store.backbone.createCareFile('c1', { file_id: 'care-c', created_by: 'm-ana', care_team: ['m-ana'], keys: [{ member_id: 'm-ana', wrapped: 'c-ana' }, { member_id: 'm-bog', wrapped: 'c-bog' }], recovery_wrapped: 'care-c-r2', stale: false, recovery_set: 2 }, T(6))).toBe(true);
+      expect(await store.backbone.fileRecoveryOf('c1', 'care-c')).toEqual([{ version: 1, wrapped: 'care-c-r2', recovery_set: 2 }]);
+      // A recovery key is never taken for a member who holds a file's key.
+      expect(await store.backbone.holders('c1', 'care-a', 1)).toEqual(expect.arrayContaining(['m-ana', 'm-bog']));
+      expect(await store.backbone.holders('c1', 'care-a', 1)).toHaveLength(2);
+
+      // Handed to the admin: they are the owner now, the owner an admin; a doctor cannot be given it.
+      expect(await store.backbone.passOwnership('c1', 'm-ana', 'm-nobody', 'dan', T(7))).toBe(false);
+      expect(await store.backbone.passOwnership('c1', 'm-ana', 'm-bog', 'bogdan', T(7))).toBe(true);
+      expect((await store.backbone.memberOf('bogdan', 'c1'))?.member.role).toBe('owner');
+      expect((await store.backbone.memberOf('ana', 'c1'))?.member.role).toBe('admin');
+      expect((await store.backbone.clinicById('c1'))).toMatchObject({ user_id: 'bogdan', recovery_by: 'ana' });
+      expect(await store.backbone.passOwnership('c1', 'm-ana', 'm-bog', 'bogdan', T(8))).toBe(false);
+    });
+
     it('keeps a clinic for its owner, takes an invitation once, and gives the key only to an active member', async () => {
       await clinic();
       expect((await store.backbone.clinicsOf('ana')).map(x => [x.clinic.name, x.member.role])).toEqual([['Clinica Exemplu', 'owner']]);
@@ -90,12 +135,16 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.backbone.recoveryOf('c1')).toEqual([{ version: 1, wrapped: 'rw1' }, { version: 2, wrapped: 'rw2' }]);
       expect(await store.backbone.keysOf('m-bog')).toEqual([{ version: 2, wrapped: 'k2-bog' }]);
       // The owner's new device after every other was lost.
-      expect(await store.backbone.replaceOwnKey('ana', 'c1', 'pk-ana-2', [{ version: 1, wrapped: 'n1' }, { version: 2, wrapped: 'n2' }])).toBe(true);
+      const rekey = (member: string, wrapped: Array<{ version: number; wrapped: string }>, owner: boolean, slot: string | null = null) => store.backbone.rekey('c1', member, { public_key: `pk-${member}-new`, key_slot: slot, wrapped, files: [] }, owner);
+      expect(await rekey('m-ana', [{ version: 1, wrapped: 'n1' }, { version: 2, wrapped: 'n2' }], true)).toBe('ok');
       expect(await store.backbone.keysOf('m-ana')).toEqual([{ version: 1, wrapped: 'n1' }, { version: 2, wrapped: 'n2' }]);
-      expect(await store.backbone.replaceOwnKey('carmen', 'c1', 'pk', [])).toBe(false);
-      expect(await store.backbone.replaceOwnKey('bogdan', 'c1', 'pk', [])).toBe(false);
-      expect(await store.backbone.replaceOwnKey('ana', 'c1', 'pk', [{ version: 1, wrapped: 'a' }, { version: 1, wrapped: 'b' }])).toBe(false);
+      expect(await rekey('m-nobody', [], true)).toBe('not_found');
+      expect(await rekey('m-ana', [{ version: 1, wrapped: 'a' }, { version: 1, wrapped: 'b' }], true)).toBe('versions');
       expect(await store.backbone.keysOf('m-ana')).toHaveLength(2);
+      // A member who is not the owner seals again versions they hold (never one they do not), and can keep the new key in their account.
+      expect(await rekey('m-bog', [{ version: 1, wrapped: 'x' }, { version: 2, wrapped: 'y' }], false)).toBe('versions');
+      expect(await rekey('m-bog', [{ version: 2, wrapped: 'k2-bog-new' }], false, 'slot-of-bogdan-0001')).toBe('ok');
+      expect((await store.backbone.memberOf('bogdan', 'c1'))?.member).toMatchObject({ public_key: 'pk-m-bog-new', key_slot: 'slot-of-bogdan-0001' });
     });
 
     it('keeps records within the clinic’s bytes, lists them by file, and keeps the log', async () => {
@@ -192,7 +241,7 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       // The owner's recovery on a new device: the care files' keys sealed to the lost key pair go, to be sealed again.
       await store.backbone.addToCare('c1', 'care-1', 'm-ana', 'm-bog', T(8));
       await store.backbone.giveFileKeys('c1', 'care-1', 'm-ana', [{ version: 1, wrapped: 'a1' }, { version: 2, wrapped: 'a2' }]);
-      expect(await store.backbone.replaceOwnKey('ana', 'c1', 'pk-new', [{ version: 1, wrapped: 'k' }])).toBe(true);
+      expect(await store.backbone.rekey('c1', 'm-ana', { public_key: 'pk-new', key_slot: null, wrapped: [{ version: 1, wrapped: 'k' }], files: [] }, true)).toBe('ok');
       expect(await store.backbone.fileKeysOf('c1', 'care-1', 'm-ana')).toEqual([]);
       await store.backbone.removeFromCare('c1', 'care-1', 'm-ana');
             // The doctor removed from the clinic: off the care team, their keys gone.

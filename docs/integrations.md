@@ -318,6 +318,7 @@ Who works at the app's clinics on the backbone, told by Spine as it changes ([cl
 
 - `member_added`: they joined the clinic, by an invitation or by setting it up (`role` `owner`).
 - `member_role`: their role changed (by the owner or an admin, or to `owner` when the clinic passed to them because its owner's account was deleted): give and take the app's own data's access by the new role now, without waiting for them to sign in again.
+- `member_key`: their key for the clinic changed (moved into their Spine account or onto a device, or a new one after a device was lost), with `role`. Ask a person of the clinic to confirm it with them before your app seals a care file's key to it ([clinic-backbone.md](clinic-backbone.md), step 8).
 - `member_removed`: they left it, with `reason` `removed` (by the owner or an admin) or `account_deleted`; `role` is the one they had. Take their access to the clinic's data away.
 
 The whole list of one clinic, to check what the app keeps against Spine's (after its server was down longer than the feed keeps, or when it starts): `GET /api/backbone/apps/clinics/<clinic>/members`, with an assertion signed with the app's key for that address, as for the feed. It answers `{ "members": [{ "member", "sub", "role", "since" }] }` for one of the app's clinics, `404` for any other, and names nobody outside the clinic.

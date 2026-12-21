@@ -3869,5 +3869,11 @@
  "The link was not made: something in these records could not be prepared, so trying again may not help. Write to support and say what failed.": "Linkul nu a fost făcut: ceva din aceste documente nu a putut fi pregătit, așa că o nouă încercare s-ar putea să nu ajute. Scrie-ne la suport și spune ce nu a mers.",
  "What failed:": "Ce nu a mers:",
  "Preparing the link…": "Se pregătește linkul…",
- "Its pages are sealed on this device before they are sent. Keep this page open, and the screen on, until it is ready.": "Paginile lui sunt criptate pe acest dispozitiv înainte de a fi trimise. Ține pagina deschisă și ecranul aprins până e gata."
+ "Its pages are sealed on this device before they are sent. Keep this page open, and the screen on, until it is ready.": "Paginile lui sunt criptate pe acest dispozitiv înainte de a fi trimise. Ține pagina deschisă și ecranul aprins până e gata.",
+ "A new recovery key for a clinic": "O cheie de recuperare nouă pentru o clinică",
+ "{by} made a new recovery key for {clinic}": "{by} a făcut o cheie de recuperare nouă pentru {clinic}",
+ "Your key for this clinic will be kept in your Spine account, so any device you sign in on opens the clinic. Anyone who gets into your account could too: keep your password and your second step to yourself.": "Cheia ta pentru această clinică va fi păstrată în contul tău Spine, așa că orice dispozitiv pe care te conectezi deschide clinica. Oricine intră în contul tău ar putea face la fel: păstrează-ți parola și al doilea pas doar pentru tine.",
+ "To keep your clinic keys in your Spine account, turn on a second step at sign-in under Account first. Until then {app} keeps them on this device.": "Ca să-ți păstrezi cheile clinicii în contul Spine, activează mai întâi un al doilea pas la conectare, din Cont. Până atunci {app} le păstrează pe acest dispozitiv.",
+ "A clinic member’s key changed": "Cheia unui membru al clinicii s-a schimbat",
+ "The key {by} uses for {clinic} was changed": "Cheia pe care {by} o folosește pentru {clinic} a fost schimbată"
 }
