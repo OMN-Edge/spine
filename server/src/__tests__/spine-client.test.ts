@@ -7,6 +7,7 @@ import {
   saveCopy, sealCopy, sealRecord, sealedSize, sendPieces, spineApp, studySource, toB64, type AppConfig, type BackboneAt, type SpineApp,
   codeFromFragment, finishClinicSignIn, openBackbone, pageKey, startClinicSignIn, clinicsOf,
   keyPair, setDropbox, depositPlace, sealDepositHeader, startDeposit, depositState, finishDeposit,
+  newRecovery, fileRecoveryBody, rekeyBody,
 } from '@omn-edge/spine-client';
 import { resolveDataDir } from 'spine-core/config.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
@@ -252,5 +253,25 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     expect(gone.status, JSON.stringify(gone.body)).toBe(200);
     await expect(readCopy(reader, copy)).rejects.toMatchObject({ status: 404 });
     expect((await makeCopy(at, clinicId, file, sealCopy(s, patient.publicKey, { clinic: clinicId, file }, { chart: 'late' }))).body.code).toBe('deleted');
+  });
+
+  it('replaces the printed recovery key, seals a care file to the new one and gives the owner a new key pair, with the bodies the package makes', async () => {
+    const fresh = newRecovery(s, [{ version: 1, k: clinic.k }]);
+    const replaced = await backboneCall<{ recovery_set: number }>(at, 'PUT', `/clinics/${clinicId}/recovery`, fresh.body);
+    expect(replaced.status, JSON.stringify(replaced.body)).toBe(200);
+    expect(replaced.body.recovery_set).toBe(2);
+    // A care file sealed to the old paper, or not saying which, is refused; one sealed to the new, saying so, is kept.
+    const stale = newCareFile(s, [ownerId], [{ id: ownerId, public_key: clinic.me.publicKey }], clinic.recovery.publicKey);
+    expect((await backboneCall<{ code: string }>(at, 'POST', `/clinics/${clinicId}/files`, stale.body)).body.code).toBe('recovery_changed');
+    const care = newCareFile(s, [ownerId], [{ id: ownerId, public_key: clinic.me.publicKey }], fresh.recovery.publicKey, 2);
+    const filed = await backboneCall<{ file: { file_id: string } }>(at, 'POST', `/clinics/${clinicId}/files`, care.body);
+    expect(filed.status, JSON.stringify(filed.body)).toBe(200);
+    const file = filed.body.file.file_id;
+    expect((await backboneCall(at, 'PUT', `/clinics/${clinicId}/files/${file}/recovery`, fileRecoveryBody(s, [{ version: 1, f: care.f }], fresh.recovery.publicKey, 2))).status).toBe(200);
+    // The owner's new key pair: the clinic's key and the care file's sealed to it.
+    const me = keyPair(s);
+    const rekeyed = await backboneCall<{ key_kept: boolean }>(at, 'PUT', `/clinics/${clinicId}/me/key`, rekeyBody(s, me, [{ version: 1, k: clinic.k }], [{ fileId: file, keys: [{ version: 1, f: care.f }] }], null));
+    expect(rekeyed.status, JSON.stringify(rekeyed.body)).toBe(200);
+    expect(rekeyed.body.key_kept).toBe(false);
   });
 });
