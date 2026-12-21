@@ -169,6 +169,8 @@ const make = (lang: LanguageCode, setLang: (lang: LanguageCode) => void, preferL
 };
 
 const Context = createContext<I18n>(make('en', () => {}));
+/** The screens' words in one language, whatever the screens are in now: for a paper made in its own language (the printed emergency card). English where the screens are not written in it. */
+export const wordsIn = (lang: LanguageCode): Pick<I18n, 't' | 'tn'> => { const { t, tn } = make(lang, () => {}); return { t, tn }; };
 export const useI18n = () => useContext(Context);
 
 export function I18nProvider({ children }: { children: ReactNode }) {

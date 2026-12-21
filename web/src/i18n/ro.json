@@ -2723,8 +2723,8 @@
  "What the patient wrote is shown in a machine translation. “Show original” shows their own words.": "Ce a scris pacientul apare într-o traducere automată. „Arată originalul” arată textul așa cum a fost scris.",
  "Being translated into {language}, {done} of {n}. You can send it now: the rest appears as it is translated.": "Se traduce în {language}, {done} din {n}. Îl poți trimite acum: restul apare pe măsură ce se traduce.",
  "Ready, except {n} document that could not be translated; its reader will see the original.|Ready, except {n} documents that could not be translated; their reader will see the originals.": "Gata, în afară de {n} document care nu a putut fi tradus; cine îl citește va vedea originalul.|Gata, în afară de {n} documente care nu au putut fi traduse; cine le citește va vedea originalele.|Gata, în afară de {n} de documente care nu au putut fi traduse; cine le citește va vedea originalele.",
- "+{n} more: scan the code on the front": "încă {n}: scanează codul de pe față",
- "+{n} more: scan the code": "încă {n}: scanează codul",
+ "{n} more line: scan the code on the front|{n} more lines: scan the code on the front": "încă {n} rând: scanează codul de pe față|încă {n} rânduri: scanează codul de pe față|încă {n} de rânduri: scanează codul de pe față",
+ "{n} more line: scan the code|{n} more lines: scan the code": "încă {n} rând: scanează codul|încă {n} rânduri: scanează codul|încă {n} de rânduri: scanează codul",
  "Blood": "Grupa",
  "Contact": "Contact",
  "Continued from the front": "Continuare de pe față",
@@ -2739,7 +2739,7 @@
  "To keep a copy, ask {name} for the files.": "Pentru o copie, cere fișierele de la {name}.",
  "To keep a copy, ask the person who shared this for the files.": "Pentru o copie, cere fișierele de la persoana care a partajat asta.",
  "On the back: {language}": "Pe spate: {language}",
- "+{n} more: scan the code on the back": "încă {n}: scanează codul de pe spate",
+ "{n} more line: scan the code on the back|{n} more lines: scan the code on the back": "încă {n} rând: scanează codul de pe spate|încă {n} rânduri: scanează codul de pe spate|încă {n} de rânduri: scanează codul de pe spate",
  "Add a translated summary of each document in another language, in {language}": "Adaugă un rezumat tradus al fiecărui document în altă limbă, în {language}",
  "could not be told": "nu s-a putut afla",
  "country could not be told": "țara nu s-a putut afla",
@@ -3856,5 +3856,7 @@
  "More than one thing is shared with you now. Choose what to open.": "Ți s-au împărtășit acum mai multe lucruri. Alege ce să deschizi.",
  "The patient will no longer be able to write to you, and Open records will no longer open what they shared. The links themselves stop opening the next time the patient opens Spine, when their device ends them. They cannot connect with you again. What was written stays here for you to read.": "Pacientul nu îți va mai putea scrie, iar Deschide documentele nu va mai deschide ce a împărtășit. Linkurile însele nu se mai deschid de data viitoare când pacientul deschide Spine, când dispozitivul lui le încheie. Nu se va mai putea conecta cu tine. Mesajele rămân aici, ca să le poți citi.",
  "The connection has ended, but what you shared with {name} could not be ended and stays open to them until {when}. Check your connection and try again, or end it from Share.": "Conexiunea s-a încheiat, dar ce ai împărtășit cu {name} nu a putut fi încheiat și rămâne deschis pentru el până la {when}. Verifică conexiunea și încearcă din nou, sau încheie-l din Împărtășește.",
- "The connection has ended, and nothing you shared with {name} opens for them any more.": "Conexiunea s-a încheiat, iar nimic din ce ai împărtășit cu {name} nu se mai deschide pentru el."
+ "The connection has ended, and nothing you shared with {name} opens for them any more.": "Conexiunea s-a încheiat, iar nimic din ce ai împărtășit cu {name} nu se mai deschide pentru el.",
+ "Language of the card": "Limba cardului",
+ "The language you write the card in: its printed front and its headings are in it. For a paramedic who reads another, add a second language below.": "Limba în care scrii cardul: fața tipărită și titlurile lui sunt în ea. Pentru un paramedic care citește alta, adaugă mai jos a doua limbă."
 }

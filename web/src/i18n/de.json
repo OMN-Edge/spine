@@ -2723,8 +2723,8 @@
  "What the patient wrote is shown in a machine translation. “Show original” shows their own words.": "Was die Patientin oder der Patient geschrieben hat, wird in maschineller Übersetzung angezeigt. „Original anzeigen“ zeigt die eigenen Worte.",
  "Being translated into {language}, {done} of {n}. You can send it now: the rest appears as it is translated.": "Wird übersetzt ({language}), {done} von {n}. Sie können den Link schon jetzt senden: Der Rest erscheint, sobald er übersetzt ist.",
  "Ready, except {n} document that could not be translated; its reader will see the original.|Ready, except {n} documents that could not be translated; their reader will see the originals.": "Bereit, bis auf {n} Dokument, das nicht übersetzt werden konnte; wer es liest, sieht das Original.|Bereit, bis auf {n} Dokumente, die nicht übersetzt werden konnten; wer sie liest, sieht die Originale.",
- "+{n} more: scan the code on the front": "+{n} weitere: Code auf der Vorderseite scannen",
- "+{n} more: scan the code": "+{n} weitere: Code scannen",
+ "{n} more line: scan the code on the front|{n} more lines: scan the code on the front": "{n} weitere Zeile: Code auf der Vorderseite scannen|{n} weitere Zeilen: Code auf der Vorderseite scannen",
+ "{n} more line: scan the code|{n} more lines: scan the code": "{n} weitere Zeile: Code scannen|{n} weitere Zeilen: Code scannen",
  "Blood": "Blutgruppe",
  "Contact": "Kontakt",
  "Continued from the front": "Fortsetzung der Vorderseite",
@@ -2739,7 +2739,7 @@
  "To keep a copy, ask {name} for the files.": "Für eine Kopie bitten Sie {name} um die Dateien.",
  "To keep a copy, ask the person who shared this for the files.": "Für eine Kopie bitten Sie die Person, die dies geteilt hat, um die Dateien.",
  "On the back: {language}": "Auf der Rückseite: {language}",
- "+{n} more: scan the code on the back": "+{n} weitere: Code auf der Rückseite scannen",
+ "{n} more line: scan the code on the back|{n} more lines: scan the code on the back": "{n} weitere Zeile: Code auf der Rückseite scannen|{n} weitere Zeilen: Code auf der Rückseite scannen",
  "Add a translated summary of each document in another language, in {language}": "Eine übersetzte Zusammenfassung jedes Dokuments in einer anderen Sprache hinzufügen, auf {language}",
  "could not be told": "nicht erkennbar",
  "country could not be told": "Land nicht erkennbar",
@@ -3856,5 +3856,7 @@
  "More than one thing is shared with you now. Choose what to open.": "Mit Ihnen wird gerade mehr als eines geteilt. Wählen Sie, was Sie öffnen möchten.",
  "The patient will no longer be able to write to you, and Open records will no longer open what they shared. The links themselves stop opening the next time the patient opens Spine, when their device ends them. They cannot connect with you again. What was written stays here for you to read.": "Der Patient kann Ihnen nicht mehr schreiben, und Unterlagen öffnen öffnet nicht mehr, was er geteilt hat. Die Links selbst öffnen sich nicht mehr, sobald der Patient Spine das nächste Mal öffnet und sein Gerät sie beendet. Er kann sich nicht erneut mit Ihnen verbinden. Was geschrieben wurde, bleibt hier zum Lesen.",
  "The connection has ended, but what you shared with {name} could not be ended and stays open to them until {when}. Check your connection and try again, or end it from Share.": "Die Verbindung ist beendet, aber was Sie mit {name} geteilt haben, konnte nicht beendet werden und bleibt für ihn bis {when} offen. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut, oder beenden Sie es unter Teilen.",
- "The connection has ended, and nothing you shared with {name} opens for them any more.": "Die Verbindung ist beendet, und nichts, was Sie mit {name} geteilt haben, lässt sich für ihn noch öffnen."
+ "The connection has ended, and nothing you shared with {name} opens for them any more.": "Die Verbindung ist beendet, und nichts, was Sie mit {name} geteilt haben, lässt sich für ihn noch öffnen.",
+ "Language of the card": "Sprache der Karte",
+ "The language you write the card in: its printed front and its headings are in it. For a paramedic who reads another, add a second language below.": "Die Sprache, in der Sie die Karte schreiben: Ihre gedruckte Vorderseite und ihre Überschriften sind in dieser Sprache. Für Rettungskräfte, die eine andere lesen, fügen Sie unten eine zweite Sprache hinzu."
 }

@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### For people who use Spine
+
+- The printed emergency card is one language on each side. Its front mixed two: the headings Allergies, Medicines and Conditions came from the language the card was written in (English, for a card that had never kept one) and its other words from the screens' (Romanian, say). Every word of the front is now the card's language, chosen on the card's page ("Language of the card", one of the four the screens are written in, starting from your account's) and kept with the card; a card saved before has your account's until you save it, and a second language can no longer be the same as the first. The line that counts what did not fit says "3 more lines: scan the code" instead of "+3 more".
+
 ## 1.2.0
 
 ### For whoever runs an instance
