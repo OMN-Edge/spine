@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 1.2.1
+
 ### For whoever runs an instance
 
 - The server keeps a checksum (SHA-256) of each sealed vault object when it is stored, checks it before serving an object from the machine's own disk, and the backup checks it before copying one. A disk can change a stored byte, or read one wrongly, without an error: such an object is answered as damaged rather than sent, and a write is read back once stored (which catches a write that went wrong on its way to the disk), and written again, or refused for the device to send again, when it differs. Each backup run checks every object and its copy: a changed copy is copied again, and a damaged object is put back from a copy that is still what was stored, its damaged bytes kept a week in `vault-damaged/`; one it cannot put back is named and the run ends as failed. `npm run cli -- check-vault` checks every object and says what the backup holds of each damaged one; `--restore` puts back those whose backup copy is good, and `--record` gives a checksum to objects stored before, where their backup copy agrees. The column is added to an existing database in place; objects stored before have none until `--record` or their next write.
@@ -13,6 +15,11 @@
 - The printed emergency card is one language on each side. Its front mixed two: the headings Allergies, Medicines and Conditions came from the language the card was written in (English, for a card that had never kept one) and its other words from the screens' (Romanian, say). Every word of the front is now the card's language, chosen on the card's page ("Language of the card", one of the four the screens are written in, starting from your account's) and kept with the card; a card saved before has your account's until you save it, and a second language can no longer be the same as the first. The line that counts what did not fit says "3 more lines: scan the code" instead of "+3 more".
 - A link is made even when a page's picture cannot be read on this device (its file is damaged, or does not open): the page goes without its picture, and Spine says which document and pages, to upload again. One damaged file used to stop every link, with a message that blamed the connection.
 - When a link for a clinic's app is not made for a reason other than the connection, the page says what failed instead of asking to check the connection.
+- A consultation whose specialty is on no list of Spine's (a homeopath's, say) is no longer filed under the nearest name, such as General medicine: it keeps the specialty as printed.
+
+### Security and privacy
+
+- Reviewed before release: each change was read by a code review, and the vault's storage and the backup (SECURITY.md S-159) by a security review too, which found that a part read made the server read a whole object and that an object being written over could be taken for damaged (both fixed here with a test each); a second code review of the backup's repair found it could put older bytes over a newer write (fixed). The new screens were rendered at desktop and phone width in four languages, light and dark, and three of their sentences corrected.
 
 ## 1.2.0
 
