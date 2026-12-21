@@ -6,7 +6,7 @@ import Database from 'better-sqlite3';
 import { buildTestApp } from './helpers/app.js';
 import { OWNER_ID } from './helpers/seed.js';
 import { getStore } from 'spine-core/store/index.js';
-import { removeFromBackup, runBackup } from '../backup.js';
+import { removeFromBackup, repairFrom, runBackup } from '../backup.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { fakeVaultKeys } from 'spine-core/testing/vault.js';
 import { digestOf } from '../vault-files.js';
@@ -144,7 +144,7 @@ describe('runBackup — vault mirror', () => {
     expect(readFileSync(removedAt('2026-11-03', 'u2', 'obj-gggggggg'), 'utf8')).toBe('two'); // another account's stay
   });
 
-  it('copies an object only as it was stored, and keeps the copy it had of one whose bytes changed on the disk (S-159)', async () => {
+  it('copies an object only as it was stored, puts one whose bytes changed on the disk back from a good copy, and says the one it cannot (S-159)', async () => {
     const store = getAccountsStore();
     await store.vault.putKeys(OWNER_ID, { ...fakeVaultKeys(), kdf_params: JSON.stringify(fakeVaultKeys().kdf_params) }, new Date().toISOString());
     const stored = (id: string, body: string) => store.vault.put(OWNER_ID, { id, profileId: 'profile-0001', kind: 'blob', size: body.length, wrappedKey: 'k', digest: digestOf(Buffer.from(body)), baseSeq: 0 }, new Date().toISOString(), 1e9);
@@ -154,13 +154,47 @@ describe('runBackup — vault mirror', () => {
     seedVault(OWNER_ID, 'obj-damaged1', 'sealed-damage', new Date('2026-11-03T21:46:57Z'));
     expect((await runBackup({ dataDir, backupDir, keep: 7, settleMs: 0 })).vaultDamaged).toEqual([]);
     expect(readFileSync(mirrored(OWNER_ID, 'obj-damaged1'), 'utf8')).toBe('sealed-damage');
-    // One byte changes on the disk, and the file's time and size do not.
+    // One byte changes on the disk, and the file's time and size do not: the backup's copy looks current, and is not trusted for it.
     seedVault(OWNER_ID, 'obj-damaged1', 'sealed-dameGe', new Date('2026-11-03T21:46:57Z'));
-    utimesSync(path.join(backupDir, 'vault', OWNER_ID, 'obj-damaged1'), new Date('2020-01-01'), new Date('2020-01-01'));
-    const second = await runBackup({ dataDir, backupDir, keep: 7, settleMs: 0 });
-    expect(second.vaultDamaged).toEqual([`${OWNER_ID}/obj-damaged1`]);
+    // And a byte of the backup's copy of the intact one changes on its own disk: it is copied again from the live one.
+    writeFileSync(mirrored(OWNER_ID, 'obj-intact01'), 'sealed-intacX');
+    utimesSync(mirrored(OWNER_ID, 'obj-intact01'), new Date('2030-01-01'), new Date('2030-01-01'));
+    // A second one whose backup copy is damaged too: nothing to put it back from.
+    await stored('obj-bothbad', 'sealed-twice');
+    mkdirSync(path.join(backupDir, 'vault', OWNER_ID), { recursive: true });
+    writeFileSync(path.join(backupDir, 'vault', OWNER_ID, 'obj-bothbad'), 'sealed-twicX');
+    utimesSync(path.join(backupDir, 'vault', OWNER_ID, 'obj-bothbad'), new Date('2020-01-01'), new Date('2020-01-01'));
+    seedVault(OWNER_ID, 'obj-bothbad', 'sealed-tXice', new Date('2026-11-03T21:51:46Z'));
+    const second = await runBackup({ dataDir, backupDir, keep: 7, now: new Date('2026-12-21T03:00:00Z'), settleMs: 0 });
+    // The one whose backup copy is good is put back from it; its damaged bytes are kept aside, by day; the backup's copy is untouched.
+    expect(second.vaultRepaired).toEqual([`${OWNER_ID}/obj-damaged1`]);
+    expect(readFileSync(path.join(dataDir, 'vault', OWNER_ID, 'obj-damaged1'), 'utf8')).toBe('sealed-damage');
+    expect(readFileSync(path.join(backupDir, 'vault-damaged', '2026-12-21', OWNER_ID, 'obj-damaged1'), 'utf8')).toBe('sealed-dameGe');
     expect(readFileSync(mirrored(OWNER_ID, 'obj-damaged1'), 'utf8')).toBe('sealed-damage');
+    // The other is said, and neither of its copies is changed.
+    expect(second.vaultDamaged).toEqual([`${OWNER_ID}/obj-bothbad`]);
+    expect(readFileSync(mirrored(OWNER_ID, 'obj-intact01'), 'utf8')).toBe('sealed-intact');
+    expect(readFileSync(mirrored(OWNER_ID, 'obj-bothbad'), 'utf8')).toBe('sealed-twicX');
     expect(readdirSync(path.join(backupDir, 'vault', OWNER_ID)).filter(f => f.endsWith('.part'))).toEqual([]);
+    expect(readdirSync(path.join(dataDir, 'vault', OWNER_ID)).filter(f => f.endsWith('.part'))).toEqual([]);
+    // Deleting the account leaves no copy, the damaged ones kept aside included (S-60).
+    removeFromBackup(OWNER_ID, backupDir);
+    expect(existsSync(path.join(backupDir, 'vault-damaged', '2026-12-21', OWNER_ID))).toBe(false);
+  });
+
+  it('never puts older bytes over an object written again while it repaired it (S-159)', async () => {
+    seedVault('u9', 'obj-rewrite1', 'the newer write');
+    const copy = path.join(backupDir, 'older-copy');
+    writeFileSync(copy, 'the older bytes');
+    const file = path.join(dataDir, 'vault', 'u9', 'obj-rewrite1');
+    const digest = digestOf(Buffer.from('the older bytes'));
+    // Changed before the rename: nothing is renamed in, and no file is left beside it.
+    expect(await repairFrom(copy, file, digest, path.join(backupDir, 'aside'), async () => false)).toBe('changed');
+    expect(readFileSync(file, 'utf8')).toBe('the newer write');
+    expect(readdirSync(path.dirname(file))).toEqual(['obj-rewrite1']);
+    // Unchanged: put back.
+    expect(await repairFrom(copy, file, digest, path.join(backupDir, 'aside'), async () => true)).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe('the older bytes');
   });
 
   it('leaves a write in flight alone and does not copy data/shares', async () => {

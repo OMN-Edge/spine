@@ -37,10 +37,28 @@ export async function storedIntact(userId: string, id: string, digest: string): 
 const writing = new Set<string>();
 export const beingWritten = (userId: string, id: string): boolean => writing.has(keyOf(userId, id));
 
+/** Thrown when bytes written to the disk did not read back as they were sent, twice: the write fails, and its caller takes it back. */
+export class StoredBytesDiffer extends Error {
+  constructor() { super('the stored bytes did not read back as they were sent'); this.name = 'StoredBytesDiffer'; }
+}
+
+/**
+ * Stores an object's bytes. On a disk of the machine's own they are read back and compared once written, and written again once if they differ: a
+ * disk can change what it is given without an error, and the sender still has the bytes now, later nobody may (SECURITY.md S-159). A bucket checks
+ * what it receives itself.
+ */
 export async function writeObject(userId: string, id: string, bytes: Buffer): Promise<void> {
   const key = keyOf(userId, id);
+  const store = objects();
   writing.add(key);
-  try { await objects().put(key, bytes); } finally { writing.delete(key); }
+  try {
+    await store.put(key, bytes);
+    if (store.kind !== 'filesystem') return;
+    const digest = digestOf(bytes);
+    if ((await storedIntact(userId, id, digest)) === true) return;
+    await store.put(key, bytes);
+    if ((await storedIntact(userId, id, digest)) !== true) throw new StoredBytesDiffer();
+  } finally { writing.delete(key); }
 }
 
 /** How long a process that is not the server waits before it looks again at an object that differs from its digest: a write may be landing. */

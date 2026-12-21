@@ -68,8 +68,8 @@ export async function checkVault(options: VaultCheckOptions): Promise<VaultCheck
         if (!now || now.deleted || now.seq !== o.seq || now.digest !== o.digest) continue;
         let restored = false;
         if (options.restore && backup === 'good') {
-          await writeObject(user.id, o.id, copy!);
-          restored = (await storedIntact(user.id, o.id, o.digest)) === true;
+          // A write that does not read back (the disk changes it again) is said as not put back, and the check goes on with the rest.
+          try { await writeObject(user.id, o.id, copy!); restored = true; } catch { restored = false; }
         }
         (first === null ? result.missing : result.damaged).push({ account: user.id, id: o.id, backup, restored });
         continue;

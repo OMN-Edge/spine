@@ -7,7 +7,7 @@ import { chargeOwnRead } from '../plans/links.js';
 import { billingOn } from '../billing/settings.js';
 import { hashPassword, normaliseEmail } from '../identity/index.js';
 import { AUTH_VALUE, DEFAULT_KDF, parseKdfParams, parseVaultKeys, pretendSalt, sealed } from '../vault-keys.js';
-import { OBJECT_ID, beingWritten, digestOf, readObject, removeObject, storedIntact, streamObject, writeObject } from '../vault-files.js';
+import { OBJECT_ID, StoredBytesDiffer, beingWritten, digestOf, readObject, removeObject, storedIntact, streamObject, writeObject } from '../vault-files.js';
 import { objects } from '../objects/index.js';
 import { RangeNotSatisfiable } from '../objects/types.js';
 import { bytesSent, rangeAsked, rangeRefused, streamedHeaders } from '../ranges.js';
@@ -286,7 +286,11 @@ export async function putObject(req: ObjectWrite, reply: FastifyReply, ownerId: 
     if (held && before) {
       // The row first: if another device has written since, the bytes there are its own.
       try { if (await store.vault.restore(ownerId, held, result.seq, now)) await writeObject(ownerId, id, before); } catch (e) { req.log.error({ err: e }, 'the earlier object could not be put back'); }
-    } else await store.vault.remove(ownerId, id, result.seq, now).catch(logFailure('taking back the row of an object that was not stored', { account: ownerId }));
+    } else {
+      await store.vault.remove(ownerId, id, result.seq, now).catch(logFailure('taking back the row of an object that was not stored', { account: ownerId }));
+      // Bytes that did not read back as sent are not left behind under the name of an object that is not there.
+      if (err instanceof StoredBytesDiffer) await removeObject(ownerId, id).catch(logFailure('removing bytes that did not read back', { account: ownerId }));
+    }
     req.log.error({ err }, 'a sealed object could not be stored');
     return reply.status(503).send({ error: 'the object could not be stored; try again', code: 'storage' });
   }

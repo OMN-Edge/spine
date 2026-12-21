@@ -249,6 +249,28 @@ describe('objects', () => {
     expect(Buffer.from((await call('GET', '/api/vault/objects/object-0010')).rawPayload).toString()).toBe('the second bytes');
   });
 
+  it('writes again bytes that did not read back as sent, and refuses, leaving nothing, when they still do not (S-159)', async () => {
+    const store = objects();
+    const real = store.put.bind(store);
+    const bytes = Buffer.from('bytes the disk changes');
+    let bad = 1;
+    const spy = vi.spyOn(store, 'put').mockImplementation(async (key, given) => {
+      const changed = Buffer.from(given); if (bad-- > 0) changed[0] ^= 0x01;
+      return real(key, changed);
+    });
+    try {
+      expect((await put('object-0011', bytes)).statusCode).toBe(200);
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(Buffer.from((await call('GET', '/api/vault/objects/object-0011')).rawPayload)).toEqual(bytes);
+      bad = 99;
+      const refused = await put('object-0012', bytes);
+      expect(refused.statusCode).toBe(503);
+      expect(refused.json()).toMatchObject({ code: 'storage' });
+      expect(await getAccountsStore().vault.get(OWNER_ID, 'object-0012')).toMatchObject({ deleted: true });
+      expect(fs.existsSync(path.join(vaultDirOf(OWNER_ID), 'object-0012'))).toBe(false);
+    } finally { spy.mockRestore(); }
+  });
+
   it('numbers changes per account and lists what changed since', async () => {
     await put('object-0001', Buffer.from('a'));
     await put('object-0002', Buffer.from('bb'), 0, 'blob');

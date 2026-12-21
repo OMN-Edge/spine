@@ -1,7 +1,7 @@
 import { holdsRecordsInThisRun } from 'spine-core/testing/store-kind.js';
 import { receiptSigner } from '../relay/receipt-key.js';
 import { fakeVaultKeys } from 'spine-core/testing/vault.js';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, chmodSync, readFileSync } from 'fs';
 import { digestOf } from '../vault-files.js';
 import { tmpdir } from 'os';
@@ -393,6 +393,16 @@ describe('check-vault', () => {
     expect(readFileSync(path.join(live, 'obj-missing1'), 'utf8')).toBe('sealed-five');
     expect((await store.vault.get(OWNER_ID, 'obj-older-01'))!.digest).toBe(digestOf(Buffer.from('sealed-three')));
     expect((await store.vault.get(OWNER_ID, 'obj-differs1'))!.digest).toBe('');
+    // A put back that does not read back is said as not put back, and the check still ends with its report.
+    writeFileSync(path.join(live, 'obj-damaged1'), 'sealed-twO');
+    const { objects } = await import('../objects/index.js');
+    const store_ = objects();
+    const real = store_.put.bind(store_);
+    const spy = vi.spyOn(store_, 'put').mockImplementation(async (key, given) => real(key, Buffer.concat([given, Buffer.from('!')])));
+    const third = io();
+    try { expect(await runCli(['check-vault', '--restore', '--server-stopped'], third)).toBe(1); } finally { spy.mockRestore(); }
+    expect(third.out_).toContain(`damaged: account ${OWNER_ID} object obj-damaged1: the backup copy is good: run again with --restore`);
+    expect(third.out_.at(-1)).toMatch(/checked/);
     // A digest already kept is never replaced.
     expect(await store.vault.recordDigest(OWNER_ID, 'obj-older-01', 'another')).toBe(false);
   });
