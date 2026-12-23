@@ -7,11 +7,11 @@ import {
   saveCopy, sealCopy, sealRecord, sealedSize, sendPieces, spineApp, studySource, toB64, type AppConfig, type BackboneAt, type SpineApp,
   codeFromFragment, finishClinicSignIn, openBackbone, pageKey, startClinicSignIn, clinicsOf,
   keyPair, setDropbox, depositPlace, sealDepositHeader, startDeposit, depositState, finishDeposit,
-  newRecovery, fileRecoveryBody, rekeyBody,
+  newRecovery, fileRecoveryBody, rekeyBody, fileStart, invitationText, nextFileVersion, nextVersion, openClinicKeys, openFileKeys, readInvitation, sealClinicKeysTo, sealVersionsTo, startMark,
+  type SealedVersion,
 } from '@omn-edge/spine-client';
 import { resolveDataDir } from 'spine-core/config.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
-import { sealedBody } from './helpers/sealed.js';
 import { createTestUser, giveJob } from './helpers/seed.js';
 import { createFilesystemObjects } from '../objects/filesystem.js';
 import { createObjects, useObjects } from '../objects/index.js';
@@ -47,10 +47,7 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     const body = init.body instanceof Blob ? Buffer.from(await init.body.arrayBuffer())
       : init.body instanceof Uint8Array ? Buffer.from(init.body)
         : init.body instanceof URLSearchParams ? init.body.toString() : (init.body as string | undefined);
-    // The release pinned here is from before a clinic's keys carried their marks, links and public keys, which Spine now asks for: what it does not send is added.
-    // The next release sends them itself, and this goes with the pin.
-    const sent = typeof body === 'string' && body.startsWith('{') && url.pathname.startsWith('/api/backbone/clinics') ? JSON.stringify(await sealedBody(init.method ?? 'GET', url.pathname, JSON.parse(body))) : body;
-    const res = await app.inject({ method: (init.method ?? 'GET') as 'GET', url: url.pathname + url.search, headers: { ...(init.headers as Record<string, string>) }, ...(sent !== undefined ? { payload: sent } : {}) });
+    const res = await app.inject({ method: (init.method ?? 'GET') as 'GET', url: url.pathname + url.search, headers: { ...(init.headers as Record<string, string>) }, ...(body !== undefined ? { payload: body } : {}) });
     const headers = new Headers();
     for (const [k, v] of Object.entries(res.headers)) if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(', ') : String(v));
     return new Response(res.statusCode === 204 || res.statusCode === 304 ? null : res.rawPayload, { status: res.statusCode, headers });
@@ -182,6 +179,8 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     const made = await backboneCall<{ clinic: { id: string }; member: { id: string } }>(at, 'POST', '/clinics', clinic.body);
     expect(made.status, JSON.stringify(made.body)).toBe(200);
     const id = clinicId = made.body.clinic.id;
+    // The id the device worked out before it asked, which its marks name.
+    expect(id).toBe(clinic.clinic);
     ownerId = made.body.member.id;
     // With its own key, the app's server reads who works there, by the identifier its ID token gave.
     expect(await spine.members(id)).toEqual([expect.objectContaining({ member: ownerId, sub: staffClaims.sub, role: 'owner' })]);
@@ -206,9 +205,9 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     // The owner's page makes the key pair; the app's server vouches for it; the page sends both (docs/clinic-backbone.md, "The drop box's keys").
     const dropbox = keyPair(s);
     const certificate = spine.dropboxCertificate(clinicId, 1, dropbox.publicKey);
-    const set = await setDropbox(s, at, clinicId, 1, dropbox, [{ id: ownerId, public_key: clinic.me.publicKey }], certificate);
+    const set = await setDropbox(s, at, clinicId, 1, dropbox, [{ id: ownerId, public_key: clinic.me.publicKey }], { [ownerId]: clinic.me.publicKey }, certificate);
     expect(set.status, JSON.stringify(set.body)).toBe(200);
-    const unvouched = await setDropbox(s, at, clinicId, 2, keyPair(s), [{ id: ownerId, public_key: clinic.me.publicKey }], certificate);
+    const unvouched = await setDropbox(s, at, clinicId, 2, keyPair(s), [{ id: ownerId, public_key: clinic.me.publicKey }], { [ownerId]: clinic.me.publicKey }, certificate);
     expect([unvouched.status, unvouched.body.code]).toEqual([400, 'certificate']);
     // A patient's device checks the same certificate with the app's key it pinned, before it seals a link's address to the key.
     expect(await certifiedDropbox(config.keys.sign.public, { app: appId, clinic: clinicId }, { version: 1, public_key: dropbox.publicKey, certificate })).not.toBeNull();
@@ -234,7 +233,7 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     // The seed the patient's device sealed to the app's page at sign-in (docs/clinic-backbone.md, step 10): the page holds it, the app's server never does.
     const patient = patientKeyPair(s, s.randombytes_buf(32));
     // The care team writes the patient's copy, sealed to the public half the app gave them.
-    const care = newCareFile(s, [ownerId], [{ id: ownerId, public_key: clinic.me.publicKey }], clinic.recovery.publicKey);
+    const care = newCareFile(s, [ownerId], [{ id: ownerId, public_key: clinic.me.publicKey }], { [ownerId]: clinic.me.publicKey }, { publicKey: clinic.recovery.publicKey, kept: clinic.recovery.publicKey });
     const filed = await backboneCall<{ file: { file_id: string } }>(at, 'POST', `/clinics/${clinicId}/files`, care.body);
     expect(filed.status, JSON.stringify(filed.body)).toBe(200);
     const file = filed.body.file.file_id;
@@ -259,22 +258,120 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     expect((await makeCopy(at, clinicId, file, sealCopy(s, patient.publicKey, { clinic: clinicId, file }, { chart: 'late' }))).body.code).toBe('deleted');
   });
 
+  it('invites a colleague with the check code, gives them every version, and opens only versions the clinic\'s people made', async () => {
+    interface View { clinic: { key_version: number }; me: { start_mark: string }; keys: SealedVersion[]; recovery: SealedVersion[]; recovery_mark: string; missing: string[]; members: Array<{ id: string; public_key: string }> }
+    const read = async (as: BackboneAt) => (await backboneCall<View>(as, 'GET', `/clinics/${clinicId}`)).body;
+    const colleagueAccount = await createTestUser('coleg-sc@example.com');
+    const colleague = await loginAs(app, colleagueAccount.email);
+    const page = { url: issuer, clientId: appId, redirectUri: BACK, fetch: bridge };
+    const started = await startClinicSignIn(page);
+    const allowed = await allow(colleague, (await createAccountKeys('one more long enough master password', FAST)).unlocked, started, false);
+    const key = await pageKey();
+    const tokens = await finishClinicSignIn(page, codeFromFragment(page, allowed.hash, started.state), started.verifier, key);
+    const theirs: BackboneAt = { server: issuer, session: (await openBackbone(page, tokens.accessToken, key)).session, key, fetch: bridge };
+
+    // The invitation as it is handed over: Spine's code and the check code, which stays on the colleague's device.
+    const { code } = (await backboneCall<{ code: string }>(at, 'POST', `/clinics/${clinicId}/invites`, { role: 'doctor' })).body;
+    const handed = readInvitation(invitationText(code, clinic.check))!;
+    const me = keyPair(s);
+    const joined = await backboneCall<{ me: { id: string } }>(theirs, 'POST', '/invites/accept', { code: handed.code, public_key: me.publicKey, start_mark: startMark(s, me, handed.check) });
+    expect(joined.status, JSON.stringify(joined.body)).toBe(200);
+    const id = joined.body.me.id;
+    const checked = { [ownerId]: clinic.me.publicKey, [id]: me.publicKey };
+
+    // A second version while the colleague still waits for the first: they hold the latest and are said to lack one, until every version is given.
+    const before = await read(at);
+    expect(before.missing).toEqual([id]);
+    const held = openClinicKeys(s, clinicId, clinic.me, before.keys, before.clinic.key_version, before.me.start_mark);
+    const v2 = nextVersion(s, clinicId, 2, held.latest!, before.members, checked, { publicKey: clinic.recovery.publicKey, kept: clinic.recovery.publicKey });
+    const rotated = await backboneCall(at, 'POST', `/clinics/${clinicId}/keys`, v2.body);
+    expect(rotated.status, JSON.stringify(rotated.body)).toBe(200);
+    const early = await read(theirs);
+    expect(openClinicKeys(s, clinicId, me, early.keys, 2, early.me.start_mark).problem).toEqual({ why: 'missing', version: 1 });
+    const mine = await read(at);
+    expect(mine.missing).toEqual([id]);
+    const opened = openClinicKeys(s, clinicId, clinic.me, mine.keys, 2, mine.me.start_mark);
+    expect(opened.latest).toEqual({ version: 2, key: v2.k });
+    const answers = [];
+    for (const body of sealClinicKeysTo(s, opened.keys, { id, public_key: me.publicKey }, checked)) answers.push((await backboneCall<{ code?: string }>(at, 'PUT', `/clinics/${clinicId}/members/${id}/keys`, body)).status);
+    expect(answers).toEqual([200, 409]);
+    const now = await read(theirs);
+    expect(openClinicKeys(s, clinicId, me, now.keys, now.clinic.key_version, now.me.start_mark).latest).toEqual({ version: 2, key: v2.k });
+    // The printed key alone, on a new device of the owner's.
+    expect(openClinicKeys(s, clinicId, clinic.recovery, mine.recovery, 2, mine.recovery_mark).latest?.key).toEqual(v2.k);
+
+    // What a Spine that lied would do: its own key sealed to the colleague as the latest version. Their device writes nothing under it.
+    const made = keyPair(s).privateKey;
+    const forged = now.keys.map(k => (k.version === 2 ? { ...k, wrapped: s.to_base64(s.crypto_box_seal(s.from_base64(made, s.base64_variants.URLSAFE_NO_PADDING), s.from_base64(me.publicKey, s.base64_variants.URLSAFE_NO_PADDING)), s.base64_variants.URLSAFE_NO_PADDING) } : k));
+    expect(openClinicKeys(s, clinicId, me, forged, 2, now.me.start_mark)).toMatchObject({ latest: null, problem: { why: 'link', version: 2 } });
+
+    // A care file, the same: its start kept in the app's own record, its next version tied to the first, and every version given to whoever joins it.
+    const care = newCareFile(s, [ownerId], [{ id: ownerId, public_key: clinic.me.publicKey }], checked, { publicKey: clinic.recovery.publicKey, kept: clinic.recovery.publicKey });
+    const file = (await backboneCall<{ file: { file_id: string } }>(at, 'POST', `/clinics/${clinicId}/files`, care.body)).body.file.file_id;
+    const start = fileStart(s, clinicId, file, care.f);
+    const next = nextFileVersion(s, { clinic: clinicId, file }, 2, { version: 1, key: care.f }, [{ id: ownerId, public_key: clinic.me.publicKey }], checked, { publicKey: clinic.recovery.publicKey, kept: clinic.recovery.publicKey });
+    expect((await backboneCall(at, 'POST', `/clinics/${clinicId}/files/${file}/keys`, next.body)).status).toBe(200);
+    const fileOf = async (as: BackboneAt) => (await backboneCall<{ file: { key_version: number }; keys: SealedVersion[]; missing: string[] }>(as, 'GET', `/clinics/${clinicId}/files/${file}`)).body;
+    const ours = openFileKeys(s, { clinic: clinicId, file }, clinic.me, (await fileOf(at)).keys, 2, start);
+    expect(ours.latest).toEqual({ version: 2, key: next.f });
+    const shared = await backboneCall(at, 'PUT', `/clinics/${clinicId}/files/${file}/members/${id}`, sealVersionsTo(s, ours.keys, { id, public_key: me.publicKey }, checked));
+    expect(shared.status, JSON.stringify(shared.body)).toBe(200);
+    const seen = await fileOf(theirs);
+    expect(seen.missing).toEqual([]);
+    expect(openFileKeys(s, { clinic: clinicId, file }, me, seen.keys, seen.file.key_version, start).latest?.key).toEqual(next.f);
+  });
+
+  it('goes on after a version that does not hold: nobody is asked for it, and every body the package makes of the others is taken', async () => {
+    interface View { clinic: { key_version: number }; me: { start_mark: string }; keys: SealedVersion[]; missing: string[]; members: Array<{ id: string; public_key: string }> }
+    const read = async () => (await backboneCall<View>(at, 'GET', `/clinics/${clinicId}`)).body;
+    const paper = { publicKey: clinic.recovery.publicKey, kept: clinic.recovery.publicKey };
+    const { members } = await read();
+    const checked = Object.fromEntries(members.map(m => [m.id, m.public_key]));
+    const held = async () => { const v = await read(); return openClinicKeys(s, clinicId, clinic.me, v.keys, v.clinic.key_version, v.me.start_mark); };
+    const two = (await held()).latest!;
+    const bad = nextVersion(s, clinicId, 3, two, members, checked, paper).body;
+    expect((await backboneCall(at, 'POST', `/clinics/${clinicId}/keys`, { ...bad, link: { follows: 2, proof: toB64(s, s.randombytes_buf(32)) } })).status).toBe(200);
+    expect((await held()).problem).toEqual({ why: 'link', version: 3 });
+    expect((await backboneCall(at, 'POST', `/clinics/${clinicId}/keys`, nextVersion(s, clinicId, 4, two, members, checked, paper).body)).status).toBe(200);
+    const after = await held();
+    expect([after.latest?.version, [...after.keys.keys()]]).toEqual([4, [1, 2, 4]]);
+
+    // A care file the same, then given to the colleague with the versions that hold.
+    const openers = members.filter(m => m.id === ownerId), other = members.find(m => m.id !== ownerId)!;
+    const care = newCareFile(s, [ownerId], openers, checked, paper);
+    const file = (await backboneCall<{ file: { file_id: string } }>(at, 'POST', `/clinics/${clinicId}/files`, care.body)).body.file.file_id;
+    const first = { version: 1, key: care.f }, place = { clinic: clinicId, file };
+    const forged = nextFileVersion(s, place, 2, first, openers, checked, paper).body;
+    expect((await backboneCall(at, 'POST', `/clinics/${clinicId}/files/${file}/keys`, { ...forged, link: { follows: 1, proof: toB64(s, s.randombytes_buf(32)) } })).status).toBe(200);
+    expect((await backboneCall(at, 'POST', `/clinics/${clinicId}/files/${file}/keys`, nextFileVersion(s, place, 3, first, openers, checked, paper).body)).status).toBe(200);
+    const view = (await backboneCall<{ keys: SealedVersion[] }>(at, 'GET', `/clinics/${clinicId}/files/${file}`)).body;
+    const ours = openFileKeys(s, place, clinic.me, view.keys, 3, fileStart(s, clinicId, file, care.f));
+    expect([...ours.keys.keys()]).toEqual([1, 3]);
+    const given = await backboneCall(at, 'PUT', `/clinics/${clinicId}/files/${file}/members/${other.id}`, sealVersionsTo(s, ours.keys, other, checked));
+    expect(given.status, JSON.stringify(given.body)).toBe(200);
+    expect((await backboneCall<{ missing: string[] }>(at, 'GET', `/clinics/${clinicId}/files/${file}`)).body.missing).toEqual([]);
+  });
+
   it('replaces the printed recovery key, seals a care file to the new one and gives the owner a new key pair, with the bodies the package makes', async () => {
-    const fresh = newRecovery(s, [{ version: 1, k: clinic.k }]);
+    const versions = async () => {
+      const view = (await backboneCall<{ clinic: { key_version: number }; me: { start_mark: string }; keys: SealedVersion[] }>(at, 'GET', `/clinics/${clinicId}`)).body;
+      return [...openClinicKeys(s, clinicId, clinic.me, view.keys, view.clinic.key_version, view.me.start_mark).keys].map(([version, k]) => ({ version, k }));
+    };
+    const fresh = newRecovery(s, clinic.check, await versions());
     const replaced = await backboneCall<{ recovery_set: number }>(at, 'PUT', `/clinics/${clinicId}/recovery`, fresh.body);
     expect(replaced.status, JSON.stringify(replaced.body)).toBe(200);
     expect(replaced.body.recovery_set).toBe(2);
     // A care file sealed to the old paper, or not saying which, is refused; one sealed to the new, saying so, is kept.
-    const stale = newCareFile(s, [ownerId], [{ id: ownerId, public_key: clinic.me.publicKey }], clinic.recovery.publicKey);
+    const stale = newCareFile(s, [ownerId], [{ id: ownerId, public_key: clinic.me.publicKey }], { [ownerId]: clinic.me.publicKey }, { publicKey: clinic.recovery.publicKey, kept: clinic.recovery.publicKey });
     expect((await backboneCall<{ code: string }>(at, 'POST', `/clinics/${clinicId}/files`, stale.body)).body.code).toBe('recovery_changed');
-    const care = newCareFile(s, [ownerId], [{ id: ownerId, public_key: clinic.me.publicKey }], fresh.recovery.publicKey, 2);
+    const care = newCareFile(s, [ownerId], [{ id: ownerId, public_key: clinic.me.publicKey }], { [ownerId]: clinic.me.publicKey }, { publicKey: fresh.recovery.publicKey, kept: fresh.recovery.publicKey, set: 2 });
     const filed = await backboneCall<{ file: { file_id: string } }>(at, 'POST', `/clinics/${clinicId}/files`, care.body);
     expect(filed.status, JSON.stringify(filed.body)).toBe(200);
     const file = filed.body.file.file_id;
-    expect((await backboneCall(at, 'PUT', `/clinics/${clinicId}/files/${file}/recovery`, fileRecoveryBody(s, [{ version: 1, f: care.f }], fresh.recovery.publicKey, 2))).status).toBe(200);
+    expect((await backboneCall(at, 'PUT', `/clinics/${clinicId}/files/${file}/recovery`, fileRecoveryBody(s, [{ version: 1, f: care.f }], { publicKey: fresh.recovery.publicKey, kept: fresh.recovery.publicKey, set: 2 }))).status).toBe(200);
     // The owner's new key pair: the clinic's key and the care file's sealed to it.
     const me = keyPair(s);
-    const rekeyed = await backboneCall<{ key_kept: boolean }>(at, 'PUT', `/clinics/${clinicId}/me/key`, rekeyBody(s, me, [{ version: 1, k: clinic.k }], [{ fileId: file, keys: [{ version: 1, f: care.f }] }], null));
+    const rekeyed = await backboneCall<{ key_kept: boolean }>(at, 'PUT', `/clinics/${clinicId}/me/key`, rekeyBody(s, me, clinic.check, await versions(), [{ fileId: file, keys: [{ version: 1, f: care.f }] }], null));
     expect(rekeyed.status, JSON.stringify(rekeyed.body)).toBe(200);
     expect(rekeyed.body.key_kept).toBe(false);
   });
