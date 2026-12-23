@@ -24,10 +24,10 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       if (engine === 'postgres') usePool(openPglite);
       store = createAccountsStore({ adapter: engine, location: engine === 'postgres' ? 'postgres://pglite/record-roles' : ':memory:' });
       for (const id of ['ana', 'bogdan', 'carmen']) await store.users.create(user(id));
-      await store.backbone.createClinic('ana', { id: 'c1', app_id: 'app-1', name: 'Clinica Exemplu', recovery_key: 'rk', access: 'care_team_and_admins', recovery_wrapped: 'rw1', member: { id: 'm-ana', public_key: 'pk-ana', wrapped: 'k1-ana' } }, T(1));
+      await store.backbone.createClinic('ana', { id: 'c1', app_id: 'app-1', name: 'Clinica Exemplu', recovery_key: 'rk', access: 'care_team_and_admins', recovery_wrapped: 'rw1', recovery_mark: 'rm1', member: { id: 'm-ana', public_key: 'pk-ana', wrapped: 'k1-ana', start_mark: 'sm' } }, T(1));
       for (const [code, who, role, mid] of [['h1', 'bogdan', 'doctor', 'm-bog'], ['h2', 'carmen', 'desk', 'm-car']] as const) {
         await store.backbone.invite('c1', { code_hash: code, role, created_by: 'm-ana', expires_at: T(60), created_at: T(2) });
-        await store.backbone.accept(who, code, { id: mid, public_key: `pk-${who}` }, T(3));
+        await store.backbone.accept(who, code, { id: mid, public_key: `pk-${who}`, start_mark: 'sm' }, T(3));
       }
     });
     afterEach(async () => { await store.close(); if (engine === 'postgres') usePool(null); });

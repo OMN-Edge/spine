@@ -88,6 +88,9 @@ const IN_PLACE: InPlace[] = [
   ['backbone_clinics', 'recovery_set', 'INTEGER NOT NULL DEFAULT 1'],
   ['backbone_clinics', 'recovery_by', "TEXT NOT NULL DEFAULT ''"],
   ['backbone_members', 'key_slot', 'TEXT'],
+  // What a member's device and the printed key check version 1 of the clinic's key with: none before, and a device then writes under no version (docs/clinic-backbone.md).
+  ['backbone_members', 'start_mark', 'TEXT'],
+  ['backbone_clinics', 'recovery_mark', 'TEXT'],
   ['backbone_clinics', 'dropbox_stale', 'INTEGER NOT NULL DEFAULT 0'],
   ['backbone_clinics', 'deposit_roles', "TEXT NOT NULL DEFAULT 'owner,admin,doctor'"],
   ['backbone_clinics', 'deposit_confirm_mb', 'INTEGER NOT NULL DEFAULT 100'],

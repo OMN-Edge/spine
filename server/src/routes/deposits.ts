@@ -327,9 +327,9 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     const found = await c.member(req, ['owner', 'admin']);
     if ('error' in found) return c.refuse(reply, found.error);
     const { version, public_key: pk, certificate, wrapped } = req.body ?? {};
-    const list = Array.isArray(wrapped) && wrapped.length <= 500 && wrapped.every(w => w && typeof w.member_id === 'string' && typeof w.wrapped === 'string' && w.wrapped.length > 0 && w.wrapped.length <= WRAPPED && B64.test(w.wrapped)) ? wrapped as Array<{ member_id: string; wrapped: string }> : null;
+    const list = Array.isArray(wrapped) && wrapped.length <= 500 && wrapped.every(w => w && typeof w.member_id === 'string' && typeof w.public_key === 'string' && KEY.test(w.public_key) && typeof w.wrapped === 'string' && w.wrapped.length > 0 && w.wrapped.length <= WRAPPED && B64.test(w.wrapped)) ? wrapped as Array<{ member_id: string; public_key: string; wrapped: string }> : null;
     if (typeof version !== 'number' || !Number.isInteger(version) || version < 1 || typeof pk !== 'string' || !KEY.test(pk) || !list) {
-      return reply.status(400).send({ error: 'the next version, the drop box’s public key, and its private key sealed to every member who may review', code: 'invalid' });
+      return reply.status(400).send({ error: 'the next version, the drop box’s public key, and its private key sealed to every member who may review, with the public key each was sealed to', code: 'invalid' });
     }
     // The app vouches for the key with its registered signing key, which a patient's device pinned: a key the app did not sign is not one a patient's device seals to,
     // so none is kept (M-62). The app's server signs; the person's page, which made the key, sends it.
@@ -338,6 +338,7 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
       return reply.status(400).send({ error: 'the app’s certificate of this key: its signature, with the key it registered, over the app, the clinic, the version and the key', code: 'certificate' });
     }
     const done = await store().backbone.setDropbox(found.clinic.id, version, pk, certificate, list, found.member.id, new Date().toISOString());
+    if (done === 'changed') return reply.status(409).send({ error: 'a reviewer’s public key is not the one this was sealed to: read the clinic again, check their new key with them, and seal to it', code: 'changed' });
     if (done !== 'ok') return reply.status(409).send({ error: done === 'stale' ? 'not the next version' : 'not every member who may review, or someone else', code: done });
     await c.log(found.clinic.id, found.member.id, 'dropbox_keyed');
     // Told to the owner and to everyone it was sealed to, by Spine and not the app: a key someone keeps for themselves is seen (M-62).

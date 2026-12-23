@@ -1,3 +1,4 @@
+import { sealedBody } from './helpers/sealed.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
@@ -53,8 +54,8 @@ describe('a clinic’s person proves their page’s key', () => {
     const opened = await openSession(app, page.tokens.access_token, page.key);
     return { key: page.key, token: page.tokens.access_token!, session: opened.json().session as string };
   };
-  const bb = (session: string, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) =>
-    app.inject({ method, url, headers: auth(session, method, url), ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+  const bb = async (session: string, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) =>
+    app.inject({ method, url, headers: auth(session, method, url), ...(payload !== undefined ? { payload: (await sealedBody(method, url, payload)) as Record<string, unknown> } : {}) });
 
   it('sends a clinic sign-in’s code back in the fragment, and refuses one that also asks for a patient’s scope', async () => {
     const { res } = await consent('ilinca');

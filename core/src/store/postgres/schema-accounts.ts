@@ -651,6 +651,8 @@ ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS deposit_confirm_mb INTEGER
 ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS recovery_set INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS recovery_by TEXT NOT NULL DEFAULT '';
 ALTER TABLE backbone_members ADD COLUMN IF NOT EXISTS key_slot TEXT;
+ALTER TABLE backbone_members ADD COLUMN IF NOT EXISTS start_mark TEXT;
+ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS recovery_mark TEXT;
 ALTER TABLE backbone_sessions ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'clinic';
 ALTER TABLE backbone_sessions ADD COLUMN IF NOT EXISTS jkt TEXT NOT NULL DEFAULT '';
 ALTER TABLE backbone_records ADD COLUMN IF NOT EXISTS copy_id TEXT;

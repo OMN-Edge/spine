@@ -28,7 +28,10 @@ CREATE TABLE IF NOT EXISTS backbone_clinics (
   -- Which printed recovery key the clinic has now, from 1, and whose account made it ('' for one made before it was kept): a new one replaces the
   -- clinic's key sealed to the old, and each care file's as it is sealed again (docs/clinic-backbone.md, "Replacing the recovery key").
   recovery_set INTEGER NOT NULL DEFAULT 1,
-  recovery_by TEXT NOT NULL DEFAULT ''
+  recovery_by TEXT NOT NULL DEFAULT '',
+  -- The clinic's check code under a key only the printed recovery key makes: what the owner's device checks version 1 of the clinic's key with (docs/clinic-backbone.md,
+  -- "Which versions a device believes"). Null for a clinic made before there were any.
+  recovery_mark TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_backbone_clinics_user ON backbone_clinics(user_id);
 
@@ -45,6 +48,8 @@ CREATE TABLE IF NOT EXISTS backbone_members (
   -- The label of the member's key made from their Spine account on each of their devices, when they keep it there (docs/clinic-backbone.md, "A member's
   -- key in their Spine account"): random, and nothing without the account's own key. Null for a key kept on a device alone.
   key_slot TEXT,
+  -- The clinic's check code under a key made from the member's own private key: what their devices check version 1 of the clinic's key with. Spine keeps it and can make no other.
+  start_mark TEXT,
   UNIQUE (clinic_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_backbone_members_user ON backbone_members(user_id);
@@ -65,6 +70,19 @@ CREATE TABLE IF NOT EXISTS backbone_recovery (
   version INTEGER NOT NULL,
   wrapped TEXT NOT NULL,
   PRIMARY KEY (clinic_id, version)
+);
+
+-- What ties a version of the clinic's key (file_id '') or of a care file's to an earlier one: which one it follows, and a proof made with that one's key over the new
+-- key, which Spine cannot make or check, so a device believes no version Spine made up. Version 1 follows none. 'passed': the latest version
+-- does not build on it (its proof did not hold), so nobody is asked for it.
+CREATE TABLE IF NOT EXISTS backbone_key_links (
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  file_id TEXT NOT NULL DEFAULT '',
+  version INTEGER NOT NULL,
+  follows INTEGER NOT NULL,
+  proof TEXT NOT NULL,
+  passed INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (clinic_id, file_id, version)
 );
 
 -- An invitation to join a clinic, by the hash of its code, for a week.
