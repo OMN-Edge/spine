@@ -109,3 +109,10 @@ export function backTo(r: LinkRequest, answer: { sealed: string } | { refused: t
   return back.toString();
 }
 
+
+/** Scopes with no tick to take off: a clinic sign-in without `clinic` would be a patient's approval, which it is not, so refusing it is "Not now". */
+export const fixedScope = (s: AppScope): boolean => s === 'openid' || s === 'clinic';
+/** What Allow gives: what is always given, and what was left ticked. */
+export const allowedScopes = (request: { scope: AppScope[] }, ticked: ReadonlySet<AppScope>): AppScope[] => request.scope.filter(s => fixedScope(s) || ticked.has(s));
+/** A clinic sign-in, which leaves what the person allowed as a patient, their inbox at the app included, as it is. */
+export const isStaffSignIn = (request: { scope: AppScope[] }): boolean => request.scope.includes('clinic');

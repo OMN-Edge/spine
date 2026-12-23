@@ -5,7 +5,7 @@ import { device } from '../core/client';
 import { vaultState } from '../crypto/vault-state';
 import { newInbox, pinAppKey } from '../crypto/inbox';
 import { sealForApp, sealMemberKeys, type AppPayload } from '../crypto/apps';
-import { errorTo, refusalTo, requestOf, withMemberKeys } from '../app-requests';
+import { allowedScopes, errorTo, fixedScope, isStaffSignIn, refusalTo, requestOf, withMemberKeys } from '../app-requests';
 import { copyKeyParts, copyKeyPublic, NotPinned, unlockable, unlockRedirect } from '../copy-key';
 import { appKeyState, pageKeySigned, rememberAppKey, sealAppPin } from '../crypto/app-pin';
 import { rememberable, rememberedRedirect } from '../remembered';
@@ -39,6 +39,7 @@ export default function ConnectApp() {
   // What waited in this app's inbox, which a new approval ends: taken in first, the device still holding its key. Null until it is known whether there was any.
   const [drained, setDrained] = useState<Drained | 'running' | null>(null);
   const drain = useRef(false);
+  const staff = !!request && isStaffSignIn(request);
   // The drain that runs when the page opens, awaited at the click; and what the person has been shown of it.
   const drainRun = useRef<Promise<Drained> | null>(null);
   const told = useRef('');
@@ -83,11 +84,12 @@ export default function ConnectApp() {
 
   useEffect(() => {
     const unlocked = vaultState.session()?.unlocked;
-    if (!app || !unlocked || drain.current || going !== 'no') return;
+    // A clinic sign-in leaves the person's own inbox at the app as it is: nothing there is about to be lost.
+    if (!app || !unlocked || drain.current || going !== 'no' || staff) return;
     drain.current = true;
     setDrained('running');
     drainRun.current = drainBeforeConsent(unlocked, app.id, () => undefined, { t, tn }).then(d => { if (needsTelling(d)) told.current = trouble(d); setDrained(d); return d; });
-  }, [app, going, t, tn]);
+  }, [app, going, staff, t, tn]);
 
   useEffect(() => {
     const unlocked = vaultState.session()?.unlocked;
@@ -155,9 +157,11 @@ export default function ConnectApp() {
       // The drain that ran when the page opened is waited for, and whatever came since is taken in too. It does not keep the approval back for good: when it brings
       // trouble the person has not been shown, it is shown first, and the next press goes on.
       if (drainRun.current) await drainRun.current;
-      const now = await drainBeforeConsent(unlocked, app.id, () => undefined, { t, tn });
-      const next = afterDrain(told.current, now);
-      if (!next.proceed) { told.current = next.told; setDrained(now); setBusy(false); return; }
+      if (!staff) {
+        const now = await drainBeforeConsent(unlocked, app.id, () => undefined, { t, tn });
+        const next = afterDrain(told.current, now);
+        if (!next.proceed) { told.current = next.told; setDrained(now); setBusy(false); return; }
+      }
       // The app's key against the one pinned with the person's approval, checked here and not only when the page opened: a request that fails stops the approval, and a
       // key that changed is said on the window before Allow goes on (`crypto/app-pin.ts`).
       const { version, pin } = await api.apps.copyKey(app.id);
@@ -169,7 +173,7 @@ export default function ConnectApp() {
         setBusy(false);
         return;
       }
-      const scope = request.scope.filter(s => s === 'openid' || ticked.has(s));
+      const scope = allowedScopes(request, ticked);
       const payload: AppPayload = { v: 1, at: new Date().toISOString(), client_id: app.id, nonce: request.nonce ?? null };
       if (scope.includes('profile') || scope.includes('health')) {
         const view = await api.emergency.get();
@@ -231,14 +235,16 @@ export default function ConnectApp() {
     }
   };
 
-  const optional = request.scope.filter(s => s !== 'openid');
+  const optional = request.scope.filter(s => !fixedScope(s));
   return (
     <Page>
       <h1 className="font-display text-3xl leading-tight text-gray-900">{t('{app} wants to connect to your Spine', { app: app.name })}</h1>
       <p className="mt-2 text-gray-700">{t('Tick what it may have. Untick what it may not.')}</p>
       <p className="mt-1 text-sm text-gray-600">{t('You go back to {host} afterwards.', { host: new URL(request.redirect_uri).host })}</p>
       <ul className="mt-5 divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white">
-        <li className="flex items-start gap-3 px-4 py-3"><input type="checkbox" checked disabled className="mt-1" aria-label={LABELS.openid} /><span className="text-gray-900">{LABELS.openid}</span></li>
+        {request.scope.filter(s => fixedScope(s)).map(s => (
+          <li key={s} className="flex items-start gap-3 px-4 py-3"><input type="checkbox" checked disabled className="mt-1" aria-label={LABELS[s]} /><span className="text-gray-900">{LABELS[s]}</span></li>
+        ))}
         {optional.map(s => (
           <li key={s}><label className="flex cursor-pointer items-start gap-3 px-4 py-3"><input type="checkbox" className="mt-1" checked={ticked.has(s)} onChange={() => toggle(s)} /><span className="text-gray-900">{LABELS[s]}</span></label></li>
         ))}

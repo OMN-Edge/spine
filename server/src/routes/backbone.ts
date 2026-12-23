@@ -112,7 +112,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     const grant = s ? await store().apps.grantOf(s.user_id, s.app_id) : null;
     const state = s ? (await store().apps.byId(s.app_id))?.state : undefined;
     // Only a clinic's people's session (a drop-box session is another table's, and an old patient's one of kind `deposit` is none of theirs): it opens nothing else here.
-    if (!s || s.kind !== 'clinic' || !grant || grant.id !== s.grant_id || grant.state !== 'open' || !grant.scopes.includes('clinic') || (state !== 'open' && state !== 'review')) {
+    if (!s || s.kind !== 'clinic' || !grant || grant.id !== s.grant_id || grant.state !== 'open' || !grant.clinic_scopes.includes('clinic') || (state !== 'open' && state !== 'review')) {
       // Checked before the body is read (`onRequest`), and counted for the address: made-up sessions cannot send bodies, nor be tried without end.
       if (await refusals.over(`ip:${req.ip}`, REFUSALS)) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
       return reply.status(401).send({ error: 'sign in again', code: 'session' });
@@ -188,7 +188,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     const a = grant ? await store().apps.byId(grant.app_id) : null;
     // The token's own scope too, not only the grant's: a token made for `openid` alone (the silent sign-in gives no more) does not open one, even where the person's approval holds `clinic` (S-151).
     const tokenScopes = typeof claims?.scope === 'string' ? claims.scope.split(' ') : [];
-    if (!grant || grant.state !== 'open' || grant.app_id !== claims?.client_id || a?.state !== 'open' || !grant.scopes.includes('clinic') || !tokenScopes.includes('clinic')) return reply.status(401).send({ error: 'an access token of an open app, with the clinic scope', code: 'token' });
+    if (!grant || grant.state !== 'open' || grant.app_id !== claims?.client_id || a?.state !== 'open' || !grant.clinic_scopes.includes('clinic') || !tokenScopes.includes('clinic')) return reply.status(401).send({ error: 'an access token of an open app, with the clinic scope', code: 'token' });
     const value = randomBytes(32).toString('base64url');
     const now = new Date();
     await store().backbone.putSession(grant.user_id, { token_hash: hashOf(value), app_id: a.id, grant_id: grant.id, jkt: bound, expires_at: new Date(now.getTime() + SESSION_MS).toISOString(), created_at: now.toISOString() });
@@ -832,7 +832,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     if (!m || !found) return false;
     const grant = await store().apps.grantOf(m.user_id, found.clinic.app_id);
     const state = (await store().apps.byId(found.clinic.app_id))?.state;
-    return !!grant && grant.state === 'open' && grant.scopes.includes('clinic') && (state === 'open' || state === 'review');
+    return !!grant && grant.state === 'open' && grant.clinic_scopes.includes('clinic') && (state === 'open' || state === 'review');
   };
 
   app.post<{ Params: { id: string; file: string }; Body: { size?: unknown; key_version?: unknown } }>('/api/backbone/clinics/:id/files/:file/uploads', { onRequest: session, config: { rateLimit: { max: 1200, timeWindow: '1 minute' }, perSession: { max: 120, windowMs: MINUTE } } }, async (req, reply) => {

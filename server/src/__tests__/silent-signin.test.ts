@@ -304,7 +304,10 @@ describe('Signing in again without the window, a grant that holds every scope', 
   beforeAll(async () => {
     w = await world('sa');
     // Made directly: visits and links need an inbox the device makes, which is not what is looked at here.
-    await getAccountsStore().apps.allow(w.sofiaId, { id: randomUUID(), app_id: w.appId, scopes: [...SCOPES], profile_id: null, inbox_id: null }, new Date().toISOString());
+    // Both parts of what a person can allow: everything of a patient's, and a clinic sign-in's.
+    for (const scopes of [SCOPES.filter(x => x !== 'clinic'), ['openid', 'email', 'clinic']]) {
+      await getAccountsStore().apps.allow(w.sofiaId, { id: randomUUID(), app_id: w.appId, scopes, profile_id: null, inbox_id: null }, new Date().toISOString());
+    }
   });
   afterAll(async () => { await w.app.close(); });
 
@@ -329,6 +332,9 @@ describe('what a silent sign-in cannot reach (pass 25)', () => {
     // A token from the window, with the clinic scope, redeemed by the person's page, opens one.
     const page = await redeemClinic(w.app, { code: codeOf(allowed), client_id: w.appId, redirect_uri: BACK, code_verifier: verifier });
     expect((await openSession(w.app, page.tokens.access_token, page.key)).statusCode).toBe(200);
+    // Allowed as someone of the clinic alone, they allowed nothing as a patient: the silent route sends them to the window.
+    expect(w.answer(await w.silent(w.sofia, { scope: 'openid' })).searchParams.get('error')).toBe('consent_required');
+    expect((await w.consent(['openid'])).statusCode).toBe(200);
     // One from the silent route, which gives openid and no more, does not, whatever key the page proves.
     const quiet = await w.silent(w.sofia, { scope: 'openid' });
     const tokens = (await w.exchange(codeOf(quiet))).json();

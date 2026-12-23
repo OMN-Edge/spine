@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { backTo, isSilent, linkRequestOf, refusalTo, requestOf, silentBody, windowOf } from './app-requests';
+import { allowedScopes, backTo, isSilent, isStaffSignIn, linkRequestOf, refusalTo, requestOf, silentBody, windowOf } from './app-requests';
 
 /** What a clinic's app may ask in an address, read as docs/integrations.md says (SECURITY.md M-61). The addresses are invented. */
 const CHALLENGE = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
@@ -70,5 +70,14 @@ describe('an app that asks for no window', () => {
     // A value that is missing stays missing: the server says it is wrong.
     expect(silentBody(ask({ state: '' })).state).toBe('');
     expect(silentBody('?client_id=app-1')).toEqual({ client_id: 'app-1' });
+  });
+});
+
+describe('what Allow gives', () => {
+  it('keeps what a clinic sign-in is, whatever was unticked, and takes off what a patient unticked', () => {
+    // A staff sign-in without `clinic` would replace what the person allowed as a patient, and end their inbox.
+    expect(allowedScopes({ scope: ['openid', 'email', 'clinic'] }, new Set())).toEqual(['openid', 'clinic']);
+    expect(allowedScopes({ scope: ['openid', 'visits', 'links'] }, new Set(['links']))).toEqual(['openid', 'links']);
+    expect([isStaffSignIn({ scope: ['openid', 'clinic'] }), isStaffSignIn({ scope: ['openid', 'visits'] })]).toEqual([true, false]);
   });
 });

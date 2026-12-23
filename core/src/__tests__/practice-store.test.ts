@@ -261,6 +261,12 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.apps.allow('sofia', { id: 'g1', app_id: 'app-1', scopes: ['openid', 'visits'], profile_id: 'p1', inbox_id: 'in-1' }, T(5))).toBeNull();
       expect(await store.apps.allow('sofia', { id: 'g2', app_id: 'app-1', scopes: ['openid'], profile_id: 'p1', inbox_id: 'in-2' }, T(6))).toBe('in-1');
       expect(await store.apps.grantOf('sofia', 'app-1')).toMatchObject({ id: 'g1', scopes: ['openid'], inbox_id: 'in-2', state: 'open' });
+      // As someone of a clinic: what they allowed as a patient stays, with its inbox and the version of the app they approved then, and the other way round.
+      const asPatient = await store.apps.grantOf('sofia', 'app-1');
+      expect(await store.apps.allow('sofia', { id: 'g-c', app_id: 'app-1', scopes: ['openid', 'clinic'], profile_id: null, inbox_id: null, approved_version: 99 }, T(6))).toBeNull();
+      expect(await store.apps.grantOf('sofia', 'app-1')).toMatchObject({ id: 'g1', scopes: ['openid'], clinic_scopes: ['openid', 'clinic'], profile_id: 'p1', inbox_id: 'in-2', approved_version: asPatient!.approved_version });
+      expect(await store.apps.allow('sofia', { id: 'g-p', app_id: 'app-1', scopes: ['openid', 'email'], profile_id: 'p1', inbox_id: 'in-2' }, T(6))).toBeNull();
+      expect(await store.apps.grantOf('sofia', 'app-1')).toMatchObject({ scopes: ['openid', 'email'], clinic_scopes: ['openid', 'clinic'] });
       // A code is taken once, and not after its time.
       const code = { code_hash: 'h1', app_id: 'app-1', redirect_uri: 'https://app.example.com/back', code_challenge: 'c', nonce: null, scopes: ['openid'], sealed: null, page_sealed: null, expires_at: T(8), created_at: T(6) };
       await store.apps.putCode('sofia', code);
@@ -271,6 +277,10 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.apps.endGrant('radu', 'g1', T(9))).toBeNull();
       expect(await store.apps.endGrant('sofia', 'g1', T(9))).toMatchObject({ inbox_id: 'in-2' });
       expect((await store.apps.grantOf('sofia', 'app-1'))?.state).toBe('ended');
+      // Ended is both parts: allowed again as one, the other starts empty.
+      await store.apps.allow('sofia', { id: 'g-c', app_id: 'app-1', scopes: ['openid', 'clinic'], profile_id: null, inbox_id: null }, T(9));
+      expect(await store.apps.grantOf('sofia', 'app-1')).toMatchObject({ scopes: [], clinic_scopes: ['openid', 'clinic'], profile_id: null, inbox_id: null, state: 'open' });
+      await store.apps.endGrant('sofia', 'g1', T(9));
       // The account that registered it goes, and the app stays, with what people allowed it and the inboxes made for it: it waits for a new developer,
       // and nobody can change it meanwhile. The key file sealed under the gone account's key goes, since nobody else could open it.
       await store.inboxes.create('sofia', { id: 'in-3', label: 'Clinica', profile_id: 'p1', public_key: 'k', sealed_private_key: 's', token_hash: 'th-3', created_at: T(9), app_id: 'app-1' });

@@ -4,6 +4,12 @@ import { backboneSchema } from './backbone-schema.js';
  * The tables of doctors on Spine (docs/doctors.md, SECURITY.md **M-60**), one text for both engines: every column is text or an integer, so
  * SQLite and Postgres read the same rows. Each schema file puts it at its end.
  */
+/**
+ * A clinic sign-in's approval kept before the two parts of a grant were apart, moved to its own part: it held no patient's scope and no inbox. Run at each start; once moved,
+ * nothing is left to move, since `clinic` is never written to the patient's part.
+ */
+export const moveClinicScopes = `UPDATE app_grants SET clinic_scopes = scopes, scopes = '[]', approved_version = NULL WHERE scopes LIKE '%"clinic"%' AND inbox_id IS NULL`;
+
 export const practiceSchema = `
 -- A doctor's practice, beside their own records in the same account: the public profile a patient reads before connecting (meant to be
 -- read by anyone with its address), the register entry the doctor gave and what the dentists' register said of it, and a person's review.
@@ -237,6 +243,9 @@ CREATE TABLE IF NOT EXISTS app_grants (
   copy_key_version INTEGER NOT NULL DEFAULT 1,
   -- The app's signing key as the person's device pinned it at the approval, sealed under their account key: Spine keeps it and cannot change it (SECURITY.md M-62).
   app_pin TEXT,
+  -- What the person allowed as someone of a clinic (scope clinic), apart from what they allowed as a patient (scopes, profile_id, inbox_id and approved_version):
+  -- an approval of one replaces nothing of the other. Ending the app ends both.
+  clinic_scopes TEXT NOT NULL DEFAULT '[]',
   UNIQUE (user_id, app_id)
 );
 CREATE INDEX IF NOT EXISTS idx_app_grants_app ON app_grants(app_id);

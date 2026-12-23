@@ -791,6 +791,12 @@ describe('deposits from patients', () => {
     expect((await ask('ana', appId, theirs)).json().code).toBe('clinic');
     expect((await ask('ana', appId, 'clinic-that-is-not-there')).statusCode).toBe(404);
     expect((await ask('ana', otherAppId, theirs)).json().code).toBe('links');
+    // The app changed since she allowed it as a patient: nothing until she does again, whatever she allowed as staff meanwhile.
+    const store = getAccountsStore();
+    const real = store.apps.grantOf.bind(store.apps);
+    const older = vi.spyOn(store.apps, 'grantOf').mockImplementation(async (u, a) => { const g = await real(u, a); return g ? { ...g, approved_version: Number(g.approved_version) - 1 } : g; });
+    expect((await ask('ana', appId, id)).json().code).toBe('links');
+    older.mockRestore();
     // A drop box that waits for a new version after a reviewer left takes no link: null, so the device refuses before the window.
     expect((await bb(o, 'PUT', `${c}/deposits/settings`, { roles: ['admin'] })).statusCode).toBe(200);
     expect((await ask('ana', appId, id)).json()).toEqual({ clinic: { id, name: 'Clinica Mare' }, dropbox: null });

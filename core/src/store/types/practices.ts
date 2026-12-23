@@ -347,19 +347,25 @@ export interface ClinicAppRecord {
   updated_at: string;
 }
 
-/** What a person allowed an app: the scopes, whose records it sends to, and the inbox made for it. */
+/**
+ * What a person allowed an app, in two parts: as a patient (the scopes, whose records it sends to, and the inbox made for it), and as someone of a clinic
+ * (`clinic_scopes`). A dentist can be both at one app, so an approval of one part leaves the other as it was; ending the app ends both.
+ */
 export interface AppGrantRecord {
   id: string;
   user_id: string;
   app_id: string;
+  /** What they allowed as a patient; none for someone who only works at a clinic. */
   scopes: string[];
+  /** What they allowed as someone of a clinic, `clinic` among them; none for a patient. */
+  clinic_scopes: string[];
   profile_id: string | null;
   inbox_id: string | null;
   state: 'open' | 'ended';
   created_at: string;
   updated_at: string;
   ended_at: string | null;
-  /** The app's `version` the person last approved in the window; null for an approval made before this was kept, which counts as version 0 (every app had 0 then). */
+  /** The app's `version` the person last approved as a patient, in the window (a clinic sign-in, always in the window, does not move it); null for an approval made before this was kept, which counts as version 0 (every app had 0 then). */
   approved_version: number | null;
   /** Which of this person's keys for the app's copies of their chart is current: their device makes it from their account key and this number. One until they end the approval and approve again, which counts it up. */
   copy_key_version: number;
@@ -456,7 +462,10 @@ export interface AppRepository {
   grantById(grantId: string): Promise<AppGrantRecord | null>;
 
   // What a person allowed.
-  /** Keeps what the person allowed the app, replacing what they allowed it before; returns the inbox it had, if another, to end. */
+  /**
+   * Keeps what the person allowed the app, replacing what they allowed it before in the same part: as someone of a clinic when the scopes hold `clinic`, as a
+   * patient otherwise. After they ended the app, the other part starts empty. Returns the inbox it had, if another, to end.
+   */
   allow(userId: string, grant: Pick<AppGrantRecord, 'id' | 'app_id' | 'scopes' | 'profile_id' | 'inbox_id'> & { /** The app's key pinned by the device; the one kept stays when none is given. */ app_pin?: string | null; /** The version of the app the person was shown; the current one when not given. */ approved_version?: number }, now: string): Promise<string | null>;
   grants(userId: string): Promise<AppGrantRecord[]>;
   grantOf(userId: string, appId: string): Promise<AppGrantRecord | null>;

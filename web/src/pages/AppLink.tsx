@@ -56,7 +56,10 @@ export default function AppLink() {
             if (found.clinic.id !== request.clinic) setClinic('unknown');
             else setClinic(found.dropbox ? { ...found.clinic, dropbox: found.dropbox } : 'unavailable');
           } catch (err) {
-            if ((err as { status?: number }).status !== 404) throw err;
+            const refused = err as { status?: number; code?: string };
+            // Links are not allowed any more, or the app changed since they were: the person allows them again from the app.
+            if (refused.code === 'links') { setGrant(null); setApp(a); return; }
+            if (refused.status !== 404) throw err;
             setClinic('unknown');
           }
         }

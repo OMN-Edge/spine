@@ -1,4 +1,5 @@
 import { fillRecordRoles } from '../backbone-schema.js';
+import { moveClinicScopes } from '../practice-schema.js';
 import type { Database, OpenDatabase } from './driver.js';
 import { accountsSchema } from './schema-accounts.js';
 import { recordsSchema } from './schema-records.js';
@@ -73,6 +74,8 @@ const IN_PLACE: InPlace[] = [
   ['oauth_codes', 'page_sealed', 'TEXT'],
   // The app's signing key, pinned by the person's device with the approval (SECURITY.md M-62): none before.
   ['app_grants', 'app_pin', 'TEXT'],
+  // What a person allowed as someone of a clinic, kept apart from what they allowed as a patient (`moveClinicScopes` moves what was kept before).
+  ['app_grants', 'clinic_scopes', "TEXT NOT NULL DEFAULT '[]'"],
   // What an app's event adds to its kind (a study, a reason, a count; docs/integrations.md, "What happened"): events from before have none.
   ['app_events', 'detail', 'TEXT'],
   // When a window for sending the whole of a patient's history, which the patient opened under Account, ends (docs/integrations.md, "Sending a history"): none opened before.
@@ -230,6 +233,7 @@ function addColumnsInPlace(db: Database): void {
   if (columns('backbone_clinics').length > 0) db.exec("UPDATE backbone_clinics SET access = 'care_team_and_admins' WHERE access = 'everyone'");
 
   if (columns('backbone_records').length > 0) db.exec(fillRecordRoles);
+  if (columns('app_grants').length > 0) db.exec(moveClinicScopes);
 
   // The two that do more than add a column, each in a transaction of its own.
   const pages = columns('pages');
