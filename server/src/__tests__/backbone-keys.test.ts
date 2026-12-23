@@ -1,3 +1,4 @@
+import { sealedBody } from './helpers/sealed.js';
 import { auth, codeOf, openSession, redeemClinic } from './helpers/dpop.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
@@ -40,8 +41,8 @@ describe('a clinic’s keys: kept in an account, handed over, recovered with a n
     sessions[who] = (await openSession(app, tokens.access_token)).json().session;
     return tokens as { spine_member_sealed?: string | null; spine_page_sealed?: string | null };
   };
-  const bb = (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown) =>
-    app.inject({ method, url, headers: { ...auth(sessions[who], method, url), origin: 'https://clinic-app.example' }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+  const bb = async (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown) =>
+    app.inject({ method, url, headers: { ...auth(sessions[who], method, url), origin: 'https://clinic-app.example' }, ...(payload !== undefined ? { payload: (await sealedBody(method, url, payload)) as Record<string, unknown> } : {}) });
   const secondStep = (who: string, on: boolean) => getAccountsStore().users.setEmailSecondFactor(ids[who], on);
   const logOf = async (clinic: string) => (await bb('irina', 'GET', `/api/backbone/clinics/${clinic}/log`)).json().log as Array<{ action: string; member_id: string; target_id: string | null }>;
 

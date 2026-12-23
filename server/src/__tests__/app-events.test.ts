@@ -140,7 +140,7 @@ describe('what happened between a person and an app', () => {
     const mihaiCookie = await loginAs(app, 'mihai-ev@example.com');
     await signIn(mihaiCookie, 3);
     const sent = (await call('POST', `/api/inbox/${inbox(3).id}/deliveries`, null, { body: b64(300) }, { authorization: `Bearer ${token(3)}` })).json().id;
-    // Allowed again with a new inbox: the old one ends, and what waited in it with it; the event says which inbox ended.
+    // Allowed again with a new inbox: the old one ends, and what waited in it with it; the app is told, by the inbox it knows.
     await signIn(mihaiCookie, 4);
     expect((await call('DELETE', `/api/inboxes/${inbox(3).id}/deliveries/${sent}`, mihaiCookie)).statusCode).toBe(200);
     const mihaiId = (await getAccountsStore().users.findByEmail('mihai-ev@example.com'))!.id;
@@ -148,7 +148,12 @@ describe('what happened between a person and an app', () => {
     expect((await call('POST', `/api/inboxes/${inbox(5).id}/end`, mihaiCookie)).statusCode).toBe(200);
     await wait(2_100);
     const body = (await feed(assertion(), next!)).json();
-    expect(body.events.map((e: { kind: string; inbox: string }) => [e.kind, e.inbox])).toEqual([['inbox_ended', inbox(5).id]]);
+    expect(body.events.map((e: { kind: string; inbox: string }) => [e.kind, e.inbox])).toEqual([['inbox_ended', inbox(3).id], ['inbox_ended', inbox(5).id]]);
+    expect(body.events.map((e: { reason?: string }) => e.reason ?? null)).toEqual(['replaced', null]);
+    // The person's own log says they allowed it again, and that they stopped visits only where they did.
+    const [grant] = (await call('GET', '/api/app-grants', mihaiCookie)).json().grants;
+    const log = (await call('GET', `/api/app-grants/${grant.id}/log`, mihaiCookie)).json().entries;
+    expect(log.filter((e: { kind: string }) => e.kind === 'inbox_ended')).toHaveLength(1);
     next = body.next;
   });
 

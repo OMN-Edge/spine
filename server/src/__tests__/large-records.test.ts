@@ -1,3 +1,4 @@
+import { sealedBody } from './helpers/sealed.js';
 import { auth, codeOf, openSession, redeemClinic } from './helpers/dpop.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
@@ -61,8 +62,8 @@ describe('large records', () => {
   });
   afterAll(async () => { useObjects(() => createObjects()); await app.close(); });
 
-  const bb = (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) =>
-    app.inject({ method, url, headers: { ...auth(sessions[who], method, url), origin: 'https://clinic-app.example', ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+  const bb = async (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) =>
+    app.inject({ method, url, headers: { ...auth(sessions[who], method, url), origin: 'https://clinic-app.example', ...headers }, ...(payload !== undefined ? { payload: (await sealedBody(method, url, payload)) as Record<string, unknown> } : {}) });
   /** A clinic of Ana's (or another owner's: a person owns five at most), with Dr. Bogdan in it; its path. */
   const clinic = async (owner = 'ana') => {
     const made = (await bb(owner, 'POST', '/api/backbone/clinics', { name: 'Clinica Mare', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) })).json().clinic;

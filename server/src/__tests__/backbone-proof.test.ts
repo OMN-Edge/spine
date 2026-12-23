@@ -1,3 +1,4 @@
+import { sealedBody } from './helpers/sealed.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
@@ -53,8 +54,8 @@ describe('a clinic’s person proves their page’s key', () => {
     const opened = await openSession(app, page.tokens.access_token, page.key);
     return { key: page.key, token: page.tokens.access_token!, session: opened.json().session as string };
   };
-  const bb = (session: string, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) =>
-    app.inject({ method, url, headers: auth(session, method, url), ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+  const bb = async (session: string, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) =>
+    app.inject({ method, url, headers: auth(session, method, url), ...(payload !== undefined ? { payload: (await sealedBody(method, url, payload)) as Record<string, unknown> } : {}) });
 
   it('sends a clinic sign-in’s code back in the fragment, and refuses one that also asks for a patient’s scope', async () => {
     const { res } = await consent('ilinca');
@@ -66,6 +67,30 @@ describe('a clinic’s person proves their page’s key', () => {
     expect(new URL((await consent('ilinca', ['openid', 'email'])).res.json().redirect).searchParams.get('code')).toBeTruthy();
     const mixed = await consent('ilinca', ['openid', 'clinic', 'health']);
     expect([mixed.res.statusCode, mixed.res.json().code]).toEqual([400, 'clinic_alone']);
+  });
+
+  it('keeps a dentist’s patient inbox through their staff sign-in, and their staff session through a patient’s approval', async () => {
+    const noraId = (await getAccountsStore().users.findByEmail('nora-dp@example.com'))!.id;
+    const inbox = (n: number) => ({ id: `inbox-both-${String(n).padStart(8, '0')}`, profile_id: 'profile-1', public_key: b64(32), sealed_private_key: b64(60), token_hash: createHash('sha256').update(`both${n}`).digest('hex'), clinic_pin: b64(80) });
+    const asPatient = async (n: number) => {
+      const res = await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies.nora }, payload: { version: 0, client_id: appId, redirect_uri: BACK, scope: ['openid', 'visits'], code_challenge: b64(32), code_challenge_method: 'S256', sealed: b64(100), inbox: inbox(n) } });
+      expect(res.statusCode).toBe(200);
+    };
+    const open = async () => (await getAccountsStore().inboxes.list(noraId)).filter(i => i.state === 'open').map(i => i.id);
+    await asPatient(1);
+    const staff = await signIn('nora');
+    expect(await open()).toEqual([inbox(1).id]);
+    await asPatient(2);
+    expect(await open()).toEqual([inbox(2).id]);
+    expect((await bb(staff.session, 'GET', '/api/backbone/clinics')).statusCode).toBe(200);
+    // One connection under Account, with everything allowed; ending it ends both parts, and neither comes back with the other.
+    const [grant] = (await app.inject({ method: 'GET', url: '/api/app-grants', headers: { cookie: cookies.nora } })).json().grants;
+    expect(grant).toMatchObject({ scopes: ['openid', 'visits', 'clinic'], inbox_id: inbox(2).id });
+    expect((await app.inject({ method: 'POST', url: `/api/app-grants/${grant.id}/end`, headers: { cookie: cookies.nora } })).statusCode).toBe(200);
+    expect(await open()).toEqual([]);
+    expect((await bb(staff.session, 'GET', '/api/backbone/clinics')).statusCode).toBe(401);
+    await asPatient(3);
+    expect(await getAccountsStore().apps.grantOf(noraId, appId)).toMatchObject({ scopes: ['openid', 'visits'], clinic_scopes: [] });
   });
 
   it('refuses a clinic code redeemed with the app’s secret, or with no proof by a key', async () => {

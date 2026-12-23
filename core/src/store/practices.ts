@@ -361,10 +361,10 @@ export function inboxRepository(q: Query): InboxRepository {
 const STUDY_COLUMNS = 'id, inbox_id, user_id, size, session, token_hash, state, created_at, expires_at';
 const asStudy = (r: Record<string, unknown> | null | undefined): InboxStudyRecord | null => (r ? { ...(r as unknown as InboxStudyRecord), size: Number(r.size) } : null);
 const APP_COLUMNS = 'id, user_id, name, contact, redirect_uris, sign_key, box_key, secret_hash, keys_changed_at, version, (sealed_keys IS NOT NULL) AS has_sealed_keys, state, review_note, reviewed_by, reviewed_at, created_at, updated_at';
-const GRANT_ROW_COLUMNS = 'id, user_id, app_id, scopes, profile_id, inbox_id, state, created_at, updated_at, ended_at, approved_version, copy_key_version, app_pin';
+const GRANT_ROW_COLUMNS = 'id, user_id, app_id, scopes, profile_id, inbox_id, state, created_at, updated_at, ended_at, approved_version, copy_key_version, app_pin, clinic_scopes';
 const CODE_COLUMNS = 'code_hash, app_id, user_id, redirect_uri, code_challenge, nonce, scopes, sealed, page_sealed, expires_at, created_at';
 const asApp = (r: Record<string, unknown>): ClinicAppRecord => ({ ...(r as unknown as ClinicAppRecord), redirect_uris: list(r.redirect_uris), has_sealed_keys: r.has_sealed_keys === true || Number(r.has_sealed_keys) === 1 });
-const asGrant = (r: Record<string, unknown>): AppGrantRecord => ({ ...(r as unknown as AppGrantRecord), scopes: list(r.scopes) });
+const asGrant = (r: Record<string, unknown>): AppGrantRecord => ({ ...(r as unknown as AppGrantRecord), scopes: list(r.scopes), clinic_scopes: list(r.clinic_scopes) });
 const EVENT_COLUMNS = 'id, app_id, grant_id, sub, inbox_id, kind, ref, at, detail';
 /** An event as read: its detail is kept as JSON text and given back as what it was. */
 const asEvent = (r: Record<string, unknown>): AppEventRecord => {
@@ -452,14 +452,24 @@ export function appRepository(q: Query): AppRepository {
     },
     async allow(userId, g, now) {
       const before = await grantOf(userId, g.app_id);
+      const again = `state = 'open', ended_at = NULL, updated_at = excluded.updated_at,
+          copy_key_version = CASE WHEN app_grants.state = 'ended' THEN app_grants.copy_key_version + 1 ELSE app_grants.copy_key_version END,
+          app_pin = COALESCE(excluded.app_pin, app_grants.app_pin)`;
+      // As someone of a clinic: what they allowed as a patient, its inbox and the version of the app they approved then stay, unless they had ended the app.
+      if (g.scopes.includes('clinic')) {
+        const kept = (column: string, none: string) => `${column} = CASE WHEN app_grants.state = 'ended' THEN ${none} ELSE app_grants.${column} END`;
+        await q(`INSERT INTO app_grants (id, user_id, app_id, scopes, clinic_scopes, created_at, updated_at, app_pin) VALUES ($1, $2, $3, '[]', $4, $5, $5, $6)
+          ON CONFLICT (user_id, app_id) DO UPDATE SET clinic_scopes = excluded.clinic_scopes, ${kept('scopes', "'[]'")}, ${kept('profile_id', 'NULL')}, ${kept('inbox_id', 'NULL')},
+            ${kept('approved_version', 'NULL')}, ${again}`, [g.id, owner(userId), g.app_id, JSON.stringify(g.scopes), now, g.app_pin ?? null]);
+        return before?.state === 'ended' ? before.inbox_id : null;
+      }
       // The version the person was shown, so an app that changed after the window showed it is asked about again at its next sign-in; without one, the app's
       // version read in the same statement.
       await q(`INSERT INTO app_grants (id, user_id, app_id, scopes, profile_id, inbox_id, created_at, updated_at, approved_version, app_pin)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $7, COALESCE($8, (SELECT version FROM clinic_apps WHERE id = $3)), $9)
         ON CONFLICT (user_id, app_id) DO UPDATE SET scopes = excluded.scopes, profile_id = excluded.profile_id, inbox_id = excluded.inbox_id,
-          state = 'open', ended_at = NULL, updated_at = excluded.updated_at, approved_version = excluded.approved_version,
-          copy_key_version = CASE WHEN app_grants.state = 'ended' THEN app_grants.copy_key_version + 1 ELSE app_grants.copy_key_version END,
-          app_pin = COALESCE(excluded.app_pin, app_grants.app_pin)`, [g.id, owner(userId), g.app_id, JSON.stringify(g.scopes), g.profile_id, g.inbox_id, now, g.approved_version ?? null, g.app_pin ?? null]);
+          approved_version = excluded.approved_version, clinic_scopes = CASE WHEN app_grants.state = 'ended' THEN '[]' ELSE app_grants.clinic_scopes END, ${again}`,
+      [g.id, owner(userId), g.app_id, JSON.stringify(g.scopes), g.profile_id, g.inbox_id, now, g.approved_version ?? null, g.app_pin ?? null]);
       return before?.inbox_id && before.inbox_id !== g.inbox_id ? before.inbox_id : null;
     },
     async grants(userId) {

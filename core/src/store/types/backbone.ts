@@ -35,7 +35,16 @@ export interface BackboneClinic {
   /** Which printed recovery key the clinic has now, from 1 (`recovery_key` is its public half), and whose account made it ('' for one made before it was kept). */
   recovery_set: number;
   recovery_by: string;
+  /** The clinic's check code under a key only the printed recovery key makes; null for a clinic from before there were any. */
+  recovery_mark: string | null;
 }
+
+/** What ties a version of a key to an earlier one: which it follows, and the proof made with that one's key. Spine keeps it and cannot make or check it. */
+export interface BackboneKeyLink { follows: number; proof: string }
+/** A version of a key as sealed to one person or to the recovery key; the first has no link. */
+export interface BackboneSealedVersion { version: number; wrapped: string; link?: BackboneKeyLink }
+/** A key sealed to a member, with the public key it was sealed to: one that is not the member's now is refused (`changed`). */
+export interface BackboneSealedTo { member_id: string; public_key: string; wrapped: string }
 
 export interface BackboneMember {
   id: string;
@@ -51,6 +60,8 @@ export interface BackboneMember {
    * they sign in on has it, and Spine, which has the label and not the account's key, cannot. Null for a key kept on a device alone.
    */
   key_slot: string | null;
+  /** The clinic's check code under a key made from the member's private key, which their devices check version 1 of the clinic's key with; null from before there were any. */
+  start_mark: string | null;
 }
 
 /**
@@ -115,7 +126,7 @@ export interface BackboneRepository {
   endSessions(userId: string, grantId: string): Promise<void>;
 
   // Clinics and members.
-  createClinic(userId: string, c: Pick<BackboneClinic, 'id' | 'app_id' | 'name' | 'recovery_key' | 'access'> & { recovery_wrapped: string; member: { id: string; public_key: string; wrapped: string; key_slot?: string | null } }, now: string): Promise<void>;
+  createClinic(userId: string, c: Pick<BackboneClinic, 'id' | 'app_id' | 'name' | 'recovery_key' | 'access'> & { recovery_wrapped: string; recovery_mark: string; member: { id: string; public_key: string; wrapped: string; start_mark: string; key_slot?: string | null } }, now: string): Promise<boolean>;
   /** A clinic by its id, for a patient's deposit (no membership asked: the route checks the clinic is its app's). */
   clinicById(clinicId: string): Promise<BackboneClinic | null>;
   /** The clinics this account is an active member of, with its membership. */
@@ -123,27 +134,31 @@ export interface BackboneRepository {
   /** This account's membership of a clinic, and the clinic, if it is an active member. */
   memberOf(userId: string, clinicId: string): Promise<{ clinic: BackboneClinic; member: BackboneMember } | null>;
   /** The clinic's key of each version, as sealed to this member. */
-  keysOf(memberId: string): Promise<Array<{ version: number; wrapped: string }>>;
+  keysOf(memberId: string): Promise<BackboneSealedVersion[]>;
+  /** The active members who do not hold every version of the clinic's key: someone who holds it gives them what they lack. */
+  lackingKeys(clinicId: string): Promise<string[]>;
+  /** The versions, up to the latest, of the clinic's key (`fileId` empty) or of a care file's that were not passed over: the latest, what it follows, and so on to the first. */
+  versionsNeeded(clinicId: string, fileId: string, latest: number): Promise<number[]>;
   /** Each version of the clinic's key sealed to the recovery key, for the owner's new device. */
-  recoveryOf(clinicId: string): Promise<Array<{ version: number; wrapped: string }>>;
+  recoveryOf(clinicId: string): Promise<BackboneSealedVersion[]>;
   members(clinicId: string): Promise<BackboneMember[]>;
   invite(clinicId: string, i: { code_hash: string; role: BackboneRole; created_by: string; expires_at: string; created_at: string }): Promise<void>;
   /** Which clinic an invitation is for, without taking it: so one of another app's clinic is refused before it is spent. */
   invitedTo(codeHash: string, now: string): Promise<{ clinic_id: string; app_id: string } | null>;
   /** Takes an invitation once, and makes the account a member waiting for the key; null when there is none, it ended, or the account is a member already. */
-  accept(userId: string, codeHash: string, m: { id: string; public_key: string; key_slot?: string | null }, now: string): Promise<BackboneMember | null>;
+  accept(userId: string, codeHash: string, m: { id: string; public_key: string; start_mark: string; key_slot?: string | null }, now: string): Promise<BackboneMember | null>;
   /**
    * Keeps the clinic's key of a version sealed to an active member who has none of that version yet: what was sealed to someone is never replaced
    * here, so no admin can overwrite the owner's.
    */
-  giveKey(clinicId: string, memberId: string, version: number, wrapped: string): Promise<boolean>;
+  giveKey(clinicId: string, version: number, k: BackboneSealedTo): Promise<boolean>;
   /**
    * A member's new key pair (docs/clinic-backbone.md, step 8 and "A member's key in their Spine account"): their new public key and where it is kept (`key_slot`, null
    * for a device), the clinic's key of versions they hold sealed to it (one they cannot open left out, to be given again; the owner, who opens every version with the printed key, any versions), and the
    * keys of the care files they hold sealed to it, each with every version they hold; a care file not sent goes from them, to be sealed to them again. Their keys of
    * the drop box go, and it waits for a new version. `versions` and `files` when what is sent is not what they hold.
    */
-  rekey(clinicId: string, memberId: string, k: { public_key: string; key_slot: string | null; wrapped: Array<{ version: number; wrapped: string }>; files: Array<{ file_id: string; keys: Array<{ version: number; wrapped: string }> }> }, owner: boolean): Promise<'ok' | 'not_found' | 'versions' | 'files'>;
+  rekey(clinicId: string, memberId: string, k: { public_key: string; start_mark: string; key_slot: string | null; wrapped: Array<{ version: number; wrapped: string }>; files: Array<{ file_id: string; keys: Array<{ version: number; wrapped: string }> }> }, owner: boolean): Promise<'ok' | 'not_found' | 'versions' | 'files'>;
   /** The account's memberships of an app's clinics whose key it keeps in the account, with their labels: what its device makes the keys from. */
   memberKeySlots(userId: string, appId: string): Promise<Array<{ clinic_id: string; member_id: string; key_slot: string }>>;
   /** The owner hands the clinic to an active admin, who becomes its owner while the owner becomes an admin; false when either changed meanwhile. */
@@ -152,9 +167,9 @@ export interface BackboneRepository {
    * A new printed recovery key: its public half, and every version of the clinic's key sealed to it, in place of those sealed to the old one. The next set's number,
    * or why not: `versions` (not every version, once), `changed` (the clinic's key or recovery key moved on meanwhile).
    */
-  replaceRecovery(clinicId: string, userId: string, recoveryKey: string, wrapped: Array<{ version: number; wrapped: string }>, now: string): Promise<number | 'not_found' | 'versions' | 'changed'>;
+  replaceRecovery(clinicId: string, userId: string, recoveryKey: string, mark: string, wrapped: Array<{ version: number; wrapped: string }>, now: string): Promise<number | 'not_found' | 'versions' | 'changed'>;
   /** A care file's key of each version as sealed to a recovery key, with which one (`recovery_set`): the present one's, or an earlier one's until the file is sealed again. */
-  fileRecoveryOf(clinicId: string, fileId: string): Promise<Array<{ version: number; wrapped: string; recovery_set: number }>>;
+  fileRecoveryOf(clinicId: string, fileId: string): Promise<Array<BackboneSealedVersion & { recovery_set: number }>>;
   /** Every version of a care file's key sealed to the clinic's present recovery key; what an earlier one held of the file then goes. */
   /**
    * Every version of a care file's key sealed to the clinic's present recovery key: by a member who holds the file's key, added where there is none, replacing nothing
@@ -174,9 +189,9 @@ export interface BackboneRepository {
   setRole(clinicId: string, memberId: string, expected: BackboneRole, role: BackboneRole, now: string): Promise<BackboneRole | null>;
   /**
    * A new version of the clinic's key, sealed to every active member and to the recovery key's public half: refused unless it is the next version and
-   * names every active member and no one else.
+   * names every active member and no one else, each by the public key they have now (`changed`). `link` ties it to an earlier version.
    */
-  rotate(clinicId: string, version: number, wrapped: Array<{ member_id: string; wrapped: string }>, recoveryWrapped: string, now: string, recoverySet?: number): Promise<'ok' | 'stale' | 'members' | 'recovery_changed'>;
+  rotate(clinicId: string, version: number, link: BackboneKeyLink, wrapped: BackboneSealedTo[], recoveryWrapped: string, now: string, recoverySet?: number): Promise<'ok' | 'stale' | 'members' | 'changed' | 'recovery_changed'>;
 
   /** The owner's choice of who opens care files. Towards `care_team`, the
    * keys of care files sealed to the owner and admins who are not on their care teams go, and those files are marked stale. */
@@ -186,20 +201,20 @@ export interface BackboneRepository {
   file(clinicId: string, fileId: string): Promise<BackboneFile | null>;
   /** A new care file, with its care team and version 1 of its key sealed to each who opens it and to the recovery key; false when the id is taken. */
   /** `recovery_set`: the recovery key the writer sealed to, when it says: `recovery_changed` when it was replaced meanwhile (as for each write below that takes it). */
-  createCareFile(clinicId: string, f: { file_id: string; created_by: string; care_team: string[]; keys: Array<{ member_id: string; wrapped: string }>; recovery_wrapped: string; stale?: boolean; recovery_set?: number }, now: string): Promise<boolean | 'recovery_changed'>;
+  createCareFile(clinicId: string, f: { file_id: string; created_by: string; care_team: string[]; keys: BackboneSealedTo[]; recovery_wrapped: string; stale?: boolean; recovery_set?: number }, now: string): Promise<boolean | 'changed' | 'recovery_changed'>;
   careTeam(clinicId: string, fileId: string): Promise<string[]>;
   /** The care file's key of each version, as sealed to one member (or to `recovery`). */
-  fileKeysOf(clinicId: string, fileId: string, holder: string): Promise<Array<{ version: number; wrapped: string }>>;
-  /** Who holds the care file's key of a version. */
-  holders(clinicId: string, fileId: string, version: number): Promise<string[]>;
+  fileKeysOf(clinicId: string, fileId: string, holder: string): Promise<BackboneSealedVersion[]>;
+  /** Who holds every version of the care file's key up to the latest: each is checked against the one before, so the latest alone is not enough. */
+  holders(clinicId: string, fileId: string, latest: number): Promise<string[]>;
   /** Puts a member on the care team (a no-op when they are on it). */
   addToCare(clinicId: string, fileId: string, memberId: string, addedBy: string, now: string): Promise<void>;
   /** Keeps the care file's key of each version sealed to a member, never replacing one sealed already; how many were new. */
-  giveFileKeys(clinicId: string, fileId: string, memberId: string, keys: Array<{ version: number; wrapped: string }>): Promise<number>;
+  giveFileKeys(clinicId: string, fileId: string, to: Pick<BackboneSealedTo, 'member_id' | 'public_key'>, keys: Array<{ version: number; wrapped: string }>): Promise<number>;
   /** Takes a member off the care team, with the keys sealed to them, and marks the file stale. */
   removeFromCare(clinicId: string, fileId: string, memberId: string): Promise<void>;
   /** A new version of the care file's key, sealed to `keys` (the route checks they are everyone who opens it) and to the recovery key. */
-  rotateFile(clinicId: string, fileId: string, version: number, keys: Array<{ member_id: string; wrapped: string }>, recoveryWrapped: string, recoverySet?: number): Promise<'ok' | 'stale' | 'recovery_changed'>;
+  rotateFile(clinicId: string, fileId: string, version: number, link: BackboneKeyLink, keys: BackboneSealedTo[], recoveryWrapped: string, recoverySet?: number): Promise<'ok' | 'stale' | 'changed' | 'recovery_changed'>;
 
   // Asks to open a care file for some hours.
   ask(a: Pick<BackboneAsk, 'id' | 'clinic_id' | 'file_id' | 'member_id' | 'created_at'>): Promise<BackboneAsk>;
@@ -207,7 +222,7 @@ export interface BackboneRepository {
   /** The asks waiting on files whose key this member holds, and the member's own asks of the last day. */
   asksFor(clinicId: string, memberId: string, now: string): Promise<{ waiting: BackboneAsk[]; mine: BackboneAsk[] }>;
   /** Answers a waiting ask once: given (with the file's keys sealed to the member, any left from an earlier one replaced) or declined. */
-  decide(clinicId: string, askId: string, d: { state: 'given' | 'declined'; by: string; until: string | null; keys: Array<{ version: number; wrapped: string }> }, now: string): Promise<boolean>;
+  decide(clinicId: string, askId: string, d: { by: string; until: string | null; keys: Array<{ version: number; wrapped: string }> } & ({ state: 'given'; public_key: string } | { state: 'declined' }), now: string): Promise<boolean | 'changed'>;
   /** Until when a member may read a care file they asked for, if that is still ahead. */
   grantUntil(clinicId: string, fileId: string, memberId: string, now: string): Promise<string | null>;
 
@@ -268,7 +283,7 @@ export interface BackboneRepository {
    * refused unless it names exactly them. A new version ends the wait a reviewer's leaving made. `certificate` is the app's signature over the key, checked by the route
    * (null is a version as one made before certificates was kept: the tests make one so).
    */
-  setDropbox(clinicId: string, version: number, publicKey: string, certificate: string | null, wrapped: Array<{ member_id: string; wrapped: string }>, by: string, now: string): Promise<'ok' | 'stale' | 'members'>;
+  setDropbox(clinicId: string, version: number, publicKey: string, certificate: string | null, wrapped: BackboneSealedTo[], by: string, now: string): Promise<'ok' | 'stale' | 'members' | 'changed'>;
   /** Who may review and the size above which accepting is confirmed. A role taken off takes its members' keys of the drop box, and the drop box waits for a new version. */
   setDepositSettings(clinicId: string, s: { roles?: BackboneRole[]; confirm_mb?: number }, now: string): Promise<void>;
   /** Keeps a deposit's row and the room for its bytes in one go (room within `caps.maxBytes`, then this patient's and the clinic's bounds): `room` or `caps` says which refused, and nothing is kept. */

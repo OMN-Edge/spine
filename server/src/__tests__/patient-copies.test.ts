@@ -1,3 +1,4 @@
+import { sealedBody } from './helpers/sealed.js';
 import { auth, codeOf, openSession, redeemClinic } from './helpers/dpop.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
@@ -34,8 +35,8 @@ describe('a patient’s copy of a care file', () => {
     const code = codeOf(done.redirect);
     return (await redeemClinic(app, { code, client_id: client, redirect_uri: BACK, code_verifier: verifier })).tokens.access_token as string;
   };
-  const bb = (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) =>
-    app.inject({ method, url, headers: { ...auth(sessions[who], method, url), ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+  const bb = async (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) =>
+    app.inject({ method, url, headers: { ...auth(sessions[who], method, url), ...headers }, ...(payload !== undefined ? { payload: (await sealedBody(method, url, payload)) as Record<string, unknown> } : {}) });
   const sealed = (who: string, method: 'POST' | 'PUT', url: string, body: Buffer, headers: Record<string, string> = {}) =>
     app.inject({ method, url, headers: { ...auth(sessions[who], method, url), 'content-type': 'application/octet-stream', ...headers }, payload: body });
   /** The patient's browser: no session, only the copy's id. */

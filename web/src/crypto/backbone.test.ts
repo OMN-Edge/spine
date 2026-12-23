@@ -88,4 +88,20 @@ describe('the clinic backbone’s keys', () => {
     // Every device lost: the recovery key opens the care file's key too.
     expect(app.open(chart, app.openAs(sealed.recovery, app.recoveryPair(recovery)))).toContain('root_canal');
   });
+
+  it('makes the check code, the marks, the links and a file’s start as the guide writes them, with its example values', async () => {
+    const { s } = await clinicApp();
+    // From docs/clinic-backbone.md, "Which versions a device believes", alone: the client package makes the same values (its key-chain test has them too).
+    const of = (n: number) => new Uint8Array(32).fill(n);
+    const H = (context: string, key: Uint8Array, ...lines: string[]) => toB64(s, s.crypto_generichash(32, s.from_string(lines.join('\n')), s.crypto_kdf_derive_from_key(32, 1, context, key)));
+    const clinic = 'clinic-example-0001', file = 'care-example-0001';
+    const bits = [...s.crypto_generichash(10, s.from_string(`spine-key-start:v1\n${clinic}`), s.crypto_kdf_derive_from_key(32, 1, 'SPINEchk', of(1)))].map(b => b.toString(2).padStart(8, '0')).join('');
+    const check = bits.match(/.{5}/g)!.map(b => '0123456789ABCDEFGHJKMNPQRSTVWXYZ'[parseInt(b, 2)]).join('').match(/.{4}/g)!.join('-');
+    expect(check).toBe('25WW-0KF0-EQS4-S815');
+    expect(H('SPINEmrk', of(3), 'spine-key-mark:v1', check)).toBe('WyATI-y60qWaXl4pgUfgt1P9FqUw1ZA7llNt_7nfzgc');
+    const proof = (at: string) => H('SPINElnk', of(1), 'spine-key-link:v1', clinic, at, '2', '1', toB64(s, of(2)));
+    expect([proof(''), proof(file)]).toEqual(['-KafFRhl7fCoefk9d2Ygzy323xIqrou2zWzZgoy665w', '9PFAC5TcO3WmPA75KuX-dvlVHKFONB2vXfyDa4L8Quo']);
+    expect(toB64(s, s.crypto_generichash(64, s.from_string('spine-clinic-id:v1\nA\nB\nC\nD'), null).slice(0, 16))).toBe('cjds1GONin0m13HvKf0R-Q');
+    expect(H('SPINEfil', of(1), 'spine-file-start:v1', clinic, file)).toBe('4bQHK3N2Zu17lJ1_GOLcTyeVKqKXdImAIU9q2ekUgiQ');
+  });
 });

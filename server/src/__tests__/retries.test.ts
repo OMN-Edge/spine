@@ -1,3 +1,4 @@
+import { sealedBody } from './helpers/sealed.js';
 import { auth, codeOf, openSession, redeemClinic } from './helpers/dpop.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
@@ -51,8 +52,8 @@ describe('a write sent again', () => {
   });
   afterAll(async () => { await app.close(); });
 
-  function bb(who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) {
-    return app.inject({ method, url, headers: { ...auth(sessions[who], method, url), origin: 'https://clinic-app.example', ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+  async function bb(who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) {
+    return app.inject({ method, url, headers: { ...auth(sessions[who], method, url), origin: 'https://clinic-app.example', ...headers }, ...(payload !== undefined ? { payload: (await sealedBody(method, url, payload)) as Record<string, unknown> } : {}) });
   }
   const record = (who: string, file: string, bytes: Buffer, key?: string) =>
     bb(who, 'POST', `${c}/files/${file}/records`, bytes, { 'content-type': 'application/octet-stream', 'x-key-version': '1', ...(key ? { 'idempotency-key': key } : {}) });

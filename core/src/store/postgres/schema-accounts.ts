@@ -8,7 +8,7 @@
  * run it). It cannot alter a table: a column added later is added with `ADD COLUMN IF NOT EXISTS` in `postgres/store.ts`, before this runs.
  */
 import { fillRecordRoles } from '../backbone-schema.js';
-import { practiceSchema } from '../practice-schema.js';
+import { moveClinicScopes, practiceSchema } from '../practice-schema.js';
 export const accountsSchema = `
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
@@ -651,6 +651,8 @@ ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS deposit_confirm_mb INTEGER
 ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS recovery_set INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS recovery_by TEXT NOT NULL DEFAULT '';
 ALTER TABLE backbone_members ADD COLUMN IF NOT EXISTS key_slot TEXT;
+ALTER TABLE backbone_members ADD COLUMN IF NOT EXISTS start_mark TEXT;
+ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS recovery_mark TEXT;
 ALTER TABLE backbone_sessions ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'clinic';
 ALTER TABLE backbone_sessions ADD COLUMN IF NOT EXISTS jkt TEXT NOT NULL DEFAULT '';
 ALTER TABLE backbone_records ADD COLUMN IF NOT EXISTS copy_id TEXT;
@@ -676,6 +678,8 @@ ALTER TABLE app_grants ADD COLUMN IF NOT EXISTS approved_version INTEGER;
 ALTER TABLE app_grants ADD COLUMN IF NOT EXISTS copy_key_version INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE oauth_codes ADD COLUMN IF NOT EXISTS page_sealed TEXT;
 ALTER TABLE app_grants ADD COLUMN IF NOT EXISTS app_pin TEXT;
+ALTER TABLE app_grants ADD COLUMN IF NOT EXISTS clinic_scopes TEXT NOT NULL DEFAULT '[]';
+${moveClinicScopes};
 -- Patients' keys are no longer made on an app's server from a half Spine kept: the halves, the addresses an app asked for them from and their count go.
 ALTER TABLE clinic_apps DROP COLUMN IF EXISTS share_from;
 DROP TABLE IF EXISTS backbone_key_shares;

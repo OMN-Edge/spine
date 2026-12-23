@@ -1,3 +1,4 @@
+import { sealedBody } from './helpers/sealed.js';
 import { auth, codeOf, openSession as openStaffSession, redeemClinic } from './helpers/dpop.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHash, randomBytes, type KeyObject } from 'node:crypto';
@@ -97,7 +98,7 @@ describe('deposits from patients', () => {
   const bb = async (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) => {
     const keyed = method === 'POST' && payload && typeof payload === 'object' && !('certificate' in payload) ? /^\/api\/backbone\/clinics\/([^/]+)\/dropbox$/.exec(url) : null;
     if (keyed) payload = { ...(payload as Record<string, unknown>), certificate: await certify(keyed[1], (payload as { version?: unknown }).version, (payload as { public_key?: unknown }).public_key) };
-    return app.inject({ method, url, headers: { ...auth(sessions[who], method, url), origin: ORIGIN, ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+    return app.inject({ method, url, headers: { ...auth(sessions[who], method, url), origin: ORIGIN, ...headers }, ...(payload !== undefined ? { payload: (await sealedBody(method, url, payload)) as Record<string, unknown> } : {}) });
   };
   /** Each deposit's own secret, as the start told it: the patient's browser sends it with every call about the deposit after that. */
   const secrets: Record<string, string> = {};
@@ -587,7 +588,7 @@ describe('deposits from patients', () => {
       const payload = body(certificate);
       // Sent with no certificate at all: the helper would add a good one, so this one goes as it is.
       const r = certificate === undefined
-        ? await app.inject({ method: 'POST', url: `${c}/dropbox`, headers: { ...auth(sessions[o], 'POST', `${c}/dropbox`), origin: ORIGIN }, payload })
+        ? await app.inject({ method: 'POST', url: `${c}/dropbox`, headers: { ...auth(sessions[o], 'POST', `${c}/dropbox`), origin: ORIGIN }, payload: (await sealedBody('POST', `${c}/dropbox`, payload)) as Record<string, unknown> })
         : await bb(o, 'POST', `${c}/dropbox`, payload);
       return [r.statusCode, r.json().code];
     };
@@ -611,7 +612,7 @@ describe('deposits from patients', () => {
     const { c, id, d, ids, o } = await clinic();
     const key = b64(32);
     // A version as one made before this change was kept: no certificate.
-    expect(await getAccountsStore().backbone.setDropbox(id, 2, key, null, [ids[o], ids.bogdan].sort().map(m => ({ member_id: m, wrapped: b64(80) })), ids[o], new Date().toISOString())).toBe('ok');
+    expect(await getAccountsStore().backbone.setDropbox(id, 2, key, null, await Promise.all([ids[o], ids.bogdan].sort().map(async m => ({ member_id: m, public_key: (await getAccountsStore().backbone.members(id)).find(x => x.id === m)!.public_key, wrapped: b64(80) }))), ids[o], new Date().toISOString())).toBe('ok');
     expect((await bb(o, 'GET', `${c}/dropbox`)).json().dropbox).toMatchObject({ version: 2, certificate: null, needs_certificate: true });
     expect((await pt('pat1', 'GET', d)).json().dropbox).toMatchObject({ version: 2, public_key: key, certificate: null });
     // The next version, with the app's certificate, ends it.
@@ -741,7 +742,8 @@ describe('deposits from patients', () => {
     const { c, id, d, ids, o } = await clinic();
     const before = await getAccountsStore().backbone.dropboxKey(id);
     const members = [ids[o], ids.bogdan];
-    const half = members.map((m, n) => ({ member_id: m, wrapped: n === 1 ? (null as unknown as string) : b64(80) })).sort((a, b) => a.member_id.localeCompare(b.member_id));
+    const keyNow = new Map((await getAccountsStore().backbone.members(id)).map(m => [m.id, m.public_key]));
+    const half = members.map((m, n) => ({ member_id: m, public_key: keyNow.get(m)!, wrapped: n === 1 ? (null as unknown as string) : b64(80) })).sort((a, b) => a.member_id.localeCompare(b.member_id));
     await expect(getAccountsStore().backbone.setDropbox(id, 2, b64(32), b64(64), half, ids[o], new Date().toISOString())).rejects.toThrow();
     // Nothing of version 2 is seen: the key patients seal to is still version 1, and the clinic is not left waiting.
     expect(await getAccountsStore().backbone.dropboxKey(id)).toEqual(before);
@@ -791,6 +793,12 @@ describe('deposits from patients', () => {
     expect((await ask('ana', appId, theirs)).json().code).toBe('clinic');
     expect((await ask('ana', appId, 'clinic-that-is-not-there')).statusCode).toBe(404);
     expect((await ask('ana', otherAppId, theirs)).json().code).toBe('links');
+    // The app changed since she allowed it as a patient: nothing until she does again, whatever she allowed as staff meanwhile.
+    const store = getAccountsStore();
+    const real = store.apps.grantOf.bind(store.apps);
+    const older = vi.spyOn(store.apps, 'grantOf').mockImplementation(async (u, a) => { const g = await real(u, a); return g ? { ...g, approved_version: Number(g.approved_version) - 1 } : g; });
+    expect((await ask('ana', appId, id)).json().code).toBe('links');
+    older.mockRestore();
     // A drop box that waits for a new version after a reviewer left takes no link: null, so the device refuses before the window.
     expect((await bb(o, 'PUT', `${c}/deposits/settings`, { roles: ['admin'] })).statusCode).toBe(200);
     expect((await ask('ana', appId, id)).json()).toEqual({ clinic: { id, name: 'Clinica Mare' }, dropbox: null });

@@ -1,3 +1,4 @@
+import { sealedBody } from './helpers/sealed.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
@@ -60,8 +61,8 @@ describe('who works at an app’s clinics', () => {
     const session = (await openSession(app, page.tokens.access_token, page.key)).json().session as string;
     return { claims: claimsOf(String(page.tokens.id_token)), session };
   };
-  const bb = (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown) =>
-    app.inject({ method, url, headers: auth(sessions[who], method, url), ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+  const bb = async (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown) =>
+    app.inject({ method, url, headers: auth(sessions[who], method, url), ...(payload !== undefined ? { payload: (await sealedBody(method, url, payload)) as Record<string, unknown> } : {}) });
   const asApp = (path: string, key = keys.main, appName = 'Clinica Membrilor', aud = path) =>
     app.inject({ method: 'GET', url: path, headers: { authorization: `Bearer ${assertionOf(key.privateKey, apps[appName], issuer, aud)}` } });
   const feed = async () => { await wait(2_100); return (await asApp('/api/apps/events')).json().events as Array<Record<string, unknown>>; };

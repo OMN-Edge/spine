@@ -123,7 +123,7 @@ const historyOf = (inbox: { created_at: string; history_until: string | null; st
 };
 
 const grantOut = (g: AppGrantRecord, app: ClinicAppRecord | null, inbox?: { created_at: string; history_until: string | null; state: string }) => ({
-  id: g.id, app: app ? { id: app.id, name: app.name, box_key: app.box_key, sign_key: app.sign_key } : null, scopes: g.scopes, profile_id: g.profile_id, inbox_id: g.inbox_id,
+  id: g.id, app: app ? { id: app.id, name: app.name, box_key: app.box_key, sign_key: app.sign_key } : null, scopes: [...new Set([...g.scopes, ...g.clinic_scopes])], profile_id: g.profile_id, inbox_id: g.inbox_id,
   state: g.state, created_at: g.created_at, updated_at: g.updated_at, ended_at: g.ended_at,
   history: g.state === 'open' && g.inbox_id ? historyOf(inbox) : null,
 });
@@ -224,7 +224,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     const a = APP_ID.test(req.params.id) ? await s.apps.byId(req.params.id) : null;
     if (!a || a.state !== 'open') return reply.status(404).send({ error: 'no such app' });
     const grant = await s.apps.grantOf(req.userId, a.id);
-    if (!grant || grant.state !== 'open' || !grant.scopes.includes('links')) return reply.status(403).send({ error: 'you did not let this app ask for links', code: 'links' });
+    if (!grant || grant.state !== 'open' || !grant.scopes.includes('links') || Number(grant.approved_version ?? 0) !== Number(a.version)) return reply.status(403).send({ error: 'you did not let this app ask for links', code: 'links' });
     const clinic = CLINIC_ID.test(req.params.cid) ? await s.backbone.clinicById(req.params.cid) : null;
     // A clinic of another app is answered as one that does not exist: the app names its own clinics only.
     if (!clinic || clinic.app_id !== a.id) return reply.status(404).send({ error: 'no such clinic of this app', code: 'clinic' });
@@ -283,7 +283,8 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
       // Visits and appointment links go to an inbox, made on the device for this app.
       if (inbox) await s.inboxes.create(req.userId, { ...inbox, label: a.name, app_id: a.id, created_at: now });
       const replaced = await s.apps.allow(req.userId, { id: randomUUID(), app_id: a.id, scopes, profile_id: inbox?.profile_id ?? null, inbox_id: inbox?.id ?? null, approved_version: shown, app_pin: appPin }, now);
-      if (replaced) await endInbox(req.userId, replaced, now);
+      // The app is told, as when the person disconnects it: it would send to an address that takes nothing.
+      if (replaced && await endInbox(req.userId, replaced, now)) await noteApp(req.log, req.userId, a.id, 'inbox_ended', null, replaced, { reason: 'replaced' });
       // A doctor the app names, connected only because the person ticked it: the patient's move, as every connection (M-60).
       if (typeof b.practice === 'string') {
         const p = await s.practices.bySlug(b.practice);
@@ -435,7 +436,8 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     const g = (await store().apps.grants(req.userId)).find(x => x.id === req.params.id);
     if (!g) return reply.status(404).send({ error: 'no such connection' });
     const entries = await store().apps.log(req.userId, g.id, APP_LOG_KINDS, daysAgo(LOG_DAYS), LOG_ENTRIES);
-    return reply.header('Cache-Control', 'no-store').send({ entries: entries.map(e => ({ kind: e.kind, at: e.at, ...(APP_ALERT_KINDS.includes(e.kind) ? { clinic: e.detail?.clinic ?? null, by: e.detail?.by ?? null } : {}) })) });
+    // An inbox replaced by the person's own approval is told to the app alone: to them it is that approval, not visits they stopped.
+    return reply.header('Cache-Control', 'no-store').send({ entries: entries.filter(e => e.detail?.reason !== 'replaced').map(e => ({ kind: e.kind, at: e.at, ...(APP_ALERT_KINDS.includes(e.kind) ? { clinic: e.detail?.clinic ?? null, by: e.detail?.by ?? null } : {}) })) });
   });
 
   // ---- The app's side: the code for tokens, and who signed in ----
@@ -470,7 +472,8 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
       const user = await s.users.findById(code.user_id);
       if (!grant || grant.state !== 'open' || !user) return refuse('invalid_grant', 'the person ended it');
       // What the person allowed when the code is exchanged, not only when it was made: allowed again with less in the two minutes between, it gives no more.
-      const scopes = code.scopes.filter(x => grant.scopes.includes(x));
+      const allowed = clinic ? grant.clinic_scopes : grant.scopes;
+      const scopes = code.scopes.filter(x => allowed.includes(x));
       const iat = Math.floor(Date.now() / 1000);
       const sub = subjectFor(opts.secret, a.id, user.id);
       const claims: Record<string, unknown> = { iss: issuer(), sub, aud: a.id, iat, exp: iat + TOKEN_S };

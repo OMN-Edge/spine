@@ -451,16 +451,18 @@ try {
     return new Response(r.status === 204 ? null : Buffer.from(r.b64, 'base64'), { status: r.status, headers: r.headers });
   };
   const rnd = n => to64(s.randombytes_buf(n));
-  const made = await (await member('POST', '/api/backbone/clinics', { name: 'Clinica Exemplu', public_key: rnd(32), wrapped: rnd(80), recovery_key: rnd(32), recovery_wrapped: rnd(80) })).json();
+  // The marks are random here: Spine keeps them and cannot check them. The public key goes beside each key sealed to it.
+  const ownerKey = rnd(32);
+  const made = await (await member('POST', '/api/backbone/clinics', { name: 'Clinica Exemplu', public_key: ownerKey, wrapped: rnd(80), start_mark: rnd(32), recovery_key: rnd(32), recovery_wrapped: rnd(80), recovery_mark: rnd(32) })).json();
   const clinicPath = `/api/backbone/clinics/${made.clinic?.id}`;
   const dropKeys = s.crypto_box_keypair();
   // The app's server vouches for the drop box's key with the app's signing key (docs/clinic-backbone.md, "The drop box's keys"): the page that made the key
   // sends the certificate with it, and Spine keeps no key without one.
   const dropMessage = `spine-dropbox-key:v1\n${app.id}\n${made.clinic?.id}\n1\n${to64(dropKeys.publicKey)}`;
   const dropCertificate = to64(s.crypto_sign_detached(s.from_string(dropMessage), b64(keyFile.sign.private)));
-  const uncertified = await member('POST', `${clinicPath}/dropbox`, { version: 1, public_key: to64(dropKeys.publicKey), wrapped: [{ member_id: made.member?.id, wrapped: rnd(80) }] });
+  const uncertified = await member('POST', `${clinicPath}/dropbox`, { version: 1, public_key: to64(dropKeys.publicKey), wrapped: [{ member_id: made.member?.id, public_key: ownerKey, wrapped: rnd(80) }] });
   check(uncertified.status === 400 && (await uncertified.json().catch(() => ({}))).code === 'certificate', `a drop-box key the app did not vouch for is refused (${uncertified.status})`);
-  const dropSet = await member('POST', `${clinicPath}/dropbox`, { version: 1, public_key: to64(dropKeys.publicKey), certificate: dropCertificate, wrapped: [{ member_id: made.member?.id, wrapped: rnd(80) }] });
+  const dropSet = await member('POST', `${clinicPath}/dropbox`, { version: 1, public_key: to64(dropKeys.publicKey), certificate: dropCertificate, wrapped: [{ member_id: made.member?.id, public_key: ownerKey, wrapped: rnd(80) }] });
   const lowered = await member('PUT', `${clinicPath}/deposits/settings`, { confirm_mb: 10 });
   check(!!made.clinic?.id && dropSet.ok && lowered.ok, `the clinic is made, its drop box set up for its owner with the app's certificate of its key, and the size above which accepting is confirmed lowered to 10 MB (${dropSet.status} ${lowered.status})`);
   // Spine tells the owner, by mail and not through the app, of the clinic made under their account and of the drop box's new key, naming who made it.
@@ -505,7 +507,7 @@ try {
   check(entry?.state === 'pending' && entry.size === sealedDeposit.length && opened?.name === 'scan-exemplu.zip' && opened.patient === 'patient-0042' && !('sub' in entry), 'the clinic’s person lists it, opens the header with the drop box’s private key, and learns from it whose it is: Spine names nobody');
   const files = await (await member('GET', `${clinicPath}/files`)).json();
   check((files.files ?? []).length === 0, 'it is in no care file while it waits');
-  const care = await (await member('POST', `${clinicPath}/files`, { care_team: [made.member?.id], keys: [{ member_id: made.member?.id, wrapped: rnd(80) }], recovery_wrapped: rnd(80) })).json().catch(() => ({}));
+  const care = await (await member('POST', `${clinicPath}/files`, { care_team: [made.member?.id], keys: [{ member_id: made.member?.id, public_key: ownerKey, wrapped: rnd(80) }], recovery_wrapped: rnd(80) })).json().catch(() => ({}));
   const fileId = care.file?.file_id ?? care.file?.id;
   const unconfirmed = await member('POST', `${clinicPath}/deposits/${big.id}/accept`, { file: fileId, key_version: care.file?.key_version ?? 1, record: rnd(200) });
   check(unconfirmed.status === 409 && (await unconfirmed.json()).code === 'confirm_large', `accepting a file above the clinic's limit needs the size said back (${refused.status})`);
