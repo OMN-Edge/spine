@@ -2,6 +2,7 @@ import { sealedSizeOf } from './crypto/study';
 import type { DeliveryOutcome } from './api/practices';
 import { fileOf, recordFile, visitItems, VISIT_ITEMS, type Envelope } from './crypto/inbox';
 import type { ClinicRecord } from 'spine-core/clinic-record';
+import { entryOf } from './kept-entry';
 
 /** What became of a visit's files: kept and being read, already in the records (left as they were), refused, and past the most one visit holds. */
 export interface VisitTaken { taken: number; already: number; refused: number; dropped: number }
@@ -34,16 +35,22 @@ export async function takeInVisit(envelope: Extract<Envelope, { kind: 'visit' }>
   return out;
 }
 
-/** Records the large files a visit offers, each kept with what taking it in needs and waiting for the person; none is downloaded here. The offer is made once: one seen again is left as it is. */
+/**
+ * Records the large files a visit offers, each kept with what taking it in needs and waiting for the person; none is downloaded here. The offer is made once: one seen again is
+ * left as it is. Each goes with what the visit says of it (a record: its name as its title, the visit's date, the clinic, and `note`, a line in the person's language that the
+ * images are not on its page), from which the device's core makes its entry among the documents.
+ */
 export async function offerStudies(
   envelope: Extract<Envelope, { kind: 'visit' }>, inboxId: string, sender: string,
-  offer: (body: { id: string; name: string; type: string; size: number; sent_by: string; sent_at: string; offer: { inbox: string; study: string; key: string; hash: string; chunks: number; sealed: number; delivery?: string } }) => Promise<unknown>,
+  offer: (body: { id: string; name: string; type: string; size: number; sent_by: string; sent_at: string; offer: { inbox: string; study: string; key: string; hash: string; chunks: number; sealed: number; delivery?: string }; record?: ClinicRecord }) => Promise<unknown>,
   /** The delivery the visit came in, kept with each offer so the app is told what became of the file. */
   delivery?: string,
+  note?: { label: string; value: string },
 ): Promise<string[]> {
   const names: string[] = [];
   for (const st of envelope.visit.studies ?? []) {
-    await offer({ id: st.id, name: st.name, type: st.type, size: st.size, sent_by: sender, sent_at: envelope.at, offer: { inbox: inboxId, study: st.id, key: st.key, hash: st.hash, chunks: st.chunks, sealed: sealedSizeOf(st.size), ...(delivery ? { delivery } : {}) } });
+    const record = entryOf(st.name, envelope.visit.date, sender, note);
+    await offer({ id: st.id, name: st.name, type: st.type, size: st.size, sent_by: sender, sent_at: envelope.at, offer: { inbox: inboxId, study: st.id, key: st.key, hash: st.hash, chunks: st.chunks, sealed: sealedSizeOf(st.size), ...(delivery ? { delivery } : {}) }, record });
     names.push(st.name);
   }
   return names;

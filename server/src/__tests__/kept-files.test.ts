@@ -78,7 +78,11 @@ describe('kept files', () => {
     expect((await app.inject({ method: 'GET', url: `/api/kept-files/${ID}/pieces/0`, headers: { cookie: other } })).statusCode).toBe(404);
     expect((await app.inject({ method: 'DELETE', url: `/api/kept-files/${ID}`, headers: { cookie: other } })).statusCode).toBe(404);
     expect(existsSync(join(dir, 'kept'))).toBe(true);
+    // Its entry among the documents, made when it was started, goes with it, even removed at once while the entry is still being made.
+    const entry = (await app.inject({ method: 'GET', url: `/api/kept-files/${ID}`, headers: { cookie } })).json().file.source_file_id as string;
+    expect(entry).toBeTruthy();
     expect((await app.inject({ method: 'DELETE', url: `/api/kept-files/${ID}`, headers: { cookie } })).json()).toEqual({ ok: true });
+    expect((await app.inject({ method: 'GET', url: `/api/source-files/${entry}`, headers: { cookie } })).statusCode).toBe(404);
     expect((await app.inject({ method: 'GET', url: `/api/kept-files/${ID}/pieces/0`, headers: { cookie } })).statusCode).toBe(404);
     expect((await app.inject({ method: 'GET', url: '/api/kept-files', headers: { cookie } })).json().files.map((f: { id: string }) => f.id)).not.toContain(ID);
   });

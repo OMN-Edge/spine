@@ -1,4 +1,5 @@
 import { DocumentVersions } from '../components/DocumentVersions';
+import ScanDocument from '../components/ScanDocument';
 import { Fragment, useMemo, useRef, useState } from 'react';
 import { pagesPdf, pdfName, withPaperFoot } from '../page-pdf';
 import { paperFonts } from '../pdf-style';
@@ -109,7 +110,8 @@ export default function DocumentPage() {
   // language) the original shows. Not while editing: an edit is made to what was read, not to a translation of it. The translation is
   // still kept while the form is open, so closing it shows the page as it was at once: fetched again, it replaced the original a moment
   // later and moved everything under it, the Review button too, under a press already on its way.
-  const translates = !!doc && doc.language !== lang;
+  // A scan's page has no text to translate.
+  const translates = !!doc && !doc.scan && doc.language !== lang;
   const needsTranslation = translates && !draft;
   const tr = useTranslation(
     translates && doc ? `${doc.id}|${doc.title}|${doc.ai_summary}|${doc.user_notes}|${(doc.fields ?? []).map(f => f.id + f.value).join()}` : null,
@@ -154,6 +156,13 @@ export default function DocumentPage() {
       </div>
     );
   }
+  const episodeLink = doc.episode && (
+    <Link to={doc.episode.state === 'confirmed' ? `/?episode=${doc.episode.id}` : '/episodes'} className="text-brand-600 hover:underline">
+      {doc.episode.state === 'confirmed' ? t('Episode: {name}', { name: episodeNameOf(doc.episode) }) : t('May belong to an episode: {name}', { name: episodeNameOf(doc.episode) })}
+    </Link>
+  );
+  // A scan a clinic sent: its page is the scan.
+  if (doc.scan) return <ScanDocument doc={{ ...doc, scan: doc.scan }} reading={reading} episode={episodeLink} />;
   const shown = needsTranslation && tr.showing ? tr.translation : null;
   const title = shown?.title ?? doc.title;
   // A section pulses until its own part has arrived: the title, summary, notes and specialties come first, the fields and results after.
@@ -221,11 +230,7 @@ export default function DocumentPage() {
                     {reviewed ? t('Reviewed') : t('Unreviewed')}
                   </span>
                 )}
-                episode={doc.episode && (
-                  <Link to={doc.episode.state === 'confirmed' ? `/?episode=${doc.episode.id}` : '/episodes'} className="text-brand-600 hover:underline">
-                    {doc.episode.state === 'confirmed' ? t('Episode: {name}', { name: episodeNameOf(doc.episode) }) : t('May belong to an episode: {name}', { name: episodeNameOf(doc.episode) })}
-                  </Link>
-                )}
+                episode={episodeLink}
                 translation={needsTranslation && (
                   <TranslationLine
                     tr={tr}

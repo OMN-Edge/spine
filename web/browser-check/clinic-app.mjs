@@ -270,7 +270,7 @@ try {
   const studyDone = await fetch(`${base}/api/inbox/${sealed.inbox.inbox}/studies/${study.id}/finish`, { method: 'POST', headers: { authorization: `Bearer ${sealed.inbox.token}` } });
   check(sentAll && studyDone.ok && (await studyDone.json()).study?.state === 'ready', 'the sealed study goes to Spine in pieces and is finished');
   const studyEnvelope = JSON.stringify({ v: 1, clinic: { name: 'Clinica Exemplu (as its envelope says)', sign_key: keyFile.sign.public, box_key: keyFile.box.public }, at: new Date().toISOString(), kind: 'visit',
-    visit: { date: '2026-12-09', title: 'CBCT, tooth 36', files: [], studies: [{ id: study.id, inbox: sealed.inbox.inbox, name: STUDY_NAME, type: STUDY_TYPE, size: content.length, chunks: nChunks, key: to64(studyKey), hash: to64(s.crypto_generichash(32, sealedStudy, null)) }] } });
+    visit: { date: '2026-12-09', title: 'CBCT, tooth 36', files: [], records: [{ title: 'CBCT plan 36', doc_type: 'imaging', language: 'en', fields: [{ label: 'Finding', value: 'CBCT plan 36 finding' }] }], studies: [{ id: study.id, inbox: sealed.inbox.inbox, name: STUDY_NAME, type: STUDY_TYPE, size: content.length, chunks: nChunks, key: to64(studyKey), hash: to64(s.crypto_generichash(32, sealedStudy, null)) }] } });
   const studySigned = JSON.stringify({ envelope: studyEnvelope, sig: to64(s.crypto_sign_detached(s.from_string(studyEnvelope), b64(keyFile.sign.private))) });
   const studySent = await fetch(`${base}/api/inbox/${sealed.inbox.inbox}/deliveries`, { method: 'POST', headers: { authorization: `Bearer ${sealed.inbox.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ body: to64(s.crypto_box_seal(s.from_string(studySigned), b64(sealed.inbox.key))) }) });
   check(studySent.ok, `the visit that names the study is delivered (${studySent.status})`);
@@ -320,6 +320,30 @@ try {
   await pat.p.evaluate(() => [...document.querySelectorAll('dialog[open] button')].find(b => b.innerText.trim() === 'Close')?.click());
   await wait(300);
   check(!(await pat.p.evaluate(() => !!document.querySelector('dialog[open]'))), 'and it closes');
+  // The scan is an entry of its own among the documents, named by the visit: its page is the scan, drawn in the page, with no pages or text, and it is proposed as one episode
+  // with the visit's record.
+  let scanListed = false;
+  for (let t = 0; t < 60000 && !scanListed; t += 5000) { await pat.go('/'); scanListed = await pat.waitFor(STUDY_NAME, 5000) && await pat.waitFor('CBCT plan 36', 1000); }
+  const scanOpened = scanListed && await pat.p.evaluate(l => { const e = [...document.querySelectorAll('a')].find(x => x.offsetParent && x.innerText.includes(l) && !x.innerText.includes('CBCT plan 36')); e?.click(); return !!e; }, STUDY_NAME);
+  const drawnHere = async () => pat.p.evaluate(() => { const c = [...document.querySelectorAll('.sk-canvas')].find(x => !x.closest('dialog')); return c ? c.width : 0; });
+  width = 0;
+  for (let t = 0; t < 60000 && scanOpened && width !== 360; t += 250) { width = await drawnHere(); if (width !== 360) await wait(250); }
+  const scanPage = await pat.text();
+  check(scanOpened && width === 360 && scanPage.includes('Sent by Clinica Exemplu') && scanPage.includes('Download') && !scanPage.includes('What was read') && !scanPage.includes('Extracted fields'),
+    `the scan has an entry of its own in the list, whose page is the scan, drawn as stored (${width} wide), with no pages or text`);
+  let together = false;
+  // Asked again by going away and back inside the app: reloading the page opens the vault each time, which its limits do not allow every few seconds.
+  const scanPath = new URL(pat.p.url()).pathname;
+  for (let t = 0; t < 60000 && !together; t += 5000) { await pat.go('/episodes'); await pat.go(scanPath); together = await pat.waitFor('May belong to an episode', 5000); }
+  check(together, 'and it is proposed as one episode with the visit’s record');
+  if (!together) { await pat.go('/episodes'); await wait(2000); console.log('     episodes page:', (await pat.text()).replace(/\s+/g, ' ').slice(0, 1500)); }
+  if (process.env.SHOTS) {
+    for (const [name, view] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, deviceScaleFactor: 2 }]]) {
+      await pat.p.setViewport(view); await wait(800);
+      await pat.p.screenshot({ path: path.join(process.env.SHOTS, `scan-entry-${name}.png`), fullPage: true });
+    }
+    await pat.p.setViewport({ width: 1280, height: 900 }); await wait(400);
+  }
 
   // The app's feed (the guide's step 8): it proves itself with an assertion signed by its own key, and reads that the visit was taken in.
   await wait(2500);

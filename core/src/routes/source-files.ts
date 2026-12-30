@@ -9,6 +9,7 @@ import { restoreAgain } from '../archive/restore-again.js';
 import { acceptParts, acceptPhotoParts } from '../ingestion/accept-parts.js';
 import { similarityEnabled } from '../similarity/index.js';
 import { removeUploadFiles } from '../ingestion/remove-upload.js';
+import { removeKeptFile } from '../ingestion/kept-entry.js';
 import { rawPhotoPath } from '../ingestion/raw-originals.js';
 import { readDocumentsOrWait } from '../ingestion/document-reading.js';
 import { repairPageSizes } from '../ingestion/page-size-repair.js';
@@ -166,9 +167,14 @@ export async function sourceFileRoutes(app: HttpApp) {
     if (BUSY.deleting(activityOf(id, file))) {
       return reply.status(409).send({ error: 'this file is still being processed' });
     }
+    // An entry of a scan a clinic sent (`ingestion/kept-entry.ts`): the scan goes with it, once it is saved and the app has been told. One offered or being saved is declined
+    // or removed on its own page, which tells the clinic's app; deleted here, the app would not be told and Spine would keep the sealed study until it ran out.
+    const kept = await store.keptFiles.forSource(req.userId, id);
+    if (kept && (kept.state !== 'ready' || kept.untold)) return reply.status(409).send({ error: 'decline or remove the scan on its own page', code: 'kept_file' });
     forgetWaits(id);
     removeUploadFiles(req.userId, file);
     await store.sourceFiles.delete(req.userId, id);
+    if (kept) await removeKeptFile(req.userId, kept);
     return reply.send({ deleted: true });
   });
 

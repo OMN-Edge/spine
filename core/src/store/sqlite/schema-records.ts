@@ -490,7 +490,9 @@ CREATE TABLE IF NOT EXISTS kept_files (
   state TEXT NOT NULL DEFAULT 'offered', -- 'offered' (waits for the person to take it in or decline) | 'saving' | 'ready'
   offer TEXT, -- what taking it in needs from the visit (JSON: the inbox and study, the key that opens it, its hash and chunks); dropped once it is ready
   created_at TEXT NOT NULL,
-  untold TEXT -- once it is ready: the inbox, study and visit Spine has not been told it was taken in (JSON), until the device has told it; null when told
+  untold TEXT, -- once it is ready: the inbox, study and visit Spine has not been told it was taken in (JSON), until the device has told it; null when told
+  delivery_id TEXT, -- the visit it came with, as '<inbox id>/<delivery id>' (the form of source_files.delivery_id): its entry is proposed as one episode with that visit's documents; null when the device did not know it
+  source_file_id TEXT -- its entry among the documents (an upload made from what the visit said of it, no model): the list, search and episodes hold it, and its page shows the scan; null until it is made
 );
 CREATE INDEX IF NOT EXISTS idx_kept_files_user ON kept_files(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_chat_conversations_user ON chat_conversations(user_id, updated_at);

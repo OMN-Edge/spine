@@ -3886,5 +3886,10 @@
  "Hidden tests ({n})": "Analize ascunse ({n})",
  "Show {name} in Trends": "Arată {name} în Evoluții",
  "Every test is hidden.": "Toate analizele sunt ascunse.",
- "A test you do not want to follow, such as a temperature taken at one visit, can be hidden: open it on the Trends page and choose “Hide from Trends”. Its values stay on their documents, and “Hidden tests” at the end of the list brings it back.": "O analiză pe care nu vrei să o urmărești, cum e temperatura luată la o consultație, poate fi ascunsă: deschide-o în pagina Evoluții și alege „Ascunde din Evoluții”. Valorile rămân pe documentele lor, iar „Analize ascunse”, la sfârșitul listei, o aduce înapoi."
+ "A test you do not want to follow, such as a temperature taken at one visit, can be hidden: open it on the Trends page and choose “Hide from Trends”. Its values stay on their documents, and “Hidden tests” at the end of the list brings it back.": "O analiză pe care nu vrei să o urmărești, cum e temperatura luată la o consultație, poate fi ascunsă: deschide-o în pagina Evoluții și alege „Ascunde din Evoluții”. Valorile rămân pe documentele lor, iar „Analize ascunse”, la sfârșitul listei, o aduce înapoi.",
+ "Images": "Imagini",
+ "Kept as the clinic sent them, in the archive of the person they belong to. They are not part of this page.": "Păstrate așa cum le-a trimis cabinetul, în arhiva persoanei căreia îi aparțin. Nu fac parte din această pagină.",
+ "The scan": "Tomografia",
+ "Not taken in yet.": "Nu a fost preluată încă.",
+ "This file cannot be shown here. You can download it.": "Acest fișier nu poate fi afișat aici. Îl poți descărca."
 }

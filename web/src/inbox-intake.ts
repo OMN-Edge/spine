@@ -1,5 +1,6 @@
 import { api, type ClinicInbox } from './api';
 import { device } from './core/client';
+import { entryNote } from './kept-entry';
 import { keptFilesChanged } from './kept-files';
 import { openDelivery, openInboxKey, refusalReason, VISIT_ITEMS, type ClinicSaid } from './crypto/inbox';
 import type { UnlockedKeys } from './crypto/keys';
@@ -62,7 +63,8 @@ async function intake(unlocked: UnlockedKeys, inbox: ClinicInbox, said: (text: s
       const version = { delivery: `${inbox.id}/${d.id}`, ...(e.visit.replaces ? { replaces: `${inbox.id}/${e.visit.replaces}` } : {}) };
       const got = await takeInVisit(e, from, (file, record, sender, v) => api.sourceFiles.uploadVisit(file, record, sender, v), version);
       // Large files it offers are kept with what taking them in needs (sealed in the vault with the rest), for the person to take in or decline; the delivery can then go.
-      const largeFiles = await offerStudies(e, inbox.id, from, body => api.keptFiles.offer(body), d.id);
+      const largeFiles = await offerStudies(e, inbox.id, from, body => api.keptFiles.offer(body), d.id,
+        entryNote(t));
       if (largeFiles.length > 0) keptFilesChanged();
       const outcome = visitOutcome(got, largeFiles.length, !!e.visit.replaces);
       await api.inboxes.take(inbox.id, d.id, outcome);

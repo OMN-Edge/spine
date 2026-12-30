@@ -3886,5 +3886,10 @@
  "Hidden tests ({n})": "Analyses masquées ({n})",
  "Show {name} in Trends": "Afficher {name} dans Évolutions",
  "Every test is hidden.": "Toutes les analyses sont masquées.",
- "A test you do not want to follow, such as a temperature taken at one visit, can be hidden: open it on the Trends page and choose “Hide from Trends”. Its values stay on their documents, and “Hidden tests” at the end of the list brings it back.": "Une analyse que vous ne voulez pas suivre, comme une température prise lors d’une visite, peut être masquée : ouvrez-la dans la page Évolutions et choisissez « Masquer dans Évolutions ». Ses valeurs restent sur leurs documents, et « Analyses masquées », à la fin de la liste, la fait revenir."
+ "A test you do not want to follow, such as a temperature taken at one visit, can be hidden: open it on the Trends page and choose “Hide from Trends”. Its values stay on their documents, and “Hidden tests” at the end of the list brings it back.": "Une analyse que vous ne voulez pas suivre, comme une température prise lors d’une visite, peut être masquée : ouvrez-la dans la page Évolutions et choisissez « Masquer dans Évolutions ». Ses valeurs restent sur leurs documents, et « Analyses masquées », à la fin de la liste, la fait revenir.",
+ "Images": "Images",
+ "Kept as the clinic sent them, in the archive of the person they belong to. They are not part of this page.": "Conservées telles que la clinique les a envoyées, dans les archives de la personne à qui elles appartiennent. Elles ne font pas partie de cette page.",
+ "The scan": "Le scanner",
+ "Not taken in yet.": "Pas encore pris en charge.",
+ "This file cannot be shown here. You can download it.": "Ce fichier ne peut pas être affiché ici. Vous pouvez le télécharger."
 }

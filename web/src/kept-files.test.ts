@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './api/http';
 
 const mocks = vi.hoisted(() => ({
-  studySize: vi.fn(), accept: vi.fn(), remove: vi.fn(), dropStudy: vi.fn(), told: vi.fn(),
+  studySize: vi.fn(), accept: vi.fn(), remove: vi.fn(), dropStudy: vi.fn(), told: vi.fn(), list: vi.fn(), entry: vi.fn(),
 }));
 vi.mock('./api', () => ({
-  api: { inboxes: { studySize: mocks.studySize, studyRange: vi.fn(), dropStudy: mocks.dropStudy }, keptFiles: { accept: mocks.accept, piece: vi.fn(), finish: vi.fn(), remove: mocks.remove, list: vi.fn(), readPiece: vi.fn(), told: mocks.told } },
+  api: { inboxes: { studySize: mocks.studySize, studyRange: vi.fn(), dropStudy: mocks.dropStudy }, keptFiles: { accept: mocks.accept, piece: vi.fn(), finish: vi.fn(), remove: mocks.remove, list: mocks.list, entry: mocks.entry, readPiece: vi.fn(), told: mocks.told } },
 }));
 
-import { keepAsking, takeIn, tellTaken, tellUntold } from './kept-files';
+import { keepAsking, makeMissingEntries, takeIn, tellTaken, tellUntold } from './kept-files';
 import type { KeptFileView } from './api/records';
 
 /**
@@ -35,6 +35,21 @@ describe('a kept file being saved', () => {
     mocks.studySize.mockRejectedValue(new ApiError('the server is away', 503));
     await takeIn(file({ id: 'study-another-00000001' }));
     expect(mocks.remove).not.toHaveBeenCalled();
+  });
+});
+
+describe('a file kept before each was an entry among the documents', () => {
+  it('has its entry made from what is held of it, once, and one that has an entry is left alone', async () => {
+    const old = file({ id: 'study-kept-before-0001', name: 'CBCT exemplu', state: 'ready', offer: null, source_file_id: null });
+    mocks.list.mockResolvedValue({ files: [old, file({ id: 'study-with-entry-0001', source_file_id: 'upload-1' })] });
+    // Another person was opened between the list and the asking: not found there, and asked for again once this one is open.
+    mocks.entry.mockRejectedValueOnce(new ApiError('not found', 404));
+    expect(await makeMissingEntries(k => k)).toBe(0);
+    mocks.entry.mockResolvedValue({ file: { ...old, source_file_id: 'upload-2' } });
+    expect(await makeMissingEntries(k => k)).toBe(1);
+    expect(mocks.entry).toHaveBeenLastCalledWith(old.id, expect.objectContaining({ doc_type: 'imaging', title: 'CBCT exemplu', date: '2026-12-09', provider: old.sent_by, fields: [expect.objectContaining({ label: 'Images' })] }));
+    expect(await makeMissingEntries(k => k)).toBe(0);
+    expect(mocks.entry).toHaveBeenCalledTimes(2);
   });
 });
 

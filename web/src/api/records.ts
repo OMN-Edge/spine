@@ -1,5 +1,6 @@
 /** The records: documents, uploads and their pages, results over time, doctors, tags, episodes, reminders, the emergency card, the guide and the sample. */
 import { appFetch } from '../core/client';
+import type { ClinicRecord } from 'spine-core/clinic-record';
 import { apiError, path, req, post, put, patch, del } from './http';
 import type { TranslationStop, Document, ModelWaiting, Episode, TrendName, TrendSeries, DoctorEntry, DoctorSummary, DoctorDetail, DocumentTypeGuide, UploadDocument, UploadSummary, RegroupJobState, RegroupPlanView, UploadLayout, DocumentEdit, AiReadingJob, RelatedDocument, LinkKind, Chain, MatchQuestion, GuideKey, GuideState, ImportReport, TranslatedDocument, Reminder, EmergencyView, DemoLanguage } from './types';
 
@@ -20,6 +21,8 @@ export interface KeptFileView {
   /** A file taken in whose taking Spine has not been told (the call failed): told again at the next look. */
   untold?: { inbox: string; study: string; delivery?: string } | null;
   created_at: string;
+  /** Its entry among the documents; null for a file kept before entries were made, until `makeMissingEntries` has one made. */
+  source_file_id?: string | null;
 }
 
 export const recordsApi = {
@@ -28,7 +31,9 @@ export const recordsApi = {
     /** Records a study a visit offered: kept with what taking it in needs, waiting for the person to take it in or decline it. */
     /** Spine has been told a file was taken in: the row forgets it. */
     told: (id: string) => post<{ ok: boolean }>(path`/api/kept-files/${id}/told`, {}),
-    offer: (body: { id: string; name: string; type: string; size: number; sent_by: string; sent_at: string; offer: NonNullable<KeptFileView['offer']> }) => post<{ file: KeptFileView; held: number[] }>('/api/kept-files', body),
+    offer: (body: { id: string; name: string; type: string; size: number; sent_by: string; sent_at: string; offer: NonNullable<KeptFileView['offer']>; record?: ClinicRecord }) => post<{ file: KeptFileView; held: number[] }>('/api/kept-files', body),
+    /** The entry among the documents of a file kept before each had one. */
+    entry: (id: string, record: ClinicRecord) => post<{ file: KeptFileView }>(path`/api/kept-files/${id}/entry`, { record }),
     /** The person took it in: it is saved from now on; says which pieces are in the vault already. */
     accept: (id: string) => post<{ file: KeptFileView }>(path`/api/kept-files/${id}/accept`, undefined).then(async r => ({ file: r.file, held: await recordsApi.keptFiles.held(id) })),
     held: (id: string) => req<{ held: number[] }>(path`/api/kept-files/${id}`).then(r => r.held),

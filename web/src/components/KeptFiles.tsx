@@ -34,7 +34,12 @@ export default function KeptFiles() {
   );
 }
 
-function KeptRow({ file, progress, failure }: { file: KeptFileView; progress: { done: number; total: number } | null; failure: 'not_as_said' | 'gone' | 'failed' | null }) {
+/**
+ * One kept file and what can be done with it now: on Upload, in the list; on the scan's own page (`ScanDocument`), where the scan is shown already (`look` false). Someone let in
+ * to read only (`reading`) can download a saved file and nothing else.
+ */
+export function KeptRow({ file, progress, failure, look = true, reading = false }: { file: KeptFileView; progress: { done: number; total: number } | null; failure: 'not_as_said' | 'gone' | 'failed' | null; look?: boolean; reading?: boolean }) {
+  // On the scan's own page its name, sender and date are the page's heading already: the row says its size.
   const { t } = useI18n();
   const format = useFormat();
   const [busy, setBusy] = useState(false);
@@ -53,7 +58,7 @@ function KeptRow({ file, progress, failure }: { file: KeptFileView; progress: { 
     } finally { setBusy(false); }
   };
   const who = file.sent_by ? t('Sent by {name}', { name: file.sent_by }) : null;
-  const meta = [format.bytes(file.size), who, format.date(file.sent_at)].filter(Boolean).join(' · ');
+  const meta = look ? [format.bytes(file.size), who, format.date(file.sent_at)].filter(Boolean).join(' · ') : format.bytes(file.size);
   const saving = file.state === 'saving';
   /** Remove, then the second press that means it: for a file saved, or one that was being saved and cannot go on. */
   const RemoveControls = () => (!removing
@@ -66,9 +71,10 @@ function KeptRow({ file, progress, failure }: { file: KeptFileView; progress: { 
     ));
   return (
     <li className="rounded-lg border border-gray-200 bg-white p-4">
-      <p className="truncate text-sm font-medium text-gray-900">{file.name}</p>
+      {look && <p className="truncate text-sm font-medium text-gray-900">{file.name}</p>}
       <p className="mt-0.5 text-xs text-gray-500">{meta}</p>
-      {file.state === 'offered' && (
+      {reading && file.state !== 'ready' && <p className="mt-3 text-sm text-gray-700">{t('Not taken in yet.')}</p>}
+      {!reading && file.state === 'offered' && (
         <div className="mt-3">
           <p className="text-sm text-gray-700">{t('Taking it in uses {size} of your storage, like any file you keep.', { size: format.bytes(file.size) })}</p>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -77,7 +83,7 @@ function KeptRow({ file, progress, failure }: { file: KeptFileView; progress: { 
           </div>
         </div>
       )}
-      {saving && (
+      {!reading && saving && (
         <div className="mt-3" role="status">
           {progress
             ? <p className="text-sm text-gray-700">{t('Saving… {done} of {total} parts', { done: progress.done, total: progress.total })}</p>
@@ -91,9 +97,9 @@ function KeptRow({ file, progress, failure }: { file: KeptFileView; progress: { 
       )}
       {file.state === 'ready' && (
         <div className="mt-3 flex flex-wrap gap-2">
-          {canOpen(file) && <button type="button" onClick={() => setLooking(true)} className={action({ size: 'sm' })}>{t('Look at the scan')}</button>}
-          <button type="button" disabled={busy} onClick={() => void run(() => downloadFile(file))} className={action({ kind: canOpen(file) ? 'outlined' : 'filled', size: 'sm' })}>{busy ? t('Preparing…') : t('Download')}</button>
-          <RemoveControls />
+          {look && canOpen(file) && <button type="button" onClick={() => setLooking(true)} className={action({ size: 'sm' })}>{t('Look at the scan')}</button>}
+          <button type="button" disabled={busy} onClick={() => void run(() => downloadFile(file))} className={action({ kind: look && canOpen(file) ? 'outlined' : 'filled', size: 'sm' })}>{busy ? t('Preparing…') : t('Download')}</button>
+          {!reading && <RemoveControls />}
         </div>
       )}
       {looking && <KeptScan file={file} onClose={() => setLooking(false)} />}
