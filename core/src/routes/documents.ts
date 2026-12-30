@@ -298,15 +298,27 @@ async function markOwnerEdits(userId: string, doc: Document, edit: CheckedEdits)
 async function applyEdits(tx: Store, userId: string, doc: Document, edit: CheckedEdits, ownerEdited: string[] | null): Promise<void> {
   const id = doc.id;
   await tx.documents.update(userId, id, edit.details);
+  // A result with no date of its own carries the document's, so it follows when that is corrected. One changed in the same edit is sent
+  // with the date it had, and one added in it may have been started before the date was changed: they follow too.
+  const { doc_date: newDate } = edit.details;
+  const dated = new Set<string>();
+  const moved = newDate !== undefined && newDate !== doc.doc_date;
+  if (moved) {
+    for (const m of await tx.measurements.listForDocument(userId, id)) if (m.taken_on === doc.doc_date) dated.add(m.id);
+    await tx.measurements.redate(userId, id, doc.doc_date, newDate);
+  }
+  const takenOn = (sent: string | null, follows: boolean) => (moved && follows && sent === doc.doc_date ? newDate : sent);
   if (edit.tags !== undefined) await tx.tags.setForDocument(userId, id, edit.tags);
   if (edit.measurements) {
     for (const m of edit.measurements.update) {
-      await tx.measurements.update(userId, id, m.id, { ...m.change, canonical: await tx.measurements.resolveCanonical(userId, m.change.canonical) });
+      await tx.measurements.update(userId, id, m.id, {
+        ...m.change, takenOn: takenOn(m.change.takenOn, dated.has(m.id)), canonical: await tx.measurements.resolveCanonical(userId, m.change.canonical),
+      });
     }
     for (const measurementId of edit.measurements.remove) await tx.measurements.remove(userId, id, measurementId);
     for (const m of edit.measurements.add) {
       await tx.measurements.create(userId, {
-        id: uuidv4(), documentId: id, pageId: m.pageId, ...m.change,
+        id: uuidv4(), documentId: id, pageId: m.pageId, ...m.change, takenOn: takenOn(m.change.takenOn, true),
         canonical: await tx.measurements.resolveCanonical(userId, m.change.canonical),
         sourceSnippet: null, bbox: null, confidence: null, ownerEdited: true,
       });

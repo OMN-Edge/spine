@@ -401,6 +401,11 @@ export interface MeasurementRepository {
   aliases(userId: string): Promise<Array<{ alias: string; canonical: string }>>;
   /** An alias restored from an export. An alias that is already held keeps the owner's choice. */
   addAlias(userId: string, alias: string, canonical: string): Promise<void>;
+  /**
+   * A document's date was corrected: its values that carried the old one take the new one, and a value with a date of its own keeps it.
+   * It is not a change to the value by the owner, so a new reading may still replace it. How many values moved.
+   */
+  redate(userId: string, documentId: string, from: string | null, to: string | null): Promise<number>;
   /** Merging two documents. */
   reassignDocument(userId: string, fromDocumentId: string, toDocumentId: string): Promise<void>;
   /** Splitting a document: the values on its pages from this one on go with them. */
