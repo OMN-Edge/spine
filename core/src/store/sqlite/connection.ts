@@ -198,6 +198,9 @@ const IN_PLACE: InPlace[] = [
   // The visit a clinic's app sent a file in, and the visit that replaced it ("Correcting a visit"): files from before are in none.
   // A file taken in whose taking Spine has not been told yet (the call failed), so the device tells it again at its next look: none before.
   ['kept_files', 'untold', 'TEXT'],
+  // The visit a kept file came with, and its entry among the documents: files kept before have neither, and the device has their entries made (`makeMissingEntries`).
+  ['kept_files', 'delivery_id', 'TEXT'],
+  ['kept_files', 'source_file_id', 'TEXT'],
   ['source_files', 'delivery_id', 'TEXT'],
   ['source_files', 'replaced_by', 'TEXT'],
   ['documents', 'summary_by', 'TEXT'],

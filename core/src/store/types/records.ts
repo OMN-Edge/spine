@@ -879,6 +879,10 @@ export interface KeptFile {
   created_at: string;
   /** Once it is ready: the inbox, study and delivery of the visit, as JSON, while Spine has not been told it was taken in; null once told (or for a file that was never offered). */
   untold?: string | null;
+  /** The visit it came with, as '<inbox id>/<delivery id>' (the form of a source file's `delivery_id`): its entry is proposed as one episode with that visit's documents; null when not known. */
+  delivery_id?: string | null;
+  /** Its entry among the documents: the upload made from what the visit said of it (`entryRecord`), whose page shows the scan; null until it is made. */
+  source_file_id?: string | null;
 }
 
 export interface KeptFileRepository {
@@ -892,6 +896,10 @@ export interface KeptFileRepository {
   ready(userId: string, id: string, untold?: string | null): Promise<boolean>;
   /** Spine has been told: forgets what was to be told. */
   told(userId: string, id: string): Promise<boolean>;
+  /** Ties it to its entry among the documents. False when there is none. */
+  setSource(userId: string, id: string, sourceFileId: string): Promise<boolean>;
+  /** The file an entry stands for, if the upload is one. */
+  forSource(userId: string, sourceFileId: string): Promise<KeptFile | null>;
   remove(userId: string, id: string): Promise<boolean>;
 }
 

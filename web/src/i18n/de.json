@@ -3886,5 +3886,10 @@
  "Hidden tests ({n})": "Ausgeblendete Untersuchungen ({n})",
  "Show {name} in Trends": "{name} in Verläufe anzeigen",
  "Every test is hidden.": "Alle Untersuchungen sind ausgeblendet.",
- "A test you do not want to follow, such as a temperature taken at one visit, can be hidden: open it on the Trends page and choose “Hide from Trends”. Its values stay on their documents, and “Hidden tests” at the end of the list brings it back.": "Eine Untersuchung, die Sie nicht verfolgen möchten, etwa eine bei einem Besuch gemessene Temperatur, lässt sich ausblenden: Öffnen Sie sie auf der Seite Verläufe und wählen Sie „In Verläufe ausblenden“. Ihre Werte bleiben auf ihren Dokumenten, und „Ausgeblendete Untersuchungen“ am Ende der Liste holt sie zurück."
+ "A test you do not want to follow, such as a temperature taken at one visit, can be hidden: open it on the Trends page and choose “Hide from Trends”. Its values stay on their documents, and “Hidden tests” at the end of the list brings it back.": "Eine Untersuchung, die Sie nicht verfolgen möchten, etwa eine bei einem Besuch gemessene Temperatur, lässt sich ausblenden: Öffnen Sie sie auf der Seite Verläufe und wählen Sie „In Verläufe ausblenden“. Ihre Werte bleiben auf ihren Dokumenten, und „Ausgeblendete Untersuchungen“ am Ende der Liste holt sie zurück.",
+ "Images": "Bilder",
+ "Kept as the clinic sent them, in the archive of the person they belong to. They are not part of this page.": "So aufbewahrt, wie die Praxis sie gesendet hat, im Archiv der Person, der sie gehören. Sie sind nicht Teil dieser Seite.",
+ "The scan": "Die Aufnahme",
+ "Not taken in yet.": "Noch nicht übernommen.",
+ "This file cannot be shown here. You can download it.": "Diese Datei kann hier nicht angezeigt werden. Sie können sie herunterladen."
 }

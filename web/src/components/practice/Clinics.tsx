@@ -4,6 +4,7 @@ import { device } from '../../core/client';
 import { vaultState } from '../../crypto/vault-state';
 import { clinicDropbox, inboxTrust, openInboxKey, sealReply, sealToClinic } from '../../crypto/inbox';
 import { takeInWaiting, type LinkRequest } from '../../inbox-intake';
+import { makeMissingEntries } from '../../kept-files';
 import { handOver, LinkLeftLive } from '../../practice';
 import { useI18n } from '../../i18n';
 import { useFormat } from '../../format';
@@ -63,6 +64,8 @@ export function useClinicInboxes(active: boolean) {
         waiting.push(...done.requests);
       }
       setRequests(await unanswered(waiting));
+      // Scans of the open person's kept before each was an entry among the documents.
+      await makeMissingEntries(t);
     } catch {
       /* The next round tries again; nothing was taken out that was not taken in. */
     } finally {

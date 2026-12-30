@@ -2,24 +2,26 @@ import path from 'path';
 import type { HttpApp } from '../http.js';
 import { fileSystem } from '../files.js';
 import { getStore } from '../store/index.js';
-import { resolveDataDir } from '../config.js';
 import { saveNow } from '../work.js';
 import { cleanSender } from '../clinic-record.js';
 import type { KeptFile } from '../store/types.js';
 import { requireAuth } from './middleware.js';
 import { MAX_KEPT_BYTES, MAX_PIECES, PIECE_BYTES, pieceSize } from '../kept-files.js';
+import { entryRecord, keptDirOf, makeEntry, removeEntry, removeKeptFile } from '../ingestion/kept-entry.js';
+import { activityOf, BUSY } from './upload-busy.js';
 
 /**
  * Files kept and not read: a scan a clinic sent with a visit (docs/integrations.md, "A large file in a visit"). The device opens the sealed study as it
  * arrives and hands it to these routes a piece at a time, so the page never holds more than a piece; each piece is a file of the vault
  * (`kept/<user>/<id>/<n>`, at most 16 MiB), and the file is listed once every piece is in. Nothing here reads a kept file or sends any of it to a model.
- * Answered from the owner's own device: a kept file is never part of a share's copy.
+ * Answered from the owner's own device: a kept file is never part of a share's copy. Each file has an entry among the documents, made when it is offered and removed with it
+ * (`ingestion/kept-entry.ts`).
  */
 export { PIECE_BYTES, MAX_KEPT_BYTES, pieceSize } from '../kept-files.js';
 const ID = /^[A-Za-z0-9_-]{16,64}$/;
 const TYPE = /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}$/;
 
-const dirOf = (userId: string, id: string) => path.join(resolveDataDir(), 'kept', userId, id);
+const dirOf = keptDirOf;
 const pieceFile = (userId: string, id: string, n: number) => path.join(dirOf(userId, id), String(n).padStart(4, '0'));
 
 /** The pieces of a file that are held whole, by number. */
@@ -51,6 +53,13 @@ const untoldOf = (offer: string | null): string | null => {
   return JSON.stringify({ inbox: o.inbox, study: o.study, ...(o.delivery ? { delivery: o.delivery } : {}) });
 };
 
+/** The visit a file came with, in the form a source file keeps it ('<inbox id>/<delivery id>'), from its offer (or from what Spine is still to be told of it): its entry is proposed as one episode with that visit's documents. */
+const deliveryOf = (offer: string | null): string | null => {
+  if (!offer) return null;
+  const o = JSON.parse(offer) as { inbox: string; delivery?: string };
+  return o.delivery ? `${o.inbox}/${o.delivery}` : null;
+};
+
 const heldOf = (userId: string, f: KeptFile) => (f.state === 'ready' ? Array.from({ length: f.pieces }, (_, n) => n) : f.state === 'offered' ? [] : held(userId, f));
 const safeName = (name: string) => name.replace(/[\p{Cc}\p{Cf}/\\]/gu, '_').trim().slice(0, 200);
 
@@ -62,8 +71,9 @@ export async function keptFileRoutes(app: HttpApp) {
   });
 
   // Starts a file: its name, kind, size and who sent it. Sent again (the page was reloaded) with the same id it answers what is held, so the rest can follow.
-  app.post<{ Body: { id?: unknown; name?: unknown; type?: unknown; size?: unknown; sent_by?: unknown; sent_at?: unknown; offer?: unknown } }>('/api/kept-files', async (req, reply) => {
-    const { id, name, type, size, sent_by: sentBy, sent_at: sentAt, offer } = req.body ?? {};
+  // `record`: what the visit says of the file, as a visit's record (its title, the clinic, the date), for its entry among the documents; the file's own name, sender and day where it says nothing.
+  app.post<{ Body: { id?: unknown; name?: unknown; type?: unknown; size?: unknown; sent_by?: unknown; sent_at?: unknown; offer?: unknown; record?: unknown } }>('/api/kept-files', async (req, reply) => {
+    const { id, name, type, size, sent_by: sentBy, sent_at: sentAt, offer, record } = req.body ?? {};
     if (typeof id !== 'string' || !ID.test(id) || typeof name !== 'string' || !safeName(name) || typeof size !== 'number' || !Number.isSafeInteger(size) || size < 1 || size > MAX_KEPT_BYTES
       || typeof sentAt !== 'string' || Number.isNaN(Date.parse(sentAt))) {
       return reply.status(400).send({ error: `an id, a name, a size of at least one byte and at most ${MAX_PIECES} pieces of ${PIECE_BYTES} bytes, and when it was sent`, code: 'invalid' });
@@ -75,12 +85,25 @@ export async function keptFileRoutes(app: HttpApp) {
     const file: KeptFile = {
       id, name: safeName(name), type: typeof type === 'string' && TYPE.test(type) ? type : 'application/octet-stream', size, pieces,
       sent_by: cleanSender(sentBy), sent_at: new Date(sentAt).toISOString(), state: kept ? 'offered' : 'saving', offer: kept, created_at: new Date().toISOString(),
+      delivery_id: deliveryOf(kept),
     };
     const store = getStore();
     const added = await store.keptFiles.add(req.userId, file);
-    const there = (await store.keptFiles.get(req.userId, id))!;
+    let there = (await store.keptFiles.get(req.userId, id))!;
     if (!added && (there.size !== size || there.name !== file.name)) return reply.status(409).send({ error: 'a file of this id is kept already, and it is another', code: 'exists' });
+    // Its entry among the documents, made once.
+    if (!there.source_file_id && await makeEntry(req.userId, there, entryRecord(there, record))) there = (await store.keptFiles.get(req.userId, id))!;
     return reply.send({ file: viewOf(there), held: heldOf(req.userId, there) });
+  });
+
+  // The entry of a file kept before each had one (`web/src/kept-files.ts`, `makeMissingEntries`). Only of a file held here: each person's records are their own database, so one asked
+  // for while another person is being opened is not found, and never made theirs. Its visit is known only while its offer, or what Spine is to be told of it, is held.
+  app.post<{ Params: { id: string }; Body: { record?: unknown } }>('/api/kept-files/:id/entry', async (req, reply) => {
+    const store = getStore();
+    const f = await store.keptFiles.get(req.userId, req.params.id);
+    if (!f) return reply.status(404).send({ error: 'not found' });
+    if (!f.source_file_id) await makeEntry(req.userId, { ...f, delivery_id: f.delivery_id ?? deliveryOf(f.offer ?? f.untold ?? null) }, entryRecord(f, req.body?.record));
+    return reply.send({ file: viewOf((await store.keptFiles.get(req.userId, f.id))!) });
   });
 
   app.get<{ Params: { id: string } }>('/api/kept-files/:id', async (req, reply) => {
@@ -171,8 +194,11 @@ export async function keptFileRoutes(app: HttpApp) {
     const store = getStore();
     const f = await store.keptFiles.get(req.userId, req.params.id);
     if (!f) return reply.status(404).send({ error: 'not found' });
-    await store.keptFiles.remove(req.userId, f.id);
-    fileSystem().rmSync(dirOf(req.userId, f.id));
+    // Its entry goes first, and with it the file; an entry still being read (a second or two after the offer) keeps both, and is asked again.
+    if (f.source_file_id && !(await removeEntry(req.userId, f.source_file_id, file => BUSY.deleting(activityOf(file.id, file))))) {
+      return reply.status(409).send({ error: 'its entry is still being made', code: 'busy' });
+    }
+    await removeKeptFile(req.userId, f);
     await saveNow();
     return reply.send({ ok: true });
   });

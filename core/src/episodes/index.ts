@@ -16,6 +16,7 @@ import { foldWords } from '../text-fold.js';
  * Documents are joined by the links between them (suggested or confirmed; not one the owner dismissed), one link at a time, nearest in time first, and never into a group that
  * spans more than a care cycle (`cluster.ts`): a year of follow-ups is a series of episodes, not one. The same provider alone joins nothing, since a clinic issues unrelated documents
  * the same day; it is used only where no links are looked for at all (`SPINE_LINKING` off), as a first guess with the same limits. A group has two to `MAX_DOCUMENTS` documents.
+ * The documents of one visit a clinic's app sent (a letter, its record, the entry of a scan that came with it) are joined as one, as if the owner had confirmed it (`sameVisit`).
  */
 const NEAR_DAYS = 14;
 const providerKey = (p: string | null): string | null => {
@@ -45,15 +46,30 @@ export function groupDocuments(docs: Document[], links: EpisodeLink[], options: 
 }
 
 /**
+ * The documents of one visit a clinic's app sent, joined: the files that came in it (`delivery_id`), the entries of the scans it offered among them (`ingestion/kept-entry.ts`). The clinic said they are one visit, so the link is as strong as one the owner confirmed. Pure.
+ */
+export function sameVisit(docs: Array<Pick<Document, 'id' | 'source_file_id'>>, uploads: Array<{ id: string; delivery_id?: string | null }>): EpisodeLink[] {
+  const visitOf = new Map<string, string>();
+  for (const u of uploads) if (u.delivery_id) visitOf.set(u.id, u.delivery_id);
+  const byVisit = new Map<string, string[]>();
+  for (const d of docs) {
+    const visit = visitOf.get(d.source_file_id);
+    if (visit) byVisit.set(visit, [...(byVisit.get(visit) ?? []), d.id]);
+  }
+  return [...byVisit.values()].flatMap(ids => ids.slice(1).map((id, i) => ({ from: ids[i]!, to: id, kind: 'same_episode' as const, state: 'confirmed' as const, source: 'auto' as const })));
+}
+
+/**
  * Brings the app's proposals up to date for documents not yet in an episode: one for the same documents stays (same id), the rest are replaced. A confirmed episode keeps its
  * documents, and a group the owner dismissed is not proposed again. Returns how many were proposed.
  */
 export async function proposeEpisodes(userId: string): Promise<number> {
   const store = getStore();
-  const [visible, links, held] = await Promise.all([
+  const [visible, links, held, uploads] = await Promise.all([
     store.documents.listFor(userId, { limit: 1_000_000, offset: 0 }),
     store.links.all(userId),
     store.episodes.list(userId),
+    store.sourceFiles.listFor(userId),
   ]);
   const shown = new Set(visible.map(d => d.id));
   const placed = new Set(held.filter(e => e.state === 'confirmed').flatMap(e => e.document_ids));
@@ -62,7 +78,10 @@ export async function proposeEpisodes(userId: string): Promise<number> {
   const free = visible.filter(d => !placed.has(d.id));
   const groups = groupDocuments(
     free,
-    links.filter(l => l.state !== 'dismissed' && shown.has(l.from_document_id) && shown.has(l.to_document_id)).map(l => ({ from: l.from_document_id, to: l.to_document_id, kind: l.kind, state: l.state, source: l.source })),
+    [
+      ...links.filter(l => l.state !== 'dismissed' && shown.has(l.from_document_id) && shown.has(l.to_document_id)).map(l => ({ from: l.from_document_id, to: l.to_document_id, kind: l.kind, state: l.state, source: l.source })),
+      ...sameVisit(free, uploads),
+    ],
     { providerFallback: !linkingEnabled() },
   ).filter(g => !dismissed.some(set => g.every(id => set.has(id))));
 

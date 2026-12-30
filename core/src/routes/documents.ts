@@ -436,8 +436,12 @@ export async function documentRoutes(app: HttpApp) {
       for (const f of fileIds) out.push(...(await store.documents.listFor(req.userId, { sourceFileId: f, ...(shownOnly ? {} : { includeUnconfirmed: true }), limit: 20, offset: 0 })).sort((a, b) => a.page_start - b.page_start));
       return out.slice(0, 20).map(d => ({ id: d.id, title: d.title, doc_date: d.doc_date, provider: d.provider, doc_type: d.doc_type }));
     };
+    // The scan this document is the entry of (docs/integrations.md, "A large file in a visit"; `ingestion/kept-entry.ts`): its page shows the scan instead of pages and text.
+    // The scan is a kept file: nothing reads it, and none is part of a share (a link's reader is answered by public-share.ts, never here).
+    const kept = await store.keptFiles.forSource(req.userId, doc.source_file_id);
     return reply.send({
       ...doc, fields, tags, pages, measurements, doctors, grouping_confirmed: upload?.grouping_confirmed ?? true,
+      scan: kept ? { id: kept.id, name: kept.name, type: kept.type, size: kept.size, state: kept.state } : null,
       earlier_versions: await docsOf(around.earlier, false), later_version: (await docsOf(around.later, true))[0] ?? null,
       // Who sent it, where a clinic's app did: the inbox's name.
       sent_by: upload?.sent_by ?? null,

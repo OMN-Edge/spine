@@ -13,7 +13,7 @@ export function sourceFileRepository(db: Database): SourceFileRepository {
   // checksum, no user_id (S-8). `findFor` below returns the full row because the
   // pipeline needs the path — its callers must not send it on.
   const list = db.prepare(`
-    SELECT id, uploaded_at, original_filename, mime_type, page_count, status, error_message, grouping_confirmed, sample, raw_count
+    SELECT id, uploaded_at, original_filename, mime_type, page_count, status, error_message, grouping_confirmed, sample, raw_count, delivery_id
     FROM source_files WHERE user_id = ? ORDER BY uploaded_at DESC
   `);
   const find = db.prepare('SELECT * FROM source_files WHERE id = ? AND user_id = ?');

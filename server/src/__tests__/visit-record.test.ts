@@ -27,6 +27,7 @@ vi.mock('spine-core/ingestion/signatures.js', () => ({ readSignatures: mockReadS
 
 import { startIngestionJob, getJobStatus } from 'spine-core/ingestion/pipeline.js';
 import { getReadingJob, isReadingUpload } from 'spine-core/ingestion/read-upload.js';
+import { proposeEpisodes } from 'spine-core/episodes/index.js';
 import { getStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginSession } from './helpers/app.js';
 import { createTestUser, OWNER_ID } from './helpers/seed.js';
@@ -348,6 +349,88 @@ describe('the device\'s door for a visit\'s files', () => {
     expect((await get(v1.doc)).later_version).toMatchObject({ id: v2a.doc });
     const now = await listed();
     expect([now.includes(v2a.doc), now.includes(v2b.doc), now.includes(v1.doc)]).toEqual([true, true, false]);
+  });
+
+  it('makes a scan a visit sent an entry of its own, read by no model, whose page names the scan, proposed as one episode with the visit\'s letter; removing one removes the other', async () => {
+    const offer = (id: string, delivery: string, record?: object) => app.inject({ method: 'POST', url: '/api/kept-files', headers: { cookie }, payload: {
+      id, name: `${id}.dcmpack`, type: 'application/vnd.scan-kit.dicom-series', size: 4096, sent_by: 'Exemplu Dent', sent_at: '2026-11-20T09:00:00.000Z',
+      offer: { inbox: 'inbox-nine-iiiiiiii', study: id, key: 'k'.repeat(43), hash: 'h'.repeat(43), chunks: 1, sealed: 5000, delivery }, ...(record ? { record } : {}),
+    } });
+    /** The entry's upload, read through as the pipeline reads a record alone: one page, from the record. */
+    const entryOf = async (study: string) => {
+      const kept = await getStore().keptFiles.get(OWNER_ID, study);
+      expect(kept?.source_file_id).toBeTruthy();
+      const deadline = Date.now() + 5000;
+      while (getJobStatus(kept!.source_file_id!)?.status !== 'done' || isReadingUpload(kept!.source_file_id!)) {
+        if (Date.now() > deadline) throw new Error('the entry was not read in time');
+        await new Promise(r => setTimeout(r, 20));
+      }
+      const docs = (await getStore().documents.listFor(OWNER_ID, { limit: 100, offset: 0 })).filter(d => d.source_file_id === kept!.source_file_id);
+      expect(docs).toHaveLength(1);
+      return { file: kept!.source_file_id!, doc: docs[0]! };
+    };
+    const letter = await make('inbox-nine-iiiiiiii/delivery-00000301', 'Plan de tratament cu CBCT');
+    const elsewhere = await make('inbox-nine-iiiiiiii/delivery-00000303', 'Altă vizită');
+    mockRasterizePdf.mockResolvedValueOnce([{ page_number: 1, image_path: '/tmp/scan-entry-1.png' }]);
+    mockParseDocument.mockResolvedValueOnce(pages(1));
+    expect((await offer('study-cbct-0000000301', 'delivery-00000301', { title: 'Tomografie CBCT, dinte 36', date: '2026-11-20', provider: 'Clinica Exemplu Dent', text: 'not for a model' })).statusCode).toBe(200);
+    const entry = await entryOf('study-cbct-0000000301');
+    // What the visit said of it, with no model asked (its free text, which only a model would read, is not kept), and the scan named on its page.
+    expect(entry.doc).toMatchObject({ title: 'Tomografie CBCT, dinte 36', doc_date: '2026-11-20', provider: 'Clinica Exemplu Dent', doc_type: 'imaging' });
+    // It carries its visit's key, as the visit's other files do, so a correction of the visit replaces it too.
+    expect((await getStore().sourceFiles.findFor(OWNER_ID, entry.file))?.delivery_id).toBe('inbox-nine-iiiiiiii/delivery-00000301');
+    expect(mockExtractFields).not.toHaveBeenCalled();
+    expect((await get(entry.doc.id)).scan).toEqual({ id: 'study-cbct-0000000301', name: 'study-cbct-0000000301.dcmpack', type: 'application/vnd.scan-kit.dicom-series', size: 4096, state: 'offered' });
+    expect((await get(letter.doc)).scan).toBeNull();
+    // Offered again (the page reloaded): the same entry.
+    expect((await offer('study-cbct-0000000301', 'delivery-00000301')).statusCode).toBe(200);
+    expect((await entryOf('study-cbct-0000000301')).file).toBe(entry.file);
+    // One visit, one episode: the letter and the scan, and not the other visit's document.
+    await proposeEpisodes(OWNER_ID);
+    const episode = (await getStore().episodes.list(OWNER_ID)).find(e => e.document_ids.includes(entry.doc.id));
+    expect(new Set(episode?.document_ids)).toEqual(new Set([entry.doc.id, letter.doc]));
+    expect(episode?.document_ids).not.toContain(elsewhere.doc);
+    // Removing the scan removes its entry, and deleting an entry removes its scan.
+    expect((await app.inject({ method: 'DELETE', url: '/api/kept-files/study-cbct-0000000301', headers: { cookie } })).statusCode).toBe(200);
+    expect(await getStore().sourceFiles.findFor(OWNER_ID, entry.file)).toBeNull();
+    mockRasterizePdf.mockResolvedValueOnce([{ page_number: 1, image_path: '/tmp/scan-entry-2.png' }]);
+    mockParseDocument.mockResolvedValueOnce(pages(1));
+    expect((await offer('study-cbct-0000000302', 'delivery-00000303')).statusCode).toBe(200);
+    const second = await entryOf('study-cbct-0000000302');
+    // With nothing said of it, it is named by its file, its sender and its day.
+    expect(second.doc).toMatchObject({ title: 'study-cbct-0000000302.dcmpack', doc_date: '2026-11-20', provider: 'Exemplu Dent', doc_type: 'imaging' });
+    // Not while the scan waits for the person: declined on its page, the clinic's app is told; deleted here, it would not be.
+    expect((await app.inject({ method: 'DELETE', url: `/api/source-files/${second.file}`, headers: { cookie } })).json()).toMatchObject({ code: 'kept_file' });
+    expect(await getStore().keptFiles.get(OWNER_ID, 'study-cbct-0000000302')).not.toBeNull();
+    await getStore().keptFiles.accept(OWNER_ID, 'study-cbct-0000000302');
+    await getStore().keptFiles.ready(OWNER_ID, 'study-cbct-0000000302', null);
+    expect((await app.inject({ method: 'DELETE', url: `/api/source-files/${second.file}`, headers: { cookie } })).statusCode).toBe(200);
+    expect(await getStore().keptFiles.get(OWNER_ID, 'study-cbct-0000000302')).toBeNull();
+  });
+
+  it('makes the entry of a scan kept before each had one, in its visit while the visit is still known, and changes nothing else of the file', async () => {
+    const row = (id: string, over: object) => ({ id, name: `${id}.dcmpack`, type: 'application/vnd.scan-kit.dicom-series', size: 4096, pieces: 1, sent_by: 'Exemplu Dent', sent_at: '2026-11-20T09:00:00.000Z', created_at: '2026-11-20T09:05:00.000Z', offer: null, delivery_id: null, ...over });
+    const offered = JSON.stringify({ inbox: 'inbox-ten-jjjjjjjjj', study: 'study-before-00000401', key: 'k'.repeat(43), hash: 'h'.repeat(43), chunks: 1, sealed: 5000, delivery: 'delivery-00000401' });
+    await getStore().keptFiles.add(OWNER_ID, row('study-before-00000401', { state: 'offered', offer: offered }) as never);
+    await getStore().keptFiles.add(OWNER_ID, row('study-before-00000402', { state: 'ready' }) as never);
+    for (const [id, visit] of [['study-before-00000401', 'inbox-ten-jjjjjjjjj/delivery-00000401'], ['study-before-00000402', null]] as const) {
+      mockRasterizePdf.mockResolvedValueOnce([{ page_number: 1, image_path: `/tmp/${id}.png` }]);
+      mockParseDocument.mockResolvedValueOnce([{ page_number: 1, raw_text: 'x', elements: [] }] as never);
+      const before = await getStore().keptFiles.get(OWNER_ID, id);
+const ask = (title: string) => app.inject({ method: 'POST', url: `/api/kept-files/${id}/entry`, headers: { cookie }, payload: { record: { title, date: '2026-11-20' } } });
+      const res = await ask('CBCT exemplu');
+      expect(res.statusCode).toBe(200);
+      const after = await getStore().keptFiles.get(OWNER_ID, id);
+      expect(after?.source_file_id).toBeTruthy();
+      expect({ ...after, source_file_id: null }).toEqual({ ...before, source_file_id: null });
+      expect((await getStore().sourceFiles.findFor(OWNER_ID, after!.source_file_id!))?.delivery_id ?? null).toBe(visit);
+      // Stopped before the file was tied to it, and asked again in other words: the same entry, not a second.
+      await getStore().keptFiles.setSource(OWNER_ID, id, null as never);
+      expect((await ask('Un alt titlu')).json().file.source_file_id).toBe(after!.source_file_id);
+    }
+    // A file these records do not hold is not made one.
+    expect((await app.inject({ method: 'POST', url: '/api/kept-files/study-not-held-0000001/entry', headers: { cookie }, payload: {} })).statusCode).toBe(404);
+    expect(await getStore().keptFiles.get(OWNER_ID, 'study-not-held-0000001')).toBeNull();
   });
 
   it('brings the earlier version back when the correcting visit is deleted, and does not hide it for a correction not read yet', async () => {

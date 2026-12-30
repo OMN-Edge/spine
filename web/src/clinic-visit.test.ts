@@ -48,6 +48,11 @@ describe('a visit taken in', () => {
       id: 'study-0123456789abcdef', size: 9_000_000, sent_by: 'Cabinet Dr. Exemplu via Mesiodens', sent_at: '2026-11-20T10:00:00.000Z',
       offer: { inbox: 'inbox-of-sofia-0001', study: 'study-0123456789abcdef', chunks: 3, sealed: sealedSizeOf(9_000_000), key: 'k'.repeat(43), hash: 'h'.repeat(43) },
     });
+    // What the visit says of it goes with it, for its entry among the documents: its name, the visit's date, the clinic, and the line about its images.
+    const note = { label: 'Images', value: 'Not part of this page.' };
+    const described: Array<Record<string, unknown>> = [];
+    await offerStudies(envelope, 'inbox-of-sofia-0001', 'Cabinet Dr. Exemplu via Mesiodens', async body => { described.push(body); }, 'delivery-0001', note);
+    expect(described[0]!.record).toEqual({ doc_type: 'imaging', title: 'cbct-exemplu.zip', date: '2026-11-20', provider: 'Cabinet Dr. Exemplu via Mesiodens', fields: [note] });
     expect(offered).toHaveLength(2);
     expect(await offerStudies(visit(1), 'inbox-of-sofia-0001', 'x', async () => { throw new Error('nothing to offer'); })).toEqual([]);
   });
