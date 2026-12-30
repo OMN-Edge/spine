@@ -12,7 +12,7 @@ import type { Cell, Change, ChangeLog } from './types.js';
 
 /** The tables that hold the person's records, which are synced. The accounts tables, the search index and the engine's own are not. */
 export const REPLICATED = [
-  'source_files', 'regroup_plans', 'pages', 'documents', 'measurements', 'removed_readings', 'measurement_aliases', 'doctors', 'document_doctors',
+  'source_files', 'regroup_plans', 'pages', 'documents', 'measurements', 'removed_readings', 'measurement_aliases', 'hidden_tests', 'doctors', 'document_doctors',
   'match_decisions', 'extracted_fields', 'tags', 'document_tags', 'share_links', 'share_link_keys', 'vault_files', 'share_access_requests', 'share_link_events', 'share_link_access_log',
   'document_translations', 'term_translations', 'document_embeddings', 'episodes', 'episode_documents', 'document_links', 'chat_conversations', 'chat_messages', 'guide_marks', 'reminders', 'emergency_cards', 'emergency_scans', 'kept_files', 'import_reports', 'export_restores',
 ] as const;

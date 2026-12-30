@@ -362,6 +362,8 @@ export interface MeasurementName {
   latest_flag: MeasurementFlag | null;
   /** How many of its values are numbers, which is what a trend is made of. */
   numeric_count: number;
+  /** The owner hid it from Trends: listed apart there, and left out of a share's. */
+  hidden: boolean;
 }
 
 /** One value of one test, with the document it came from: one point on a chart. */
@@ -425,7 +427,7 @@ export interface MeasurementRepository {
    * test this user has.
    */
   renameTest(userId: string, from: string, to: string): Promise<'ok' | 'merged' | 'same' | 'not_found' | 'invalid'>;
-  /** Removes every value of a test and what remembers its old names. How many values went. */
+  /** Removes every value of a test and what remembers its old names. How many values went. One hidden from Trends stays hidden, for the values a later document brings. */
   removeTest(userId: string, canonical: string): Promise<number>;
   /** The tests joined into this one, each with how many of its values came from it and the name they carry most: what "Separate" offers. */
   joinedInto(userId: string, canonical: string): Promise<Array<{ canonical: string; name: string; count: number }>>;
@@ -433,6 +435,10 @@ export interface MeasurementRepository {
   separate(userId: string, canonical: string, part: string): Promise<number>;
   /** The pairs of tests (canonical names) that have values on one and the same document that is not set aside, each pair once. */
   testsTogether(userId: string): Promise<Array<[string, string]>>;
+  /** Hides a test from Trends, with the values later documents add to it, or shows it again. It holds for the name, whether or not it has a value now. */
+  setHidden(userId: string, canonical: string, hidden: boolean): Promise<void>;
+  /** The tests hidden from Trends. */
+  hiddenTests(userId: string): Promise<Set<string>>;
   /** Every test this user has a value for on a page that is shown, named by the name most of its values carry. */
   names(userId: string): Promise<MeasurementName[]>;
   /** Every value of one test on a page that is shown, oldest first. */

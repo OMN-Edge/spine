@@ -58,6 +58,8 @@ export const SLICE = {
     // Where a joined value came from is the owner's bookkeeping, for taking a join back: a reader sees the test as it is now.
     left: ['confidence', 'merged_from'],
   },
+  // Which of the copy's own tests the owner hid from Trends, so a reader's list leaves them out too. Only a test with a value in the copy, which the reader sees on its document.
+  hidden_tests: { copy: ['user_id', 'canonical'], left: [] },
   // The professional code too: it is printed on the documents that name the doctor.
   doctors: {
     copy: ['id', 'user_id', 'name', 'key', 'specialty', 'clinic', 'created_at', 'license_code'],

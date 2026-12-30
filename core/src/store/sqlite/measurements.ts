@@ -74,7 +74,11 @@ export function measurementRepository(db: Database): MeasurementRepository {
   });
   const repointAliases = db.prepare('UPDATE measurement_aliases SET canonical = ? WHERE user_id = ? AND canonical = ?');
   const rememberAlias = db.prepare('INSERT OR REPLACE INTO measurement_aliases (user_id, alias, canonical) VALUES (?, ?, ?)');
+  const allHidden = db.prepare('SELECT canonical FROM hidden_tests WHERE user_id = ?');
+  const hide = db.prepare('INSERT OR IGNORE INTO hidden_tests (user_id, canonical) VALUES (?, ?)');
+  const unhide = db.prepare('DELETE FROM hidden_tests WHERE user_id = ? AND canonical = ?');
   const merge = db.transaction((uid: string, from: string, into: string) => {
+    unhide.run(uid, from); // the test joined into decides whether the two are hidden
     moveValues.run(into, uid, from);
     repointAliases.run(into, uid, from); // an alias that led to `from` now leads to `into`
     rememberAlias.run(uid, from, into);
@@ -84,6 +88,8 @@ export function measurementRepository(db: Database): MeasurementRepository {
   const dropAliases = db.prepare('DELETE FROM measurement_aliases WHERE user_id = ? AND (canonical = ? OR alias = ?)');
   const rename = db.transaction((uid: string, from: string, to: string, shown: string) => {
     renameValues.run(to, shown, uid, from);
+    // Hidden or not goes with the test, whatever was once hidden under the new name.
+    (unhide.run(uid, from).changes > 0 ? hide : unhide).run(uid, to);
     repointAliases.run(to, uid, from);
     rememberAlias.run(uid, from, to);
   });
@@ -197,11 +203,20 @@ export function measurementRepository(db: Database): MeasurementRepository {
       return (together.all(owner(userId)) as Array<{ a: string; b: string }>).map(r => [r.a, r.b] as [string, string]);
     },
 
+    async setHidden(userId, canonical, hidden) {
+      (hidden ? hide : unhide).run(owner(userId), canonical);
+    },
+
+    async hiddenTests(userId) {
+      return new Set((allHidden.all(owner(userId)) as Array<{ canonical: string }>).map(r => r.canonical));
+    },
+
     async names(userId) {
       // Oldest first, so the last row of a test is its latest value.
       const rows = all.all(owner(userId)) as Array<{
         canonical: string; name: string; unit: string | null; value_text: string; value_num: number | null; taken_on: string | null; flag: MeasurementName['latest_flag'];
       }>;
+      const hidden = new Set((allHidden.all(owner(userId)) as Array<{ canonical: string }>).map(r => r.canonical));
       const byTest = new Map<string, MeasurementName>();
       // A test is named by the name most of its values carry (`testName`), the same on its page and a share's.
       const names = new Map<string, string[]>();
@@ -217,6 +232,7 @@ export function measurementRepository(db: Database): MeasurementRepository {
           latest_taken_on: row.taken_on,
           latest_flag: row.flag,
           numeric_count: (seen?.numeric_count ?? 0) + (row.value_num !== null ? 1 : 0),
+          hidden: hidden.has(row.canonical),
         });
       }
       return [...byTest.values()].sort((a, b) => a.canonical.localeCompare(b.canonical));

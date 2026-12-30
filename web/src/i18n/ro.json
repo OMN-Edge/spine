@@ -3876,5 +3876,15 @@
  "Your key for this clinic will be kept in your Spine account, so any device you sign in on opens the clinic. Anyone who gets into your account could too: keep your password and your second step to yourself.": "Cheia ta pentru această clinică va fi păstrată în contul tău Spine, așa că orice dispozitiv pe care te conectezi deschide clinica. Oricine intră în contul tău ar putea face la fel: păstrează-ți parola și al doilea pas doar pentru tine.",
  "To keep your clinic keys in your Spine account, turn on a second step at sign-in under Account first. Until then {app} keeps them on this device.": "Ca să-ți păstrezi cheile clinicii în contul Spine, activează mai întâi un al doilea pas la conectare, din Cont. Până atunci {app} le păstrează pe acest dispozitiv.",
  "A clinic member’s key changed": "Cheia unui membru al clinicii s-a schimbat",
- "The key {by} uses for {clinic} was changed": "Cheia pe care {by} o folosește pentru {clinic} a fost schimbată"
+ "The key {by} uses for {clinic} was changed": "Cheia pe care {by} o folosește pentru {clinic} a fost schimbată",
+ "Hidden from Trends": "Ascunsă din Evoluții",
+ "Not worth following?": "Nu merită urmărită?",
+ "This test is not on the list of trends, here or on your share links. Its values are still on their documents.": "Analiza nu apare în lista de evoluții, nici aici, nici pe linkurile tale de partajare. Valorile ei rămân pe documentele din care provin.",
+ "Hide it from Trends, here and on your share links, with the values later documents add. They stay on their documents, and you can bring the test back from the end of the list.": "Ascunde-o din Evoluții, aici și pe linkurile tale de partajare, cu tot cu valorile din documentele viitoare. Valorile rămân pe documentele lor, iar analiza o poți readuce de la sfârșitul listei.",
+ "Show in Trends": "Arată în Evoluții",
+ "Hide from Trends": "Ascunde din Evoluții",
+ "Hidden tests ({n})": "Analize ascunse ({n})",
+ "Show {name} in Trends": "Arată {name} în Evoluții",
+ "Every test is hidden.": "Toate analizele sunt ascunse.",
+ "A test you do not want to follow, such as a temperature taken at one visit, can be hidden: open it on the Trends page and choose “Hide from Trends”. Its values stay on their documents, and “Hidden tests” at the end of the list brings it back.": "O analiză pe care nu vrei să o urmărești, cum e temperatura luată la o consultație, poate fi ascunsă: deschide-o în pagina Evoluții și alege „Ascunde din Evoluții”. Valorile rămân pe documentele lor, iar „Analize ascunse”, la sfârșitul listei, o aduce înapoi."
 }

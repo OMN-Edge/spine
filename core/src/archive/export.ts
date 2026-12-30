@@ -231,7 +231,7 @@ export async function exportDocument(userId: string, documentId: string): Promis
     documents: [read],
   };
   const manifest: Manifest = { format: EXPORT_FORMAT, version: EXPORT_VERSION, exported_at: new Date().toISOString(), made_by: buildStamp(), kind: 'document', files: [entry], links: [], episodes: [],
-    people: (read.doctors.length > 0 ? named : []).map(d => ({ name: d.name, specialty: d.specialty, clinic: d.clinic, license_code: d.license_code })), tags: [], test_aliases: [], decisions: [],
+    people: (read.doctors.length > 0 ? named : []).map(d => ({ name: d.name, specialty: d.specialty, clinic: d.clinic, license_code: d.license_code })), tags: [], test_aliases: [], hidden_tests: [], decisions: [],
     term_translations: [], person: null,
   };
   return {
@@ -315,7 +315,7 @@ export async function exportArchive(userId: string): Promise<ExportZip | 'empty'
     return documents.length > 0 ? [{ title: e.title, state: e.state, source: e.source, documents }] : [];
   });
   const manifest: Manifest = { format: EXPORT_FORMAT, version: EXPORT_VERSION, exported_at: new Date().toISOString(), made_by: buildStamp(), kind: 'archive', files: entries, links, episodes,
-    people: directory.people, tags: directory.tags, test_aliases: directory.test_aliases, decisions: directory.decisions,
+    people: directory.people, tags: directory.tags, test_aliases: directory.test_aliases, hidden_tests: directory.hidden_tests, decisions: directory.decisions,
     term_translations: await termTranslationsOf(store, userId),
     // Whose records these are, so a restore into another person's records is asked about first; none where the profile has no name.
     person: personIdentity().name ? { name: personIdentity().name, born: personIdentity().born } : null,

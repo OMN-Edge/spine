@@ -148,6 +148,13 @@ CREATE TABLE IF NOT EXISTS measurement_aliases (
   PRIMARY KEY (user_id, alias)
 );
 
+-- Tests the owner hid from Trends, by the name their values are filed under, so a later document's values are hidden too. The values stay on their documents.
+CREATE TABLE IF NOT EXISTS hidden_tests (
+  user_id TEXT NOT NULL REFERENCES users(id),
+  canonical TEXT NOT NULL,
+  PRIMARY KEY (user_id, canonical)
+);
+
 CREATE TABLE IF NOT EXISTS doctors (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id),

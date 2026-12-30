@@ -3876,5 +3876,15 @@
  "Your key for this clinic will be kept in your Spine account, so any device you sign in on opens the clinic. Anyone who gets into your account could too: keep your password and your second step to yourself.": "Ihr Schlüssel für diese Klinik wird in Ihrem Spine-Konto aufbewahrt, sodass jedes Gerät, auf dem Sie sich anmelden, die Klinik öffnet. Wer in Ihr Konto gelangt, könnte das auch: Behalten Sie Ihr Passwort und Ihren zweiten Schritt für sich.",
  "To keep your clinic keys in your Spine account, turn on a second step at sign-in under Account first. Until then {app} keeps them on this device.": "Um Ihre Klinikschlüssel in Ihrem Spine-Konto aufzubewahren, schalten Sie zuerst unter Konto einen zweiten Schritt bei der Anmeldung ein. Bis dahin bewahrt {app} sie auf diesem Gerät auf.",
  "A clinic member’s key changed": "Der Schlüssel eines Klinikmitglieds hat sich geändert",
- "The key {by} uses for {clinic} was changed": "Der Schlüssel, den {by} für {clinic} verwendet, wurde geändert"
+ "The key {by} uses for {clinic} was changed": "Der Schlüssel, den {by} für {clinic} verwendet, wurde geändert",
+ "Hidden from Trends": "In Verläufe ausgeblendet",
+ "Not worth following?": "Nicht nötig zu verfolgen?",
+ "This test is not on the list of trends, here or on your share links. Its values are still on their documents.": "Diese Untersuchung steht nicht in der Liste der Verläufe, weder hier noch in Ihren Freigabelinks. Ihre Werte bleiben auf ihren Dokumenten.",
+ "Hide it from Trends, here and on your share links, with the values later documents add. They stay on their documents, and you can bring the test back from the end of the list.": "Blenden Sie sie in Verläufe aus, hier und in Ihren Freigabelinks, samt den Werten späterer Dokumente. Die Werte bleiben auf ihren Dokumenten, und am Ende der Liste können Sie die Untersuchung wieder einblenden.",
+ "Show in Trends": "In Verläufe anzeigen",
+ "Hide from Trends": "In Verläufe ausblenden",
+ "Hidden tests ({n})": "Ausgeblendete Untersuchungen ({n})",
+ "Show {name} in Trends": "{name} in Verläufe anzeigen",
+ "Every test is hidden.": "Alle Untersuchungen sind ausgeblendet.",
+ "A test you do not want to follow, such as a temperature taken at one visit, can be hidden: open it on the Trends page and choose “Hide from Trends”. Its values stay on their documents, and “Hidden tests” at the end of the list brings it back.": "Eine Untersuchung, die Sie nicht verfolgen möchten, etwa eine bei einem Besuch gemessene Temperatur, lässt sich ausblenden: Öffnen Sie sie auf der Seite Verläufe und wählen Sie „In Verläufe ausblenden“. Ihre Werte bleiben auf ihren Dokumenten, und „Ausgeblendete Untersuchungen“ am Ende der Liste holt sie zurück."
 }

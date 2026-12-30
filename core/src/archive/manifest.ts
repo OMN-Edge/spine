@@ -213,6 +213,8 @@ export const manifestSchema = z.object({
   tags: z.array(text(LIMITS.tag)).max(10_000).default([]),
   /** Tests that were merged under another name: later documents filed under the old name land under the new one. */
   test_aliases: z.array(z.object({ alias: text(300), canonical: text(300) })).max(100_000).default([]),
+  /** Tests the owner hid from Trends, by the name they are filed under. Absent from exports made before a test could be hidden, and from a single document's. */
+  hidden_tests: z.array(text(300)).max(100_000).default([]),
   decisions: z.array(decision).max(100_000).default([]),
   /** The wording of specialties, tests, tags, titles and the rest in other languages (`term_translations`), by the text they translate. Absent before version 4. */
   term_translations: z.array(z.object({ kind: z.enum(EXPORTED_TERM_KINDS), language: z.enum(SUPPORTED_LANGUAGES), source_text: text(2_000), translated: text(4_000) }).nullable().catch(null)).max(200_000)

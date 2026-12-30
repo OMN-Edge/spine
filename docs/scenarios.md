@@ -454,6 +454,17 @@ One laboratory prints "TSH", another lab "Hormon tireostimulant". The owner open
 
 Status: auto (`test-names`); screens: hand.
 
+### 4.2b A test not worth following
+Consultations note a temperature, read as a test like any other, and its line over time says nothing. The owner opens it and presses "Hide from Trends".
+
+- It leaves the list of trends, and what later documents add to it is hidden too. "Hidden tests" at the end of the list, folded, names those hidden, each with "Show".
+- Its values stay on their documents. A share link's Trends leaves the test out, and the documents it shares still show the value; the assistant still answers when asked about it, and does not suggest it.
+- A renamed test stays hidden, and so does one whose values are deleted in the Library, for what a later document brings. One joined by hand into another is hidden or shown as that one is; one joined by itself after an upload stays hidden.
+- An export of everything carries what is hidden, and a restore hides it again, except a test the person already has on their list.
+- Someone who only reads the records sees what is hidden and cannot change it.
+
+Status: auto (`hidden-tests`, `slice`, `archive`, `trend-list`).
+
 ### 4.3 Something is out of range
 - A value outside its printed range shows as high or low everywhere it appears (the document, the list, the chart).
 - The range used is the one printed for the patient, not the other groups listed beside it.

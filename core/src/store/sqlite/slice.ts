@@ -86,6 +86,8 @@ export function copySlice(source: Database, dest: Database, o: SliceOptions): Sl
     for (const m of results) {
       insert('measurements', cut('measurements', m));
     }
+    const tests = new Set(results.map(m => m.canonical));
+    for (const h of rows('SELECT * FROM hidden_tests WHERE user_id = ?', o.userId)) if (tests.has(h.canonical)) insert('hidden_tests', cut('hidden_tests', h));
 
     // A stamp is read from a document's last page, so it goes only with that page.
     const lastHidden = new Set(rows(`SELECT d.id FROM documents d JOIN pages p ON p.user_id = d.user_id AND p.source_file_id = d.source_file_id AND p.page_number = d.page_end

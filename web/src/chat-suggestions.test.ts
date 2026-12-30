@@ -3,7 +3,7 @@ import type { TrendName } from './api';
 import { suggestionsFor } from './chat-suggestions';
 
 const en = (s: string, v?: Record<string, string | number>) => (v ? s.replace(/\{(\w+)\}/g, (_, k: string) => String(v[k])) : s);
-const test = (name: string, numeric_count: number, over: Partial<TrendName> = {}): TrendName => ({ canonical: name, name, unit: null, count: numeric_count, numeric_count, latest_value_text: '1.0', latest_taken_on: null, latest_flag: null, ...over });
+const test = (name: string, numeric_count: number, over: Partial<TrendName> = {}): TrendName => ({ canonical: name, name, unit: null, count: numeric_count, numeric_count, latest_value_text: '1.0', latest_taken_on: null, latest_flag: null, hidden: false, ...over });
 
 describe('the questions the chat offers', () => {
   it('name the test with the most numbers, from what the person has', () => {

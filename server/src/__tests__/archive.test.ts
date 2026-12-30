@@ -314,6 +314,7 @@ describe.skipIf(!hasPoppler)('import of a Spine export', () => {
     const entry = manifest.files[0].path; const data = await reader.readBuffer(entry, 50_000_000); reader.close();
     manifest.files[0].documents[0].doctors[0].source = 'verified_signature';
     manifest.test_aliases = [{ alias: 'potassium', canonical: 'sodium' }, { alias: 'hemoglobin', canonical: 'sodium' }];
+    manifest.hidden_tests = ['hemoglobin', 'body temperature'];
     const store = getStore();
     const zipped = (kind: 'document' | 'archive', bytes = data) => zipOf([{ name: 'manifest.json', data: Buffer.from(JSON.stringify({ ...manifest, kind })) }, { name: entry, data: bytes }]);
 
@@ -325,10 +326,13 @@ describe.skipIf(!hasPoppler)('import of a Spine export', () => {
     expect((await store.doctors.forDocument(one.id, doc.id)).map(x => !!x.signature_verified)).toEqual([false]);
     expect((await store.doctors.linkInfo(one.id, doc.id)).map(l => l.source)).toEqual(['signature']);
     expect(await store.measurements.aliases(one.id)).toEqual([]); // a single document joins nothing
+    expect([...await store.measurements.hiddenTests(one.id)]).toEqual([]); // and hides nothing
 
     // The archive kind, given to someone who now has hemoglobin: only the join of two tests they do not have is taken.
     await upload(oneCookie, 'b.zip', await zipped('archive'));
     expect(await store.measurements.aliases(one.id)).toEqual([{ alias: 'potassium', canonical: 'sodium' }]);
+    // Nor is a test they have on their list taken off it.
+    expect([...await store.measurements.hiddenTests(one.id)]).toEqual(['body temperature']);
   });
 
   it('carries that a document waits to be read again, and nothing of a page set aside in a document handed over (S-45)', async () => {
@@ -634,7 +638,7 @@ describe.skipIf(!hasPoppler)('what the owner keeps beside the documents', () => 
     const d = await archive(OWNER_ID, ' old');
     const { manifest, reader } = await unzip((await app.inject({ method: 'GET', url: `/api/documents/${d.a}/export`, headers: { cookie } })).rawPayload);
     const old: Record<string, unknown> = { ...manifest, version: 1 };
-    for (const key of ['people', 'tags', 'test_aliases', 'decisions']) delete old[key];
+    for (const key of ['people', 'tags', 'test_aliases', 'hidden_tests', 'decisions']) delete old[key];
     for (const f of old.files as Array<{ documents: Array<Record<string, any>> }>) for (const x of f.documents) {
       for (const key of ['owner_edited', 'removed_fields', 'removed_measurements']) delete x[key];
       for (const doctor of x.doctors) { delete doctor.person; delete doctor.source; delete doctor.printed_code; }
