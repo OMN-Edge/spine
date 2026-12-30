@@ -70,6 +70,8 @@ export const recordsApi = {
     merge: (from: string, into: string) => post<{ ok: boolean; canonical: string }>('/api/measurements/merge', { from, into }),
     /** Takes a join back: the values that came from `part` are their own test again. */
     separate: (name: string, part: string) => post<{ moved: number; canonical: string }>('/api/measurements/separate', { name, part }),
+    /** Kept off the list of trends, with what later documents add to it, or put back. */
+    hide: (name: string, hidden: boolean) => post<{ ok: boolean }>('/api/measurements/hide', { name, hidden }),
     series: (canonical: string) => req<TrendSeries>(path`/api/measurements/series?name=${canonical}`),
     rename: (from: string, to: string) => post<{ result: 'ok' | 'merged'; canonical: string }>('/api/measurements/rename', { from, to }),
     remove: (canonical: string) => del<{ removed: number }>(path`/api/measurements?name=${canonical}`),

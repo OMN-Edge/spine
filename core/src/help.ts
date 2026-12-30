@@ -87,6 +87,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     paragraphs: [
       'When a lab report or a note with vitals is read, each result is kept with its value, its unit and the reference range printed beside it. The document page lists them under Measurements.',
       'The Trends page draws each test over time, from every document that has it. Labs often name the same test differently: open the test on the Trends page and choose the name it should be counted with, and its values move there.',
+      'A test you do not want to follow, such as a temperature taken at one visit, can be hidden: open it on the Trends page and choose “Hide from Trends”. Its values stay on their documents, and “Hidden tests” at the end of the list brings it back.',
       'A value marked “check” is one the AI was not sure of. Correct it on the document page and the trend follows.',
     ],
   },

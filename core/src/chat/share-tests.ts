@@ -8,6 +8,7 @@ import { testName } from '../test-name.js';
  * The trends routes of a share and the shared chat both use this.
  */
 export async function sharedTestNames(owner: string, docs: Document[]): Promise<MeasurementName[]> {
+  const hidden = await getStore().measurements.hiddenTests(owner);
   const byName = new Map<string, MeasurementName>();
   // Each test's names, with the day each was printed: the test is called what the owner's list calls it (`testName`).
   const named = new Map<string, Array<{ name: string; on: string }>>();
@@ -25,6 +26,7 @@ export async function sharedTestNames(owner: string, docs: Document[]): Promise<
         latest_taken_on: newer ? m.taken_on : held.latest_taken_on,
         latest_flag: newer ? m.flag : held.latest_flag,
         numeric_count: (held?.numeric_count ?? 0) + (m.value_num !== null && m.value_num !== undefined ? 1 : 0),
+        hidden: hidden.has(m.canonical),
       });
     }
   }

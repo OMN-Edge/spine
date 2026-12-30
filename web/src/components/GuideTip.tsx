@@ -156,9 +156,9 @@ export function GetStarted() {
  * Which of the demo's records the card's first two lines open: the newest laboratory result, and a value measured three times or more
  * (the one measured most). Null where the records have none, and the line is left out, not promised.
  */
-export function demoTargets(documents: Array<{ id: string; doc_type: string | null; doc_date: string | null }>, names: Array<{ canonical: string; numeric_count: number }>): { document: string | null; value: string | null } {
+export function demoTargets(documents: Array<{ id: string; doc_type: string | null; doc_date: string | null }>, names: Array<{ canonical: string; numeric_count: number; hidden?: boolean }>): { document: string | null; value: string | null } {
   const lab = documents.filter(d => d.doc_type === 'lab_result').sort((a, b) => (b.doc_date ?? '').localeCompare(a.doc_date ?? ''))[0];
-  const value = names.filter(n => n.numeric_count >= 3).sort((a, b) => b.numeric_count - a.numeric_count)[0];
+  const value = names.filter(n => n.numeric_count >= 3 && !n.hidden).sort((a, b) => b.numeric_count - a.numeric_count)[0];
   return { document: lab?.id ?? null, value: value?.canonical ?? null };
 }
 

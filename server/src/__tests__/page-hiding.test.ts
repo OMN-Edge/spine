@@ -286,6 +286,7 @@ describe('a database from before pages could be hidden', () => {
       .replace(/reviewed INTEGER DEFAULT 0,\n {2}language TEXT[^\n]*\n\);/, 'reviewed INTEGER DEFAULT 0\n);')
       .replace(/ {2}source_page INTEGER NOT NULL DEFAULT 0,[^\n]*\n/, '')
       .replace(' AND p.hidden = 0', '')
+      .replace(/-- Tests the owner hid[^\n]*\nCREATE TABLE IF NOT EXISTS hidden_tests[\s\S]*?\n\);\n/, '')
       .replace('AFTER UPDATE OF raw_text, hidden ON pages', 'AFTER UPDATE OF raw_text ON pages');
     expect(old).not.toMatch(/hidden/);
     expect(old).not.toMatch(/include_scans/);

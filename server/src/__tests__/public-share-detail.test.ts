@@ -231,6 +231,16 @@ describe('values over time in a share', () => {
     expect((await get(`/api/share/${shareId}/trends/series?name=tsh`)).json().name).toBe(owner);
   });
 
+  it('leaves out a test the owner hid from Trends, whose value is still on its document', async () => {
+    const doc = await shared();
+    const shareId = await link('document_ids', [doc.id]);
+    await getStore().measurements.setHidden(OWNER_ID, 'glucose', true);
+    try {
+      expect((await get(`/api/share/${shareId}/trends`)).json()).toEqual([]);
+      expect(JSON.stringify((await get(`/api/share/${shareId}/documents/${doc.id}`)).json())).toContain('5.1');
+    } finally { await getStore().measurements.setHidden(OWNER_ID, 'glucose', false); }
+  });
+
   it('answers 404 for a test none of the shared documents has, and 410 for a dead link', async () => {
     const doc = await shared();
     const shareId = await link('document_ids', [doc.id]);

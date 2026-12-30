@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { TrendName } from '../api';
 import { axisFloor } from './TrendChart';
 import { TestList } from './TrendViews';
+import { HiddenTests, HideTest } from '../pages/Trends';
 
 const test = (canonical: string, name: string, count: number): TrendName => ({ canonical, name, unit: 'ng/dL', count, latest_value_text: '1.1', latest_taken_on: '2026-01-01', latest_flag: null, numeric_count: count } as TrendName);
 const rows = (html: string) => [...html.matchAll(/<span class="block text-sm font-medium text-gray-900 truncate">([^<]*)<\/span>/g)].map(m => m[1]);
@@ -25,6 +26,25 @@ describe('the Trends list', () => {
     expect(rows(html)).toEqual(['ALT', 'Free T4', 'FT4 (tiroxină liberă)', 'Glucose']);
     const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
     expect(text).toMatch(/Free T4 .*The same test\? Show as one Different tests FT4/);
+  });
+});
+
+describe('a test hidden from Trends', () => {
+  const page = (el: React.ReactNode) => renderToStaticMarkup(<MemoryRouter>{el}</MemoryRouter>);
+  const hidden = [{ ...test('temperature', 'temperatura', 2), hidden: true }];
+
+  it('is folded at the end of the list with a way back, which someone who only reads does not get', () => {
+    const html = page(<HiddenTests tests={hidden} label={n => n} onShow={() => undefined} />);
+    expect(html).toContain('Hidden tests (1)');
+    expect(html).toContain('href="/trends?name=temperature"');
+    expect(html).toContain('aria-label="Show Temperatura in Trends"');
+    expect(page(<HiddenTests tests={hidden} label={n => n} />)).not.toContain('<button');
+    expect(page(<HiddenTests tests={[]} label={n => n} />)).toBe('');
+  });
+
+  it('is offered on a test’s page, and undone there', () => {
+    expect(page(<HideTest canonical="temperature" hidden={false} onShown={() => undefined} />)).toContain('>Hide from Trends</button>');
+    expect(page(<HideTest canonical="temperature" hidden onShown={() => undefined} />)).toContain('>Show in Trends</button>');
   });
 });
 

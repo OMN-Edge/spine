@@ -100,7 +100,7 @@ export default function ChatPanel() {
   const input = useRef<HTMLTextAreaElement>(null);
   // What the person has, for the questions the chat offers outside a document.
   const [tests, setTests] = useState<TrendName[]>([]);
-  useEffect(() => { if (chat?.open) void api.trends.names().then(setTests).catch(() => undefined); }, [chat?.open]);
+  useEffect(() => { if (chat?.open) void api.trends.names().then(list => setTests(list.filter(n => !n.hidden))).catch(() => undefined); }, [chat?.open]);
   const steppedAside = useSteppedAside();
   useGrowingBox(input, text, view, chat?.open);
 

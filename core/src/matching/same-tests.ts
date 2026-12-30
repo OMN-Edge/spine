@@ -35,6 +35,8 @@ export async function joinSameTests(userId: string): Promise<Array<{ name: strin
       for (const other of rest) {
         if (together.get(target!.canonical)?.has(other.canonical) || different.has(pairKey(target!.canonical, other.canonical))) continue;
         if ((await tx.measurements.mergeTests(userId, other.canonical, target!.canonical)) !== 'ok') continue;
+        // One the owner hid stays hidden: joining it by itself does not bring it back to Trends.
+        if (other.hidden) await tx.measurements.setHidden(userId, target!.canonical, true);
         together.set(target!.canonical, new Set([...(together.get(target!.canonical) ?? []), ...(together.get(other.canonical) ?? [])]));
         joined.push({ name: target!.name, values: other.count });
       }

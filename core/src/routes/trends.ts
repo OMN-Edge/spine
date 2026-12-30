@@ -66,6 +66,17 @@ export async function trendRoutes(app: HttpApp) {
     return reply.send({ result, canonical: testKey(to) });
   });
 
+  // A test kept off the list of trends, with what later documents add to it, or put back. Its values stay on their documents.
+  app.post<{ Body: { name?: unknown; hidden?: unknown } }>('/api/measurements/hide', async (req, reply) => {
+    const canonical = testKey(req.body?.name);
+    const hidden = req.body?.hidden;
+    if (!canonical || typeof hidden !== 'boolean') return reply.status(400).send({ error: 'name and hidden (true or false) are required' });
+    const { measurements } = getStore();
+    if ((await measurements.series(req.userId, canonical)).length === 0) return reply.status(404).send({ error: 'not found' });
+    await measurements.setHidden(req.userId, canonical, hidden);
+    return reply.send({ ok: true });
+  });
+
   // Every value of a test is removed (the documents stay).
   app.delete<{ Querystring: { name?: string } }>('/api/measurements', async (req, reply) => {
     const canonical = testKey(req.query.name);

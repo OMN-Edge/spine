@@ -23,6 +23,7 @@ export const RECORD_TABLES = [
   'extracted_fields',
   'measurements',
   'measurement_aliases',
+  'hidden_tests',
   'document_doctors',
   'document_translations',
   'term_translations',

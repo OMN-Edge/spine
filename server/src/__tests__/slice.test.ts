@@ -36,6 +36,9 @@ describe('the copy a share is made of', () => {
     await store.fields.create(OWNER_ID, { id: uuidv4(), documentId: a.id, pageId: p1, label: 'Finding', value: 'normal', sourceSnippet: 'Hemoglobin 13.5 g/dL for Jane Example', bbox: { x0: 1, y0: 2, x1: 3, y1: 4 }, confidence: 0.9 });
     await store.measurements.create(OWNER_ID, { id: uuidv4(), documentId: a.id, pageId: p1, name: 'Hemoglobin', canonical: 'hemoglobin', valueText: '13.5', valueNum: 13.5, unit: 'g/dL', refLow: 12, refHigh: 16, flag: 'normal', takenOn: '2026-01-15', sourceSnippet: 'Hemoglobin 13.5', bbox: null, confidence: 0.9 });
     await store.measurements.create(OWNER_ID, { id: uuidv4(), documentId: b.id, pageId: b.pageId!, name: 'Glucose', canonical: 'glucose', valueText: '5.1', valueNum: 5.1, unit: 'mmol/L', refLow: null, refHigh: null, flag: null, takenOn: '2026-02-01', sourceSnippet: null, bbox: null, confidence: 0.9 });
+    // Both hidden from Trends: a reader is told of the one in the copy, and not that the other exists.
+    await store.measurements.setHidden(OWNER_ID, 'hemoglobin', true);
+    await store.measurements.setHidden(OWNER_ID, 'glucose', true);
     const doctor = (await store.doctors.upsert(OWNER_ID, { name: 'Dr. Ioana Example', specialty: 'cardiology', licenseCode: 'X12345' }, new Date().toISOString()))!;
     await store.doctors.link(OWNER_ID, a.id, doctor, 'author', 'text', 'X12345');
     await store.doctors.link(OWNER_ID, b.id, doctor, 'author');
@@ -70,6 +73,7 @@ describe('the copy a share is made of', () => {
     const { all } = slice({ includeText: false, includeScans: false });
     expect(all('SELECT id FROM documents').map(r => r.id)).toEqual(shared);
     expect(all('SELECT name FROM measurements').map(r => r.name)).toEqual(['Hemoglobin']);
+    expect(all('SELECT canonical FROM hidden_tests').map(r => r.canonical)).toEqual(['hemoglobin']);
     expect(all('SELECT name FROM tags ORDER BY name').map(r => r.name)).toEqual(['labs', 'private']);
     expect(all('SELECT name, specialty FROM doctors')).toEqual([{ name: 'Ioana Example', specialty: 'cardiology' }]);
     expect(all('SELECT page_number FROM pages ORDER BY page_number').map(r => r.page_number)).toEqual([1, 2]);

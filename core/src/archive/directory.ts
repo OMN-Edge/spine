@@ -5,13 +5,14 @@ import type { Manifest } from './manifest.js';
 
 /**
  * What the owner keeps beside the documents: the doctors' directory (those no document names too, and two people of one
- * name as two), every tag, the tests merged under another name, and the answers to "are these the same?". Ids are made again on
+ * name as two), every tag, the tests merged under another name, those hidden from Trends, and the answers to "are these the same?". Ids are made again on
  * import, so each is carried by something that survives: a doctor by position in `people`, a tag by its name.
  */
 export interface Directory {
   people: Manifest['people'];
   tags: string[];
   test_aliases: Manifest['test_aliases'];
+  hidden_tests: Manifest['hidden_tests'];
   decisions: Manifest['decisions'];
   /** Where each doctor of the directory is in `people`. */
   personOf: Map<string, number>;
@@ -50,6 +51,7 @@ export async function exportDirectory(store: Store, userId: string): Promise<Dir
     people: directory.map(d => ({ name: d.name, specialty: d.specialty, clinic: d.clinic, license_code: d.license_code })),
     tags: tagList.map(t => t.name),
     test_aliases: await store.measurements.aliases(userId),
+    hidden_tests: [...await store.measurements.hiddenTests(userId)].sort(),
     decisions,
     personOf,
   };
@@ -88,6 +90,11 @@ export async function restoreDirectory(userId: string, manifest: Manifest): Prom
       if (held.has(a.alias.trim().toLowerCase()) || held.has(a.canonical.trim().toLowerCase())) continue;
       const canonical = await tx.measurements.resolveCanonical(userId, a.canonical.trim().toLowerCase());
       if (a.alias.trim() && a.alias !== canonical) await tx.measurements.addAlias(userId, a.alias.trim().toLowerCase(), canonical);
+    }
+    // Hidden from Trends as it was there; not a test this person already sees, which a file does not take off their list.
+    for (const name of manifest.kind === 'archive' ? manifest.hidden_tests : []) {
+      const canonical = name.trim().toLowerCase();
+      if (canonical && !held.has(canonical)) await tx.measurements.setHidden(userId, canonical, true);
     }
     const tagIds = new Map((await tx.tags.listFor(userId)).map(t => [t.name, String(t.id)]));
     for (const d of manifest.decisions) {

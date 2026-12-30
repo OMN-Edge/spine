@@ -106,6 +106,8 @@ export interface TrendName {
   latest_flag: Flag | null;
   /** How many of its values are numbers: a trend needs two. */
   numeric_count: number;
+  /** The owner hid it from Trends. */
+  hidden: boolean;
 }
 
 export interface TrendPoint {

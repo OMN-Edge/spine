@@ -3876,5 +3876,15 @@
  "Your key for this clinic will be kept in your Spine account, so any device you sign in on opens the clinic. Anyone who gets into your account could too: keep your password and your second step to yourself.": "Votre clé pour cette clinique sera gardée dans votre compte Spine : tout appareil sur lequel vous vous connectez ouvrira la clinique. Quiconque entrerait dans votre compte le pourrait aussi : gardez votre mot de passe et votre deuxième étape pour vous.",
  "To keep your clinic keys in your Spine account, turn on a second step at sign-in under Account first. Until then {app} keeps them on this device.": "Pour garder vos clés de clinique dans votre compte Spine, activez d’abord une deuxième étape de connexion dans Compte. D’ici là, {app} les garde sur cet appareil.",
  "A clinic member’s key changed": "La clé d’un membre de la clinique a changé",
- "The key {by} uses for {clinic} was changed": "La clé que {by} utilise pour {clinic} a été changée"
+ "The key {by} uses for {clinic} was changed": "La clé que {by} utilise pour {clinic} a été changée",
+ "Hidden from Trends": "Masquée dans Évolutions",
+ "Not worth following?": "Pas utile à suivre ?",
+ "This test is not on the list of trends, here or on your share links. Its values are still on their documents.": "Cette analyse n’apparaît pas dans la liste des évolutions, ni ici ni sur vos liens de partage. Ses valeurs restent sur leurs documents.",
+ "Hide it from Trends, here and on your share links, with the values later documents add. They stay on their documents, and you can bring the test back from the end of the list.": "Masquez-la dans Évolutions, ici et sur vos liens de partage, avec les valeurs des documents à venir. Elles restent sur leurs documents, et vous pouvez réafficher l’analyse depuis la fin de la liste.",
+ "Show in Trends": "Afficher dans Évolutions",
+ "Hide from Trends": "Masquer dans Évolutions",
+ "Hidden tests ({n})": "Analyses masquées ({n})",
+ "Show {name} in Trends": "Afficher {name} dans Évolutions",
+ "Every test is hidden.": "Toutes les analyses sont masquées.",
+ "A test you do not want to follow, such as a temperature taken at one visit, can be hidden: open it on the Trends page and choose “Hide from Trends”. Its values stay on their documents, and “Hidden tests” at the end of the list brings it back.": "Une analyse que vous ne voulez pas suivre, comme une température prise lors d’une visite, peut être masquée : ouvrez-la dans la page Évolutions et choisissez « Masquer dans Évolutions ». Ses valeurs restent sur leurs documents, et « Analyses masquées », à la fin de la liste, la fait revenir."
 }

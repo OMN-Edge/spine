@@ -192,14 +192,14 @@ export async function publicShareRoutes(app: HttpApp) {
 
   // Values over time, for the documents the link shares and no others. The names are worked out from the shared
   // documents' own results: the owner's list (`measurements.names`) counts every document, and its "latest" could be
-  // from one that was not shared.
+  // from one that was not shared. A test the owner hid from Trends is not listed here either; its values are on their documents.
   app.get<{ Params: { link: string } }>(
     '/api/share/:link/trends',
     async (req, reply) => {
       const opened = await openLink(req, reply);
       if (!opened) return;
       const { link, store } = opened;
-      return reply.header('Cache-Control', 'no-store').send(await sharedTestNames(link.userId, await store.documents.listForShare(link)));
+      return reply.header('Cache-Control', 'no-store').send((await sharedTestNames(link.userId, await store.documents.listForShare(link))).filter(n => !n.hidden));
     },
   );
 
