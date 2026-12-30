@@ -17,6 +17,15 @@ describe('the codes page', () => {
     expect(text(html)).toContain('No codes yet.');
   });
 
+  it('says the last day and the number of uses may be left empty, and takes the day in Spine’s box, which a phone keeps inside the form', () => {
+    const html = draw([]);
+    expect(text(html)).toContain('The last day and the number of uses are optional: left empty, the code has no limit.');
+    expect(html).toMatch(/<input[^>]*id="code-until"[^>]*placeholder="no end"/);
+    expect(html).toMatch(/<input[^>]*id="code-max"[^>]*placeholder="no limit"/);
+    // The phone's own date box is wider than its column on an iPhone: it is only laid over the calendar button.
+    expect(html).not.toMatch(/<input[^>]*id="code-until"[^>]*type="date"/);
+  });
+
   it('lists each code with what it is for, how often it was used, until when, and its state, and offers to turn off only one that is on', () => {
     const page = text(draw([
       code(), code({ id: 'p2', code: 'FAMILY6', duration: 'repeating', months: 6, products: ['family'], timesRedeemed: 30, firstTimeOnly: false }),

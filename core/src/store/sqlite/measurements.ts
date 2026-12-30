@@ -38,6 +38,7 @@ export function measurementRepository(db: Database): MeasurementRepository {
       ref_low = ?, ref_high = ?, flag = ?, taken_on = ?, owner_edited = 1
     WHERE id = ? AND document_id = ? AND user_id = ?
   `);
+  const redateAll = db.prepare('UPDATE measurements SET taken_on = ? WHERE document_id = ? AND user_id = ? AND taken_on IS ?');
   const removeOne = db.prepare('DELETE FROM measurements WHERE id = ? AND document_id = ? AND user_id = ?');
   const findOne = db.prepare('SELECT canonical, value_text, taken_on FROM measurements WHERE id = ? AND document_id = ? AND user_id = ?');
   const allAliases = db.prepare('SELECT alias, canonical FROM measurement_aliases WHERE user_id = ? ORDER BY alias');
@@ -128,6 +129,10 @@ export function measurementRepository(db: Database): MeasurementRepository {
         c.name, c.canonical, c.valueText, c.valueNum, c.unit, c.refLow, c.refHigh, c.flag, c.takenOn,
         id, documentId, owner(userId),
       ).changes === 1;
+    },
+
+    async redate(userId, documentId, from, to) {
+      return redateAll.run(to, documentId, owner(userId), from).changes;
     },
 
     async remove(userId, documentId, id) {

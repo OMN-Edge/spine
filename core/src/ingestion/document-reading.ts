@@ -396,8 +396,10 @@ async function overallSummary(documentId: string, summaries: string[], slot: Slo
 /**
  * Everything a reading produced, written into one document: its fields, its measurements, and the
  * doctors it names (added to the directory if new, and linked). Called inside the caller's transaction.
+ *
+ * `ownerDate` is the document's date where the owner set it: a result the reading dated by the document takes that one, not the date they corrected.
  */
-export async function storeReading(tx: Store, userId: string, documentId: string, reading: DocumentReading): Promise<void> {
+export async function storeReading(tx: Store, userId: string, documentId: string, reading: DocumentReading, ownerDate?: string | null): Promise<void> {
   // What the owner added, changed or removed is theirs: a new reading does not overwrite it, repeat it or bring it back.
   const [heldFields, heldMeasurements, removedFields, removedMeasurements] = await Promise.all([
     tx.fields.listForDocument(userId, documentId),
@@ -412,8 +414,10 @@ export async function storeReading(tx: Store, userId: string, documentId: string
     await tx.fields.create(userId, field);
   }
   for (const m of reading.measurements) {
-    if (removedMeasurements.has(measurementKey(m.canonical, m.valueText, m.takenOn)) || measurementSlots.has(measurementSlot(m.canonical, m.takenOn))) continue;
-    await tx.measurements.create(userId, m);
+    const takenOn = ownerDate !== undefined && m.takenOn === reading.extraction.doc_date ? ownerDate : m.takenOn;
+    // A result removed before the date was corrected is remembered under the date it had then.
+    if ([m.takenOn, takenOn].some(on => removedMeasurements.has(measurementKey(m.canonical, m.valueText, on))) || measurementSlots.has(measurementSlot(m.canonical, takenOn))) continue;
+    await tx.measurements.create(userId, { ...m, takenOn });
   }
 
   const now = new Date().toISOString();
@@ -499,7 +503,8 @@ async function applyReading(userId: string, documentId: string, reading: Documen
     await tx.measurements.deleteUnedited(userId, documentId);
     // The doctors likewise: the owner's list stays; otherwise the reading's replace them, but not what a signature stamp gave, which is not in the text.
     if (!edited.has('doctors')) await tx.doctors.unlinkRead(userId, documentId);
-    await storeReading(tx, userId, documentId, edited.has('doctors') ? { ...reading, extraction: { ...extraction, doctors: [] } } : reading);
+    const ownerDate = edited.has('doc_date') ? (await tx.documents.findFor(userId, documentId))?.doc_date : undefined;
+    await storeReading(tx, userId, documentId, edited.has('doctors') ? { ...reading, extraction: { ...extraction, doctors: [] } } : reading, ownerDate);
   });
   scheduleSync(userId); // its meaning may have changed
   scheduleLinking(userId, [documentId]);

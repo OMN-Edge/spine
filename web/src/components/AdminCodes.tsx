@@ -3,6 +3,7 @@ import { api, type AdminCode } from '../api';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { action } from './buttons';
+import { DateInput } from './DateInput';
 
 /**
  * The discount codes of the operator (`server/src/routes/admin-codes.ts`): a code is made here and kept at the payment provider, which applies it to what it charges; the checkout
@@ -83,8 +84,9 @@ export function CodesPanel({ codes, products, failed, canChange = true, onMade, 
             <select id="code-for" value={duration} onChange={e => setDuration(e.target.value as Duration)} className={field}>{(['once', 'repeating', 'forever'] as const).map(d => <option key={d} value={d}>{FOR[d]}</option>)}</select>
           </label>
           {duration === 'repeating' && <label htmlFor="code-months" className="grid gap-1.5 text-sm">{t('Months')}<input id="code-months" value={months} onChange={e => setMonths(e.target.value)} inputMode="numeric" className={`${field} max-w-[7rem] tabular-nums`} /></label>}
-          <label htmlFor="code-until" className="grid gap-1.5 text-sm">{t('Usable until')}<input id="code-until" type="date" value={until} onChange={e => setUntil(e.target.value)} className={field} /></label>
+          <div className="grid gap-1.5 text-sm"><label htmlFor="code-until">{t('Usable until')}</label><DateInput id="code-until" value={until} onChange={setUntil} placeholder={t('no end')} className={field} /></div>
           <label htmlFor="code-max" className="grid gap-1.5 text-sm">{t('At most')}<span className="flex items-center gap-2"><input id="code-max" value={max} onChange={e => setMax(e.target.value)} inputMode="numeric" placeholder={t('no limit')} className={`${field} max-w-[7rem] tabular-nums`} /><span>{t('uses')}</span></span></label>
+          <p className="text-xs text-gray-600 sm:col-span-2">{t('The last day and the number of uses are optional: left empty, the code has no limit.')}</p>
         </div>
         <fieldset className="space-y-1.5 text-sm">
           <legend className="mb-1">{t('For')}</legend>

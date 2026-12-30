@@ -434,9 +434,10 @@ The owner opens **Trends**, picks "Hemoglobin", and sees a chart.
 - A unit written two ways (`mUI/mL`, `mIU/mL`; `µg`, `ug`) counts as one unit.
 - A value known only to the month ("03.2026") is drawn at that month and marked "month only".
 - Lab results are dated by when the sample was collected, not issued.
+- A value with no date of its own has its document's. When the owner corrects the document's date, those values follow, here and on the document, and stay corrected when the document is read again; a value printed with its own date keeps it.
 - Values quoted inside a consultation ("TSH 3.10 on 03.2026") join the same trend, with their own date.
 
-Status: auto (`trends-doctors`, `structured`; `trend-words` for the three lists and the words in the reader's language, `qualitative` for the map behind them); chart look and phone layout: hand.
+Status: auto (`trends-doctors`, `structured`; `owner-edits` for a corrected date; `trend-words` for the three lists and the words in the reader's language, `qualitative` for the map behind them); chart look and phone layout: hand.
 
 ### 4.2 Two labs call a test different things
 One laboratory prints "TSH", another lab "Hormon tireostimulant". The owner opens one and chooses "same test as" the other.

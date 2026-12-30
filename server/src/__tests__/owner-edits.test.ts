@@ -158,6 +158,57 @@ describe('fields and results', () => {
     expect(await resultsOf(d.id)).toEqual(['hemoglobin=13.9', 'iron=44']);
   });
 
+  describe('the date of a result that has none of its own', () => {
+    const datesOf = async (id: string) => Object.fromEntries((await getStore().measurements.listForDocument(OWNER_ID, id)).map(m => [m.canonical, m.taken_on]));
+    const misdated = async () => {
+      const d = await readDoc();
+      reading = { ...reading, doc_date: '2057-04-06', measurements: [result('Hb', 'hemoglobin', '13.5', null), result('Fe', 'iron', '40', null), result('TSH', 'tsh', '2.1', '2025-11-02')] };
+      await rereadDocument(OWNER_ID, d.id);
+      return d;
+    };
+    const idOf = async (id: string, canonical: string) => (await getStore().measurements.listForDocument(OWNER_ID, id)).find(m => m.canonical === canonical)!.id;
+
+    it('follows the document’s date when the owner corrects it, on the trend too, and a result with its own date keeps it', async () => {
+      const d = await misdated();
+      expect(await datesOf(d.id)).toEqual({ hemoglobin: '2057-04-06', iron: '2057-04-06', tsh: '2025-11-02' });
+      expect((await patch(d.id, { doc_date: '2026-04-06' })).statusCode).toBe(200);
+      expect(await datesOf(d.id)).toEqual({ hemoglobin: '2026-04-06', iron: '2026-04-06', tsh: '2025-11-02' });
+      const series = (await app.inject({ url: '/api/measurements/series?name=iron', headers: { cookie } })).json() as { points: Array<{ document_id: string; taken_on: string }> };
+      expect(series.points.filter(p => p.document_id === d.id).map(p => p.taken_on)).toEqual(['2026-04-06']);
+      // The values are still the reading's, not the owner's.
+      expect((await getStore().measurements.editedIds(OWNER_ID, d.id)).size).toBe(0);
+    });
+
+    it('stays corrected when the document is read again with the wrong date, and a removed result stays removed', async () => {
+      const d = await misdated();
+      expect((await patch(d.id, { measurements: { remove: [await idOf(d.id, 'iron')] } })).statusCode).toBe(200);
+      expect((await patch(d.id, { doc_date: '2026-04-06' })).statusCode).toBe(200);
+      await rereadDocument(OWNER_ID, d.id);
+      expect(await datesOf(d.id)).toEqual({ hemoglobin: '2026-04-06', tsh: '2025-11-02' });
+    });
+
+    it('follows for a result changed or added in the same edit, but not for one given another date in it', async () => {
+      const d = await misdated();
+      const row = (name: string, canonical: string, value: string, taken_on: string) => ({ name, canonical, value, unit: 'g/dL', ref_low: null, ref_high: null, taken_on });
+      expect((await patch(d.id, { doc_date: '2026-04-06', measurements: {
+        update: [{ id: await idOf(d.id, 'hemoglobin'), ...row('Hb', 'hemoglobin', '13.9', '2057-04-06') }, { id: await idOf(d.id, 'iron'), ...row('Fe', 'iron', '40', '2026-04-01') }],
+        add: [{ ...row('CRP', 'crp', '3', '2057-04-06'), page_id: d.pageId }],
+      } })).statusCode).toBe(200);
+      expect(await datesOf(d.id)).toEqual({ hemoglobin: '2026-04-06', iron: '2026-04-01', tsh: '2025-11-02', crp: '2026-04-06' });
+    });
+
+    it('is given when a document with no date gets one', async () => {
+      const d = await readDoc();
+      reading = { ...reading, doc_date: null, measurements: [result('Hb', 'hemoglobin', '13.5', null)] };
+      await rereadDocument(OWNER_ID, d.id);
+      // `readDoc` seeds the document with a date; cleared, it is undated as one read with none.
+      await patch(d.id, { doc_date: '' });
+      expect(await datesOf(d.id)).toEqual({ hemoglobin: null });
+      await patch(d.id, { doc_date: '2026-04-06' });
+      expect(await datesOf(d.id)).toEqual({ hemoglobin: '2026-04-06' });
+    });
+  });
+
   it('forgets what was removed when the document goes', async () => {
     const d = await readDoc();
     reading = { ...reading, fields: [field('observatii', 'Repaus')] };

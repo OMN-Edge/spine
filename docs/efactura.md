@@ -66,6 +66,8 @@ Spine is sold to people, not businesses (businesses are dealt with outside the p
 
 "Scutit" and "neimpozabil" are not the same: an exempt supply has its place in Romania, a not-taxable one elsewhere. A company that is not registered for VAT still keeps the sales and purchases journals (art. 321) and an invoice may be in any currency as long as the VAT on it is also given in lei (art. 319 alin. (23)), so an invoice with no VAT needs no amount in lei.
 
+**A buyer in the United Kingdom** is outside the EU (`isEuCountry('GB')` is false, `vat.test.ts`), so today an invoice to a person there is the fourth row: no VAT, "neimpozabil în România conform art. 278 alin. (5) lit. h) din Codul fiscal", and it does not count towards either limit; the UK is not in the OSS, and checkout does not refuse a buyer there. That is Romania's side only. The UK taxes digital services supplied to a consumer where the consumer lives, and a business that is not established in the UK has no registration threshold: it registers for UK VAT and accounts to HMRC from its first sale there ([GOV.UK, "The VAT rules if you supply digital services to private consumers"](https://www.gov.uk/guidance/the-vat-rules-if-you-supply-digital-services-to-private-consumers) and [Notice 741A](https://www.gov.uk/guidance/vat-place-of-supply-of-services-notice-741a), read 2026-12-13). Whether Omni Edge registers there, or does not sell to the UK, is for the accountant to decide; until it is decided Spine treats the UK as any other buyer outside the EU.
+
 **Two limits, and what counts towards each** (checked 2026-12-03):
 
 | Limit | What counts | What does not | Passing it means |

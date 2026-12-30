@@ -2439,6 +2439,7 @@
  "At most": "Cel mult",
  "no limit": "fără limită",
  "uses": "utilizări",
+ "The last day and the number of uses are optional: left empty, the code has no limit.": "Ultima zi și numărul de utilizări sunt opționale: dacă le lași goale, codul nu are limită.",
  "For": "Pentru",
  "None ticked: everything sold.": "Nimic bifat: tot ce se vinde.",
  "Only for an account’s first purchase": "Doar pentru prima cumpărare a unui cont",

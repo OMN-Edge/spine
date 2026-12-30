@@ -2439,6 +2439,7 @@
  "At most": "Au plus",
  "no limit": "sans limite",
  "uses": "utilisations",
+ "The last day and the number of uses are optional: left empty, the code has no limit.": "Le dernier jour et le nombre d’utilisations sont facultatifs : laissés vides, le code n’a pas de limite.",
  "For": "Pour",
  "None ticked: everything sold.": "Rien de coché : tout ce qui est vendu.",
  "Only for an account’s first purchase": "Seulement pour le premier achat d’un compte",
