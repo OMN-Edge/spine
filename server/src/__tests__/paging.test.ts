@@ -3,7 +3,8 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { DEFAULT_PAGE, MAX_PAGE, pagingOf } from '../routes/paging.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
-import { putSubscription, askWithdrawal } from './helpers/plans.js';
+import { putSubscription } from './helpers/plans.js';
+import { standInBilling } from './helpers/billing.js';
 
 /**
  * Every list a route gives has a size (T-31): a page of the newest first, with the total, so no screen grows with the data. Each list is walked here, page by page: every row seen once,
@@ -73,7 +74,7 @@ describe('the pages of a list', () => {
     it('gives the subscriptions a page at a time, with their emails, newest change first', async () => {
       for (let i = 0; i < COUNT; i++) {
         const user = await createTestUser(`subscriber-${String(i).padStart(2, '0')}@spine.test`);
-        await putSubscription(store(), { user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval: null, plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: true, updated_at: new Date(Date.UTC(2026, 1, 1, 0, i)).toISOString() });
+        await putSubscription(store(), { user_id: user.id, provider: 'operator', interval: null, plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: true, updated_at: new Date(Date.UTC(2026, 1, 1, 0, i)).toISOString() });
       }
       const { seen, totals } = await walk('/api/admin/subscriptions', 'subscriptions', r => String(r.email));
       expect(totals).toEqual([COUNT]);
@@ -83,53 +84,13 @@ describe('the pages of a list', () => {
       expect(seen.at(-1)).toBe('subscriber-00@spine.test');
     });
 
-    it('gives the open withdrawal requests a page at a time, with what the operator weighs for each', async () => {
-      for (let i = 0; i < 12; i++) {
-        const user = await createTestUser(`asker-${String(i).padStart(2, '0')}@spine.test`);
-        await askWithdrawal(store(), `w_page_${String(i).padStart(2, '0')}`, user.id, new Date(Date.UTC(2026, 2, 1, 0, i)).toISOString());
-      }
-      const { seen, totals } = await walk('/api/admin/withdrawals', 'requests', r => String(r.id));
-      expect(totals).toEqual([12]);
-      expect(seen).toEqual(Array.from({ length: 12 }, (_, i) => `w_page_${String(11 - i).padStart(2, '0')}`));
-    });
-
-    it('reaches every e-Factura document and every invoice that stopped, the oldest too, which a fixed newest-thirty never did', async () => {
-      for (let i = 0; i < 45; i++) await store().billing.efacturaReserve(`d_page_${String(i).padStart(2, '0')}`, 'invoice', 'PAG', '2026-05-01', new Date(Date.UTC(2026, 4, 1, 0, i)).toISOString(), null);
-      const seen: string[] = [];
-      for (let page = 1; page <= 5; page++) {
-        const found = (await app.inject({ method: 'POST', url: '/api/admin/invoices/find', headers: { cookie }, payload: { page, limit: 10 } })).json() as { total: number; invoices: Array<{ id: string }> };
-        expect(found.total).toBe(45);
-        seen.push(...found.invoices.map(i => i.id));
-      }
-      expect([seen.length, seen[0], seen.at(-1)]).toEqual([45, 'd_page_44', 'd_page_00']);
-      for (let i = 0; i < 12; i++) {
-        const ref = `cs_stopped_${String(i).padStart(2, '0')}`;
-        const at = new Date(Date.UTC(2026, 5, 1, 0, i)).toISOString();
-        await store().billing.queueInvoice(ref, null, at);
-        await store().billing.updateInvoice(ref, { state: i % 2 ? 'failed' : 'check' }, at);
-      }
-      const stopped = [...(await store().billing.invoicesStopped(5, 0)), ...(await store().billing.invoicesStopped(5, 5)), ...(await store().billing.invoicesStopped(5, 10))].map(r => r.ref);
-      expect(stopped).toEqual(Array.from({ length: 12 }, (_, i) => `cs_stopped_${String(11 - i).padStart(2, '0')}`));
-      const body = await get('/api/admin/invoices?page=3&limit=5');
-      expect(body).toMatchObject({ total: 12, page: 3 });
-      expect(body.stopped).toHaveLength(2);
-    });
-
-    it('gives the account’s own invoices a page at a time, newest first, only its own, only the ones that are made', async () => {
+    it('gives the account’s own invoices a page at a time, newest first, as billing pages them', async () => {
       const own = await createTestUser('invoiced@spine.test');
-      const other = await createTestUser('invoiced-other@spine.test');
-      for (let i = 0; i < 12; i++) {
-        const ref = `cs_page_${String(i).padStart(2, '0')}`;
-        const at = new Date(Date.UTC(2026, 3, 1, 0, i)).toISOString();
-        await store().billing.queueInvoice(ref, own.id, at);
-        await store().billing.updateInvoice(ref, { state: 'done', series: 'SPN', number: String(i + 1).padStart(5, '0') }, at);
-      }
-      // Not made yet, and someone else's: neither is listed or counted.
-      await store().billing.queueInvoice('cs_page_pending', own.id, new Date().toISOString());
-      await store().billing.queueInvoice('cs_page_other', other.id, new Date().toISOString());
-      await store().billing.updateInvoice('cs_page_other', { state: 'done', series: 'SPN', number: '00099' }, new Date().toISOString());
       const saved = { ...process.env };
-      Object.assign(process.env, { SPINE_BILLING: 'on', SPINE_PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: ['sk', 'test', 'paging'].join('_'), STRIPE_WEBHOOK_SECRET: 'whsec_paging', SPINE_INVOICING_PROVIDER: 'billyou', SPINE_INVOICING_VAT_PERCENT: '21', BILLYOU_API_KEY: 'k', BILLYOU_SERIES_ID: 's' });
+      const service = standInBilling();
+      service.of(own.id).invoices = Array.from({ length: 12 }, (_, i) => ({
+        ref: `inv_${i}`, number: `SPN-${String(12 - i).padStart(5, '0')}`, at: new Date(Date.UTC(2026, 3, 1, 0, 12 - i)).toISOString(), credit_note: false, what: 'Spine Premium', total_minor: 499, currency: 'EUR', pdf: Buffer.from('%PDF-'),
+      }));
       try {
         const mine = await loginAs(app, 'invoiced@spine.test', TEST_PASSWORD);
         const page = async (n: number) => (await app.inject({ method: 'GET', url: `/api/billing/invoices?page=${n}&limit=5`, headers: { cookie: mine } })).json();

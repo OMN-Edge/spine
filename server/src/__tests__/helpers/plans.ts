@@ -1,27 +1,24 @@
-import { subscriptionView } from 'billing-service/domain/events.js';
-import type { AccountsStore, SubscriptionRecord } from 'spine-core/store/types.js';
+import type { AccountsStore, PlanState } from 'spine-core/store/types.js';
 import { keepPlan, noteWithdrawal } from '../../billing/subscription.js';
 
-/**
- * A subscription set up for a test as billing would leave it: billing's row (which billing's own calls read), and Spine's copy of it told now, as billing's `subscription.changed`
- * would tell it (which Spine's plans, seats and gates read). A test that writes only one of the two sets up a state that cannot happen.
- */
-export async function putSubscription(store: AccountsStore, record: SubscriptionRecord): Promise<void> {
-  await store.billing.put(record);
-  const stored = (await store.billing.get(record.user_id)) ?? record;
-  await keepPlan(store, record.user_id, subscriptionView(stored), new Date().toISOString());
+/** A plan as a test sets it up: `provider: 'operator'` is one the operator gave, any other name the biller of a paid one. */
+export interface TestPlan {
+  user_id: string; provider?: string | null; plan: string; interval: 'month' | 'year' | null; status: string; founding?: boolean; current_period_end: string | null; cancel_scheduled?: boolean;
+  started_at?: string | null; updated_at?: string; kind?: PlanState['kind']; biller?: string | null; awaiting?: boolean;
 }
 
-/** A request to withdraw set up as Spine's route leaves it: billing's request, and Spine's note of it. */
-export async function askWithdrawal(store: AccountsStore, id: string, userId: string, at: string, subscriptionId?: string | null): Promise<boolean> {
-  const asked = await store.billing.requestWithdrawal(id, userId, at, subscriptionId);
-  if (asked) await noteWithdrawal(store, userId, at);
-  return asked;
+let last = 0;
+/** A subscription as billing's `subscription.changed` would leave it: Spine's copy, told now (each word later than the one before it, or it would not replace it). */
+export async function putSubscription(store: AccountsStore, plan: TestPlan): Promise<void> {
+  last = Math.max(last + 1, Date.now());
+  const granted = plan.kind ? plan.kind === 'granted' : plan.provider === 'operator';
+  await keepPlan(store, plan.user_id, {
+    plan: plan.founding ? 'founding' : plan.plan, status: plan.status as PlanState['status'], interval: plan.interval, current_period_end: plan.current_period_end, cancel_scheduled: plan.cancel_scheduled ?? false,
+    started_at: plan.started_at ?? plan.updated_at ?? new Date(last).toISOString(), granted, biller: granted ? null : plan.biller ?? plan.provider ?? 'standin', awaiting: plan.awaiting ?? false, updated_at: new Date(last).toISOString(),
+  });
 }
 
-/** A request decided as billing decides it: its row, and Spine told (`withdrawal.decided` clears Spine's note). */
-export async function decideWithdrawal(store: AccountsStore, id: string, decision: { state: 'refunded' | 'declined'; refundedMinor: number | null; note: string | null }, at: string): Promise<void> {
-  await store.billing.decideWithdrawal(id, decision, at);
-  const request = await store.billing.withdrawal(id);
-  if (request) await noteWithdrawal(store, request.user_id, null);
-}
+/** A request to withdraw, noted as Spine's route notes it once billing has taken it. */
+export const askWithdrawal = (store: AccountsStore, userId: string, at: string): Promise<void> => noteWithdrawal(store, userId, at);
+/** The request decided: what billing's `withdrawal.decided` does to Spine's note. */
+export const decideWithdrawal = (store: AccountsStore, userId: string): Promise<void> => noteWithdrawal(store, userId, null);

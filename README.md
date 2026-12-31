@@ -169,7 +169,6 @@ A share link is a sealed copy of the chosen documents. Its key is the part of th
 **Charge for it**
 
 - [docs/billing.md](docs/billing.md): plans and payment
-- [docs/efactura.md](docs/efactura.md): invoices sent to ANAF, the Romanian tax authority
 
 **Change it**
 

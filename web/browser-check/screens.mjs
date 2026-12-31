@@ -2,10 +2,9 @@
 // accounts a review needs (an administrator with a granted Family plan and the sample records, a new account on the trial, one waiting for approval),
 // and captures the public pages, the demo, the first sign-in, the signed-in screens, a share link opened as its recipient and /admin, at desktop
 // (1440) and phone (390@2x) widths, in English and Romanian (the share link in German too).
-// `npm run screens -- <outdir>` in web/ (needs `npm run build`, Google Chrome, and a Stripe test key in .env: billing runs as the branch does,
-// Stripe in test mode with Spine's own e-Factura invoicing on ANAF's test platform; the key is refused unless it is a test one). The default
-// <outdir> is .workspace/ux/<today>/shots, which git does not track. SECTIONS=pub,demo,onb,acc runs only some; THEME=light or dark sets the theme; INVOICING=billyou runs the operator's pages in Billyou mode; CHROME and CHROME_FLAGS as for check:app.
-// What is on sale is the catalog's, which this run starts with empty (the pricing screens show no amounts). No record here is a real person's.
+// `npm run screens -- <outdir>` in web/ (needs `npm run build` and Google Chrome; plans are on, against the stand-in billing service of `billing.mjs`). The default
+// <outdir> is .workspace/ux/<today>/shots, which git does not track. SECTIONS=pub,demo,onb,acc runs only some; THEME=light or dark sets the theme; CHROME and CHROME_FLAGS as for check:app.
+// The prices are the stand-in's own. No record here is a real person's.
 import { spawn, execFileSync } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -13,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { answerWhenServerGone } from './proxy-error.mjs';
+import { startBilling } from './billing.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const out = path.resolve(process.argv[2] ?? path.join(root, '.workspace', 'ux', new Date().toISOString().slice(0, 10), 'shots'));
@@ -33,45 +33,33 @@ const relayProcess = spawn(path.join(root, 'node_modules/.bin/tsx'), ['src/testi
 const relayUrl = `http://127.0.0.1:${relayPort}`;
 for (let w = 0; ; w += 250) { if (w > 30000) throw new Error('relay did not start'); try { await fetch(relayUrl + '/healthz'); break; } catch { await new Promise(r => setTimeout(r, 250)); } }
 
+const billing = await startBilling({ origin: `http://localhost:${front}`, eventsTo: `http://127.0.0.1:${port}` });
 const anchors = fs.mkdtempSync(path.join(os.tmpdir(), 'spine-ux-anchors-'));
 fs.copyFileSync(path.join(root, 'core/src/__tests__/fixtures/chain-root.der'), path.join(anchors, 'root.der'));
 const env = {
   SPINE_TRUST_ANCHORS_DIR: anchors, PATH: process.env.PATH, HOME: process.env.HOME, DATA_DIR: data, SESSION_SECRET: 'ux-review-secret-ux-review-secret-1234', PORT: String(port), SPINE_PARSER: 'hybrid', SPINE_MULTIMODAL_ENABLED: 'true', SPINE_OCR: 'off',
   SPINE_EMBEDDINGS: 'vertex', SPINE_EMBEDDING_ENDPOINT: 'aiplatform.eu.example', SPINE_EMBEDDING_REGION: 'eu', SPINE_EMBEDDING_PROJECT: 'proj-1', SPINE_LLM_PROVIDER: 'vertex', SPINE_LLM_ENDPOINT: 'aiplatform.eu.example', SPINE_LLM_REGION: 'eu', SPINE_LLM_PROJECT: 'proj-1', SPINE_LLM_MODEL: 'gemini-test',
   SPINE_RELAY_URL: relayUrl, SPINE_RELAY_SECRET: RELAY_SECRET, SPINE_DOMAIN: `localhost:${front}`, SPINE_DEMO_UPLOADS: 'on',
-  // Billing as the branch runs it: Stripe (test mode) through spine-billing, invoices by Spine's own e-Factura module on ANAF's test platform.
-  // The ANAF application is invented (the seller is saved by seed-lists.mjs); nothing is signed in to ANAF and nothing is bought.
-  SPINE_BILLING: 'on', SPINE_PAYMENT_PROVIDER: 'stripe', STRIPE_WEBHOOK_SECRET: ['whsec', 'ux', 'review'].join('_'),
-  SPINE_INVOICING_PROVIDER: 'spine', SPINE_EFACTURA: 'on', SPINE_EFACTURA_MODE: 'test', ANAF_CLIENT_ID: 'ux-review-client', ANAF_CLIENT_SECRET: ['ux', 'review', 'anaf'].join('-'),
-  SPINE_EFACTURA_REDIRECT_URI: 'https://spine.example/api/admin/efactura/callback', SPINE_EFACTURA_KEY: Buffer.alloc(32, 7).toString('base64'), SPINE_INVOICING_SERIES: 'TST',
+  ...billing.env,
   SPINE_OPERATOR_CONTACT: 'contact@example.com',
   SPINE_REGISTRATION: 'approval', SPINE_ADMIN_EMAILS: 'owner@example.com',
 };
-{
-  const dotenv = Object.fromEntries(fs.readFileSync(path.join(root, '.env'), 'utf8').split('\n').map(l => l.match(/^([A-Z0-9_]+)=(.*)$/)).filter(Boolean).map(m => [m[1], m[2].replace(/^"(.*)"$/, '$1')]));
-  // The Stripe sandbox key only (rk_test_/sk_test_): never a live one.
-  if (/^(rk|sk)_test_/.test(dotenv.STRIPE_SECRET_KEY ?? '')) env.STRIPE_SECRET_KEY = dotenv.STRIPE_SECRET_KEY; else throw new Error('no Stripe test key in .env');
-  }
-// INVOICING=billyou shows the operator's pages with a service issuing the invoices instead of Spine's own numbering. Nothing calls the service (the pages only list what was made), so the key and the series are invented.
-if (process.env.INVOICING === 'billyou') {
-  for (const k of ['SPINE_EFACTURA_MODE', 'ANAF_CLIENT_ID', 'ANAF_CLIENT_SECRET', 'SPINE_EFACTURA_REDIRECT_URI', 'SPINE_EFACTURA_KEY', 'SPINE_INVOICING_SERIES']) delete env[k];
-  Object.assign(env, { SPINE_INVOICING_PROVIDER: 'billyou', BILLYOU_API_KEY: ['bk', 'ux', 'review'].join('_'), BILLYOU_SERIES_ID: '1', SPINE_EFACTURA: 'on', SPINE_INVOICING_MAIL: 'off' });
-}
 const cli = (...args) => execFileSync('node', ['dist/cli.js', ...args], { cwd: path.join(root, 'server'), env, encoding: 'utf8' });
 const password = cli('create-user', 'owner@example.com').match(/password \(shown once\): (\S+)/)[1];
 try { cli('grant-plan', 'owner@example.com', '--plan=family', '--days=30'); } catch (e) { log('grant-plan failed', e.message); }
-// Sixty invoices and sixty subscriptions, so the paged lists (25 to a page) show their pager.
-execFileSync('node', ['browser-check/seed-lists.mjs', 'owner@example.com'], { cwd: path.join(root, 'web'), env, encoding: 'utf8' });
+// Sixty accounts with a plan, so the operator's list (25 to a page) shows its pager.
+const ownerId = execFileSync('node', ['browser-check/seed-lists.mjs', 'owner@example.com'], { cwd: path.join(root, 'web'), env, encoding: 'utf8' }).trim().split(' ').pop();
+await billing.order({ do: 'invoices', ref: ownerId, count: 60 });
 const fresh = cli('create-user', 'fresh@example.com').match(/password \(shown once\): (\S+)/)[1];
 
-const CSP = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', relayUrl);
+const CSP = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', relayUrl).replace('{$SPINE_BILLING_URL:}', '');
 http.createServer((req, res) => {
   const up = http.request({ host: '127.0.0.1', port, path: req.url, method: req.method, headers: req.headers }, r => { res.writeHead(r.statusCode, { ...r.headers, 'content-security-policy': CSP }); r.pipe(res); });
   answerWhenServerGone(up, res);
   req.pipe(up);
 }).listen(front);
 const server = spawn('node', ['dist/index.js'], { cwd: path.join(root, 'server'), env, stdio: ['ignore', fs.openSync(path.join(out, 'server.log'), 'w'), fs.openSync(path.join(out, 'server.log'), 'a')] });
-// The server looks at the seeded subscriptions whose period has ended before it listens (some thirty calls to the provider): wait for it to answer, not for a fixed time.
+// Wait for it to answer, not for a fixed time.
 for (let w = 0; ; w += 250) { if (w > 90000) throw new Error('the server did not start'); try { await fetch(`http://127.0.0.1:${port}/api/config`); break; } catch { await new Promise(r => setTimeout(r, 250)); } }
 const base = `http://localhost:${front}`;
 
@@ -185,11 +173,9 @@ try {
   const h = p ? helpers(p) : null;
   /** /admin at desktop and phone width; with ADMIN_ONLY=1 the only shots after the owner's sign-in. */
   const adminShots = async () => {
-    for (const r of ['/admin', '/admin/subscriptions', '/admin/products', '/admin/invoices', '/admin/accounts', '/admin/ai', '/admin/settings']) { await h.go(r); await wait(2500); await h.shot(`adm-d-${r === '/admin' ? 'overview' : r.slice(7)}`); }
+    for (const r of ['/admin', '/admin/billing/subscriptions', '/admin/support/accounts', '/admin/marketing/numbers', '/admin/service/setup', '/admin/service/ai', '/admin/service/people']) { await h.go(r); await wait(2500); await h.shot(`adm-d-${r === '/admin' ? 'overview' : r.slice(7).replace('/', '-')}`); }
     // VAT answered Yes: the day invoices carry VAT from, the One Stop Shop box and Romania's rate appear.
-    await h.go('/admin/invoices'); await wait(2000);
-    await p.evaluate(() => [...document.querySelectorAll('input[name=vat-registered]')].at(-1)?.click()); await wait(800); await h.shot('adm-d-invoices-vat');
-    await p.setViewport(PHONE); for (const r of ['/admin', '/admin/accounts']) { await h.go(r); await wait(2000); await h.shot(`adm-m-${r === '/admin' ? 'overview' : r.slice(7)}`); } await p.setViewport(DESKTOP);
+    await p.setViewport(PHONE); for (const r of ['/admin', '/admin/billing/subscriptions']) { await h.go(r); await wait(2000); await h.shot(`adm-m-${r === '/admin' ? 'overview' : r.slice(7).replace('/', '-')}`); } await p.setViewport(DESKTOP);
   };
   if (SECTIONS.has('acc')) for (const [tag, vp, lang] of [['d', DESKTOP, 'en'], ['m', PHONE, 'en'], ['ro', DESKTOP, 'ro']]) {
     if (tag === 'd') {

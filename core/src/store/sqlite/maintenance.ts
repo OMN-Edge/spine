@@ -1,7 +1,7 @@
 import type { Database } from './driver.js';
 import type { MaintenanceRepository } from '../types.js';
 import { NOT_SET_ASIDE, UPLOAD_CONFIRMED } from './visibility.js';
-import { marks } from './sql.js';
+import { countOf, marks } from './sql.js';
 
 /**
  * Boot-time operations across all rows, run by the process itself. No acting
@@ -19,6 +19,21 @@ export function maintenanceRepository(db: Database): MaintenanceRepository {
      */
     async snapshotTo(destination) {
       db.exec(`VACUUM INTO '${destination.replace(/'/g, "''")}'`);
+    },
+
+    async oldBilling() {
+      const there = (table: string) => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !== undefined;
+      // Made by that billing and by nothing since; `subscriptions` is still made in every database.
+      const [invoices, withdrawals] = [there('invoice_queue'), there('withdrawal_requests')];
+      if (!invoices && !withdrawals) return null;
+      const count = (held: boolean, query: string) => (held ? countOf(db.prepare(query)) : 0);
+      return {
+        subscriptions: count(true, "SELECT COUNT(*) AS n FROM subscriptions WHERE provider <> 'operator' AND status <> 'canceled'"),
+        invoices: count(invoices, "SELECT COUNT(*) AS n FROM invoice_queue WHERE state <> 'done'"),
+        withdrawals: count(withdrawals, "SELECT COUNT(*) AS n FROM withdrawal_requests WHERE state = 'requested'"),
+        // A place stayed taken when its account was deleted: each was counted by the day too, with no account in it.
+        founding: Math.max(count(true, 'SELECT COUNT(*) AS n FROM subscriptions WHERE founding = 1'), count(true, "SELECT COALESCE(SUM(n), 0) AS n FROM metrics WHERE name = 'founding_taken'")),
+      };
     },
 
     async claimDueReminders(today, at) {

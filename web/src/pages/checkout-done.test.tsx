@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import type { BillingView } from '../api';
 import { AuthContext } from '../auth';
+import type { Bought } from './CheckoutDone';
 import type { InvoiceRow } from '../components/InvoiceList';
 
 /**
@@ -21,16 +22,16 @@ Object.assign(globalThis, {
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ');
 
 const premium = (extra: Partial<BillingView> = {}): BillingView => ({
-  enabled: true, plan: 'premium', billing_details: true,
-  subscription: { status: 'active', interval: 'year', founding: true, ends_at: null, renews_at: '2027-11-28T10:00:00.000Z', renews_minor: 3900, currency: 'EUR', provider: 'stripe' },
+  enabled: true, plan: 'premium',
+  subscription: { status: 'active', interval: 'year', founding: true, ends_at: null, renews_at: '2027-11-28T10:00:00.000Z', renews_minor: 3900, currency: 'EUR', provider: 'payments' },
   ...extra,
 });
-const INVOICE: InvoiceRow = { ref: 'cs_test_1', number: 'TST-00004', at: '2026-11-28T10:00:00.000Z', credit_note: false, what: 'Spine Premium', total_minor: 3120, currency: 'EUR' };
+const INVOICE: InvoiceRow = { ref: 'inv_1', number: 'TST-00004', at: '2026-11-28T10:00:00.000Z', credit_note: false, what: 'Spine Premium', total_minor: 3120, currency: 'EUR' };
 
 describe('the page after paying', () => {
-  const draw = async (props: { bought?: 'plan' | 'page_topup'; billing: BillingView | null; invoice?: InvoiceRow | null; late?: boolean; locked?: boolean; contact?: string | null }) => {
+  const draw = async (props: { bought?: Bought; billing: BillingView | null; invoice?: InvoiceRow | null; invoiceWaited?: boolean; late?: boolean; locked?: boolean; contact?: string | null }) => {
     const { DoneView } = await import('./CheckoutDone');
-    return renderToStaticMarkup(<MemoryRouter><DoneView bought={props.bought ?? 'plan'} billing={props.billing} invoice={props.invoice ?? null} late={props.late ?? false} locked={props.locked ?? true} contact={props.contact ?? null} /></MemoryRouter>);
+    return renderToStaticMarkup(<MemoryRouter><DoneView bought={props.bought ?? 'premium'} billing={props.billing} invoice={props.invoice ?? null} invoiceWaited={props.invoiceWaited ?? !props.invoice} late={props.late ?? false} locked={props.locked ?? true} contact={props.contact ?? null} /></MemoryRouter>);
   };
 
   it('says the plan is active, what was paid today, where the invoice is and what the renewal will be, with one way on', async () => {
@@ -58,8 +59,8 @@ describe('the page after paying', () => {
     expect(page).toContain('Your payment arrived.');
     expect(page).toContain('Your invoice is being made.');
     expect(page).not.toContain('You paid');
-    // An instance that issues no invoices promises none.
-    expect(text(await draw({ billing: premium({ billing_details: false }) }))).not.toMatch(/invoice/i);
+    // One that does not come (a purchase a code made free has none) is no longer spoken of.
+    expect(text(await draw({ billing: premium(), invoiceWaited: false }))).not.toMatch(/invoice/i);
   });
 
   it('adds the yearly plan’s pages for an archive while they are left', async () => {
@@ -72,7 +73,7 @@ describe('the page after paying', () => {
     const html = await draw({ billing: { enabled: true, plan: 'trial', subscription: null } });
     expect(html).toMatch(/<h1[^>]*>Confirming your payment…<\/h1>/);
     const page = text(html);
-    expect(page).toContain('Waiting for Stripe’s confirmation');
+    expect(page).toContain('Waiting for the payment to be confirmed');
     expect(page).not.toContain('is active');
     expect(page).not.toContain('You paid');
   });
@@ -82,14 +83,14 @@ describe('the page after paying', () => {
     const html = await draw({ billing: waiting, late: true, contact: 'help@spine.example' });
     expect(text(html)).toContain('The payment is not confirmed yet.');
     expect(html).toContain('<a href="mailto:help@spine.example"');
-    // The same page, once the provider's word is in: what it says is the plan, whatever was said before.
+    // The same page, once the billing service's word is in: what it says is the plan, whatever was said before.
     const after = text(await draw({ billing: premium(), invoice: INVOICE, late: true }));
     expect(after).toContain('Premium is active.');
     expect(after).not.toContain('not confirmed yet');
   });
 
   it('says a top-up’s pages were added, its sum and its invoice, and no renewal', async () => {
-    const page = text(await draw({ bought: 'page_topup', billing: premium({ addons: { page_topup: { buyable: true, pages_left: 100 } } }), invoice: { ...INVOICE, number: 'TST-00005', what: 'Spine 100 pages', total_minor: 500 } }));
+    const page = text(await draw({ bought: 'page_topup', billing: premium({ addons: { page_topup: { buyable: true, pages_left: 100, arrived: true } } }), invoice: { ...INVOICE, number: 'TST-00005', what: 'Spine 100 pages', total_minor: 500 } }));
     expect(page).toContain('100 pages added.');
     expect(page).toContain('You paid €5 today.');
     expect(page).not.toContain('Renews on');
@@ -98,16 +99,16 @@ describe('the page after paying', () => {
 
   it('names no renewal until the server has the day from the provider, and goes on asking for it only then', async () => {
     const { renewalAwaited } = await import('./CheckoutDone');
-    const unsaid = premium({ subscription: { status: 'active', interval: 'month', founding: false, ends_at: null, renews_at: null, renews_minor: 499, currency: 'EUR', provider: 'stripe' } });
+    const unsaid = premium({ subscription: { status: 'active', interval: 'month', founding: false, ends_at: null, renews_at: null, renews_minor: 499, currency: 'EUR', provider: 'payments' } });
     const page = text(await draw({ billing: unsaid, invoice: INVOICE }));
     expect(page).toContain('Premium is active.');
     expect(page).not.toContain('Renews on');
-    expect(renewalAwaited('plan', unsaid)).toBe(true);
+    expect(renewalAwaited('premium', unsaid)).toBe(true);
     // Known, ending, not a plan, or not here yet: there is nothing to ask again for.
-    expect(renewalAwaited('plan', premium())).toBe(false);
-    expect(renewalAwaited('plan', premium({ subscription: { ...unsaid.subscription!, ends_at: '2026-12-30T00:00:00.000Z' } }))).toBe(false);
+    expect(renewalAwaited('premium', premium())).toBe(false);
+    expect(renewalAwaited('premium', premium({ subscription: { ...unsaid.subscription!, ends_at: '2026-12-30T00:00:00.000Z' } }))).toBe(false);
     expect(renewalAwaited('page_topup', unsaid)).toBe(false);
-    expect(renewalAwaited('plan', { enabled: true, plan: 'trial' })).toBe(false);
+    expect(renewalAwaited('premium', { enabled: true, plan: 'trial' })).toBe(false);
   });
 
   it('is drawn while the records are locked, and asks the core nothing', async () => {
@@ -115,7 +116,7 @@ describe('the page after paying', () => {
     shown.core.length = 0;
     const { default: CheckoutDone } = await import('./CheckoutDone');
     const auth = { authenticated: true, demo: false, deviceState: 'locked' } as never;
-    const page = text(renderToStaticMarkup(<AuthContext.Provider value={auth}><MemoryRouter initialEntries={['/checkout/done?bought=plan&ref=cs_test_1']}><CheckoutDone /></MemoryRouter></AuthContext.Provider>));
+    const page = text(renderToStaticMarkup(<AuthContext.Provider value={auth}><MemoryRouter initialEntries={['/checkout/done?onorat=done&bought=premium']}><CheckoutDone /></MemoryRouter></AuthContext.Provider>));
     expect(page).toContain('Premium is active.');
     expect(page).not.toContain('Password');
     expect(shown.core).toEqual([]);

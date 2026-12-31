@@ -21,7 +21,7 @@ describe('the mail about a plan’s end', () => {
   const to = (email: string) => sent.filter(m => m.to === email);
   const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
   const subscription = (userId: string, endsIn: number, cancel: boolean) => putSubscription(store(), {
-    user_id: userId, provider: 'stripe', customer_id: `cus_${userId}`, subscription_id: `sub_${userId}`, interval: 'month', plan: 'essential', status: 'active',
+    user_id: userId, provider: 'stripe', interval: 'month', plan: 'essential', status: 'active',
     founding: false, current_period_end: new Date(Date.now() + endsIn).toISOString(), cancel_scheduled: cancel, updated_at: new Date().toISOString(),
   });
 

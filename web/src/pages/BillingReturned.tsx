@@ -8,7 +8,7 @@ import { useI18n } from '../i18n';
 const ANSWER_MS = 600;
 
 /**
- * Where the payment provider's own pages (the card, the invoices, cancelling) send the person back: they were opened in a tab of their own, so this page tells the tab
+ * Where the payment provider's page for the card sends the person back (by way of `/checkout/done`): it was opened in a tab of its own, so this page tells the tab
  * Spine is open in (which reads the plan again) and closes itself. A browser that does not let it close shows where Spine is; where no Spine tab answers (the provider's
  * page opened in this one), it goes on to the account page. It shows nothing of the account and asks for nothing, so it is drawn before any password.
  */

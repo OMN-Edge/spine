@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { runCli, type CliIo } from '../cli.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
+import { standInBilling } from './helpers/billing.js';
 import { putSubscription } from './helpers/plans.js';
 
 const day = () => new Date().toISOString().slice(0, 10);
@@ -81,23 +82,28 @@ describe('where sign-ups come from', () => {
 });
 
 describe('a plan the operator grants', () => {
+  const saved = { ...process.env };
+  beforeEach(() => { standInBilling(); });
+  afterEach(() => { process.env = { ...saved }; });
+
   it('is given for a time, shown as granted, and ended', async () => {
     const user = await createTestUser('guest@spine.test');
     const given = await cli('grant-plan', 'guest@spine.test', '--days=30');
     expect(given.code).toBe(0);
-    const row = (await getAccountsStore().billing.get(user.id))!;
-    expect(row).toMatchObject({ provider: 'operator', status: 'active', cancel_scheduled: true });
+    const row = (await getAccountsStore().plans.get(user.id))!;
+    expect(row).toMatchObject({ kind: 'granted', status: 'active', cancel_scheduled: true });
     expect(Date.parse(row.current_period_end!) - Date.now()).toBeGreaterThan(29 * 86_400_000);
     expect((await cli('revoke-plan', 'guest@spine.test')).code).toBe(0);
-    expect((await getAccountsStore().billing.get(user.id))?.status).toBe('canceled');
+    expect((await getAccountsStore().plans.get(user.id))?.status).toBe('canceled');
     expect((await cli('revoke-plan', 'guest@spine.test')).code).toBe(1);
   });
 
   it('is refused for a nonsense length, an unknown address, and an account that pays', async () => {
+    const service = standInBilling();
     const user = await createTestUser('payer2@spine.test');
     expect((await cli('grant-plan', 'payer2@spine.test', '--days=0')).code).toBe(2);
     expect((await cli('grant-plan', 'nobody@spine.test')).code).toBe(1);
-    await putSubscription(getAccountsStore(), { user_id: user.id, provider: 'stripe', customer_id: 'ctm', subscription_id: 'sub_p2', interval: 'year', plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: new Date().toISOString() });
+    service.hold(user.id);
     expect((await cli('grant-plan', 'payer2@spine.test')).code).toBe(1);
   });
 });
@@ -107,18 +113,18 @@ describe('leaving with a subscription', () => {
     const app = await buildTestApp();
     const user = await createTestUser('leaving@spine.test');
     const cookie = await loginAs(app, user.email, user.password);
-    await putSubscription(getAccountsStore(), { user_id: user.id, provider: 'stripe', customer_id: 'ctm_l', subscription_id: 'sub_l', interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(), cancel_scheduled: false, updated_at: new Date().toISOString() });
+    await putSubscription(getAccountsStore(), { user_id: user.id, provider: 'standin', interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(), cancel_scheduled: false, updated_at: new Date().toISOString() });
     const refused = await app.inject({ method: 'POST', url: '/api/account/delete', headers: { cookie }, payload: { confirm: user.email } });
     expect(refused.statusCode).toBe(409);
     expect(refused.json().code).toBe('subscription_active');
     expect(await getAccountsStore().users.findById(user.id)).not.toBeNull();
 
     // A late payment is tried again after the grace has passed, when the plan gives nothing any more (S-133); the operator's command asks the same (S-137).
-    await putSubscription(getAccountsStore(), { ...(await getAccountsStore().billing.get(user.id))!, status: 'past_due', current_period_end: new Date(Date.now() - 10 * 86_400_000).toISOString() });
+    await putSubscription(getAccountsStore(), { ...(await getAccountsStore().plans.get(user.id))!, status: 'past_due', current_period_end: new Date(Date.now() - 10 * 86_400_000).toISOString() });
     expect((await app.inject({ method: 'POST', url: '/api/account/delete', headers: { cookie }, payload: { confirm: user.email } })).json().code).toBe('subscription_active');
     expect((await cli('delete-user', user.email, '--yes')).code).toBe(1);
 
-    await putSubscription(getAccountsStore(), { ...(await getAccountsStore().billing.get(user.id))!, cancel_scheduled: true });
+    await putSubscription(getAccountsStore(), { ...(await getAccountsStore().plans.get(user.id))!, cancel_scheduled: true });
     expect((await app.inject({ method: 'POST', url: '/api/account/delete', headers: { cookie }, payload: { confirm: user.email } })).statusCode).toBe(200);
     await app.close();
   });
@@ -129,7 +135,7 @@ describe('leaving with a plan the operator granted', () => {
     const app = await buildTestApp();
     const user = await createTestUser('guest@spine.test');
     const cookie = await loginAs(app, user.email, user.password);
-    await putSubscription(getAccountsStore(), { user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval: null, plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 90 * 86400e3).toISOString(), cancel_scheduled: false, updated_at: new Date().toISOString() });
+    await putSubscription(getAccountsStore(), { user_id: user.id, provider: 'operator', interval: null, plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 90 * 86400e3).toISOString(), cancel_scheduled: false, updated_at: new Date().toISOString() });
     expect((await app.inject({ method: 'POST', url: '/api/account/delete', headers: { cookie }, payload: { confirm: user.email } })).statusCode).toBe(200);
     await app.close();
   });

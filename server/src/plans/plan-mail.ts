@@ -10,22 +10,10 @@ import { billingOn } from '../billing/settings.js';
 import { subscriptions } from '../billing/subscription.js';
 
 /**
- * What an account is told of its plan's payment, in the account page's own words (the plan card's): that a payment did not go through and is tried again, that the
- * plan is paused after the last try, and that it is back once paid. Sent when billing tells of the change (`billing/events.ts`), so a message told twice mails once. No
- * amount and nothing of the records; the account page has the rest.
+ * That a plan is paused after the last try of its payment: what Spine gives meanwhile, in the plan card's words. Sent when billing tells of the change (`billing/events.ts`), so a
+ * message told twice mails once. That a payment failed, that a card expires and that a renewal is near are the billing service's own reminders, and a payment that went through is
+ * said by its invoice's mail. No amount and nothing of the records; the account page has the rest.
  */
-export function paymentFailedMail(to: Recipient): MailMessage {
-  const lang = recipientLanguage(to);
-  return composeMail({
-    to,
-    subject: tm(lang, 'Your payment did not go through'),
-    heading: tm(lang, 'Your payment did not go through'),
-    intro: [tm(lang, 'Your last payment did not go through. It is tried again over the next days, and your plan continues meanwhile; update your payment method to keep it.')],
-    action: { label: tm(lang, 'Update payment method'), url: publicUrl('/account') },
-    kind: 'purchase',
-  });
-}
-
 export function planPausedMail(to: Recipient): MailMessage {
   const lang = recipientLanguage(to);
   return composeMail({
@@ -34,18 +22,6 @@ export function planPausedMail(to: Recipient): MailMessage {
     heading: tm(lang, 'Your plan is paused'),
     intro: [tm(lang, 'Your paid plan is paused: its payment did not go through. Your records are all here; the free plan’s limits apply until the payment is made, and then your plan resumes as it was.')],
     action: { label: tm(lang, 'Try the payment again'), url: publicUrl('/account') },
-    kind: 'purchase',
-  });
-}
-
-export function planResumedMail(to: Recipient): MailMessage {
-  const lang = recipientLanguage(to);
-  return composeMail({
-    to,
-    subject: tm(lang, 'Your plan is back'),
-    heading: tm(lang, 'Your plan is back'),
-    intro: [tm(lang, 'The payment went through and your plan resumed as it was.')],
-    action: { label: tm(lang, 'Open your account'), url: publicUrl('/account') },
     kind: 'purchase',
   });
 }

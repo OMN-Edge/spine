@@ -6,10 +6,11 @@ import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
 import { putSubscription } from './helpers/plans.js';
+import { STAND_IN_ENV } from './helpers/billing.js';
 
 const LONG_AGO = '2020-01-01T00:00:00.000Z';
 const BILLING = {
-  SPINE_BILLING: 'on', STRIPE_SECRET_KEY: ['sk', 'test', 'x'].join('_'), STRIPE_WEBHOOK_SECRET: 'whsec_test',
+  ...STAND_IN_ENV,
 };
 
 /** What the plan lets share links send in a month: SECURITY.md M-45 and M-52, docs/scenarios.md 13.2d. */
@@ -26,7 +27,7 @@ describe('the views and bytes of share links', () => {
 
   const account = async (plan: 'family' | 'premium' | null = null) => {
     const user = await createTestUser(`link-${++n}@spine.test`, { createdAt: LONG_AGO });
-    if (plan) await putSubscription(store(), { user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'year', plan, status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
+    if (plan) await putSubscription(store(), { user_id: user.id, provider: 'operator', interval: 'year', plan, status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
     return { ...user, cookie: await loginAs(app, user.email, user.password) };
   };
   const share = async (who: { cookie: string }, id: string) => {

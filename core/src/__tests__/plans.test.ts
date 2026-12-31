@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { COUNTS, ESSENTIAL_IMPORT_PAGES, IMPORT_PAGES, TRIAL_TOTALS, PAGE, PAST_DUE_GRACE_DAYS, PLANS, meterKey, SEAT_COOLDOWN_DAYS, SEAT_INVITES_WAITING, SEAT_INVITE_DAYS, entitlementsOf, planOf, subscriptionEntitles, trialEnd, usagePeriod } from '../billing/plans.js';
-import type { SubscriptionRecord } from '../store/types.js';
+import type { PlanState } from '../store/types.js';
 
 const DAY = 86_400_000;
-const sub = (over: Partial<SubscriptionRecord>): SubscriptionRecord => ({
-  user_id: 'u', provider: 'stripe', customer_id: 'ctm', subscription_id: 'sub', interval: 'year', plan: 'premium', status: 'active', founding: false,
+const sub = (over: Partial<PlanState>): PlanState => ({
+  user_id: 'u', kind: 'paid', biller: 'payments', awaiting: false, started_at: null, interval: 'year', plan: 'premium', status: 'active', founding: false,
   current_period_end: null, cancel_scheduled: false, updated_at: '2026-01-01T00:00:00.000Z', ...over,
 });
 const now = new Date('2026-06-15T12:00:00.000Z');
@@ -92,7 +92,7 @@ describe('what a plan includes', () => {
     expect(PLANS.trial.allowance).toMatchObject({ pages: 100, messages: 50, translated: 30 });
   });
 
-  it('writes no amount in the code: what a plan costs is Stripe\'s', () => {
+  it('writes no amount in the code: what a plan costs is the billing service\'s', () => {
     expect(readFileSync(new URL('../billing/plans.ts', import.meta.url), 'utf8')).not.toMatch(/PRICES|\b\d+\.\d\d\b|€/);
   });
 });

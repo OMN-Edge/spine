@@ -4,7 +4,7 @@ import { accessRequestMail, approvedMail, cardOpenedMail, cardReviewMail, remind
 import { signInCodeMail } from '../identity/index.js';
 import { withdrawalAcceptedMail, withdrawalReceivedMail } from '../plans/withdrawal-mail.js';
 import { nudgeMail, trialEndsMail, welcomeMail } from '../lifecycle.js';
-import { paymentFailedMail, planEndsMail, planPausedMail, planResumedMail, trialEndedMail } from '../plans/plan-mail.js';
+import { planEndsMail, planPausedMail, trialEndedMail } from '../plans/plan-mail.js';
 import { ACCESS, CHANGES, accessMail, accountDeletedMail, recordsErasedMail, newSignInMail, securityChangeMail, type AccessEvent, type Change } from '../identity/index.js';
 import { missing, recipientLanguage, tm, tmn } from '../mail/i18n.js';
 import { DICTIONARIES } from '../mail/translations.js';
@@ -24,7 +24,7 @@ function everyMail(language: string) {
     accessRequestMail(to, 'https://x.example/share-requests/1', at, null), accessRequestMail(to, 'https://x.example/share-requests/1', at, 'IT'),
     newSignInMail(to, at), signInCodeMail(to, '123456'),
     withdrawalReceivedMail(to, at), withdrawalAcceptedMail(to, 499, 'eur'),
-    welcomeMail(to), nudgeMail(to, 'user-1'), paymentFailedMail(to), planPausedMail(to), planResumedMail(to), planEndsMail(to, 'essential', at, null), planEndsMail(to, 'family', at, at), trialEndedMail(to), ...(['free', 'essential', 'premium'] as const).map(fits => trialEndsMail(to, 'user-1', { endsOn: '2027-01-15', pages: 12, questions: 3, translated: 1, fits })),
+    welcomeMail(to), nudgeMail(to, 'user-1'), planPausedMail(to), planEndsMail(to, 'essential', at, null), planEndsMail(to, 'family', at, at), trialEndedMail(to), ...(['free', 'essential', 'premium'] as const).map(fits => trialEndsMail(to, 'user-1', { endsOn: '2027-01-15', pages: 12, questions: 3, translated: 1, fits })),
     ...(Object.keys(CHANGES) as Change[]).map(c => securityChangeMail(to, c, at, { email: 'b@example.org' })),
     recordsErasedMail(to, 'wiped', at), recordsErasedMail(to, 'resetByLink', at), accountDeletedMail(to, at),
     ...(Object.keys(ACCESS) as AccessEvent[]).map(e => accessMail(to, e, { email: 'b@example.org' })),

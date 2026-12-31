@@ -12,7 +12,7 @@ import { IDEMPOTENCY_MS } from './idempotency.js';
 import { watchBudget } from './plans/budget.js';
 import { sendLifecycleMail } from './lifecycle.js';
 import { sendPlanEndMail } from './plans/plan-mail.js';
-import { billingJobs } from './billing/client.js';
+import { forgetOldEvents } from './billing/receive.js';
 import { watchPricesDaily } from './plans/price-watch.js';
 import { rewardDue } from './plans/invitations.js';
 import { mailWaitingAlerts } from './plans/watch.js';
@@ -52,9 +52,8 @@ export const JOBS: Job[] = [
   // The reminder to add an appointment's documents (SPINE_NUDGE_DAYS) and the mail two weeks before a trial ends; no medical content in either.
   { name: 'mailing the reminders and the trial summaries', run: () => sendLifecycleMail(getAccountsStore()) },
   { name: 'mailing a plan’s last day and a trial’s end', run: () => sendPlanEndMail(getAccountsStore()) },
-  // Billing's own work while it runs in this process (`billing-service/jobs/index.ts`): what the payment provider did not tell, the plans withdrawn from, the invoices owed, the
-  // EU threshold and the ceiling for VAT registration; nothing where plans are off.
-  ...billingJobs(),
+  // The ids of the billing service's events, kept so one sent twice is applied once.
+  { name: 'forgetting old billing events', run: () => forgetOldEvents() },
   // What the models in use cost on the providers' price pages, against what the estimate uses: proposals for the admin page, and the operator told once of a difference; nothing is applied.
   { name: 'reading the model prices', run: () => watchPricesDaily(getAccountsStore()) },
   // An invitation's reward, once the purchase it waits for is past its fourteen days and still stands (S-79).
@@ -103,9 +102,6 @@ export async function runJobs(log: (message: string, detail: Record<string, unkn
 async function main(): Promise<void> {
   const { useAccountsStore } = await import('./store.js');
   useAccountsStore();
-  // As the server does when it starts (index.ts): Spine's copy of the plans, filled once from billing for the accounts that have none, before the jobs read it.
-  const { fillPlanCopies } = await import('./billing/fill.js');
-  await fillPlanCopies().catch(err => console.error(`jobs: the copy of the plans could not be filled from billing ${JSON.stringify({ err: reasonOf(err) })}`));
   const failed = await runJobs((message, detail) => console.error(`jobs: ${message} ${JSON.stringify(detail)}`));
   console.log(`jobs: ${JOBS.length - failed} of ${JOBS.length} done`);
   process.exit(failed === 0 ? 0 : 1);

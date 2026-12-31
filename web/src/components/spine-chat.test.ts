@@ -8,7 +8,6 @@ describe('Spine’s settings for the chat’s button on a phone', () => {
   it('starts at the left on the plans, whose buttons are down the right edge, and is not shown while paying', () => {
     expect(bubbleHome('/plans')).toEqual({ side: 'left', bottom: BUBBLE_HOME.bottom });
     expect(bubbleHome('/')).toEqual(BUBBLE_HOME);
-    expect(bubbleHidden('/checkout')).toBe(true);
     expect(bubbleHidden('/checkout/done')).toBe(true);
     expect(bubbleHidden('/plans')).toBe(false);
   });

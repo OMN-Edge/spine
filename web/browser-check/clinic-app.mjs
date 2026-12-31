@@ -41,7 +41,7 @@ const people = Object.fromEntries(cli('sandbox-people').split('\n').filter(l => 
 check(Object.keys(people).length === 5 && Object.values(people).every(p => p.password && !p.password.startsWith('(')), `sandbox-people makes the invented people, each with a password (${Object.keys(people).join(', ')})`);
 check(cli('sandbox-people').includes('already here'), 'and run again, it leaves them as they are');
 
-const CSP = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', '');
+const CSP = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', '').replace('{$SPINE_BILLING_URL:}', '');
 const proxy = http.createServer((req, res) => {
   const up = http.request({ host: '127.0.0.1', port, path: req.url, method: req.method, headers: req.headers }, r => { res.writeHead(r.statusCode, { ...r.headers, 'content-security-policy': CSP }); r.pipe(res); });
   answerWhenServerGone(up, res);

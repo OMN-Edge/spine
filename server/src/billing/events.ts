@@ -1,44 +1,47 @@
-import type { BillingEvent, Subscription, SubscriptionChange } from 'billing-client/index.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import type { AccountsStore } from 'spine-core/store/types.js';
+import { logger } from 'spine-core/logger.js';
 import { subscriptionEntitles } from 'spine-core/billing/plans.js';
-import { getMailer, sendQuietly } from '../mail/index.js';
+import { MailRefusedError, getMailer, sendQuietly } from '../mail/index.js';
 import { recipientOf } from '../mail/i18n.js';
-import { grantOnce, takeBack, type Addon } from '../plans/addons.js';
+import { grantOnce, takeBack } from '../plans/addons.js';
 import { noteInviteePurchase } from '../plans/invitations.js';
 import { invoiceReadyMail } from '../plans/invoice-mail.js';
-import { paymentFailedMail, planPausedMail, planResumedMail } from '../plans/plan-mail.js';
+import { planPausedMail } from '../plans/plan-mail.js';
 import { withdrawalAcceptedMail } from '../plans/withdrawal-mail.js';
 import { utcDay } from '../plans/window.js';
 import { logFailure } from '../failure.js';
+import { forgetCustomer, forgetPrices, type BillingEvent, type Subscription, type SubscriptionChange } from './client.js';
 import { invoiceMailOn } from './settings.js';
-import { EARLIER_FOUNDING_MARK, keepPlan, noteWithdrawal } from './subscription.js';
+import { keepPlan, noteWithdrawal } from './subscription.js';
 
 /**
- * Spine's reactions to what billing tells it (docs/billing-service.md, "Events to the app"), in Spine's own terms: what its plans, seats and gates read (its copy of the
- * subscription), a founding place taken, an invitation rewarded, the pages of a top-up given and taken back, and its own mails, in the person's language. Billing in this process
- * delivers each event here at once (`client.ts`); the service of step 2 posts the same events to Spine's webhook, which checks the signature (`verifyEvent`) and calls this.
- * Throwing tells billing the event was not applied, so it comes again; what is done once (a founding place, a top-up's pages) is claimed under the account first.
+ * Spine's reactions to what billing tells it (docs/billing.md, "Events"), in Spine's own terms: what its plans, seats and gates read (its copy of the subscription), an invitation
+ * rewarded, the pages of a top-up given and taken back, and its own mails, in the person's language. The service posts each event signed; `receive.ts` checks it and calls this once.
+ * Throwing tells the service the event was not applied, so it comes again; what is done once (a top-up's pages) is claimed under the account first. An event of a kind Spine has no
+ * use for (a payment link's, a platform's) changes nothing.
  */
 export async function onBillingEvent(event: BillingEvent): Promise<void> {
   const store = getAccountsStore();
+  if ('customer' in event.data && event.data.customer) forgetCustomer(event.data.customer);
   switch (event.type) {
-    case 'subscription.changed': return subscriptionChanged(store, event.data.customer, event.data.subscription, event.data.changes, new Date(event.at));
+    case 'subscription.changed': return subscriptionChanged(store, event.data.customer, event.data.subscription, event.data.changes);
     case 'payment.succeeded': {
       const { customer, payment, bought } = event.data;
-      if (bought.kind !== 'addon' || !(await store.users.findById(customer))) return;
+      if (!(await store.users.findById(customer))) return;
       // Applied once per payment, whatever number of times billing tells of it (`plans/addons.ts`); a failure is billing's to send again.
-      if (await grantOnce(store, customer, bought.addon as Addon, payment)) {
+      if (bought.kind === 'addon') {
+        if (bought.addon !== 'page_topup' || !(await grantOnce(store, customer, bought.addon, payment))) return;
         await store.metrics.bump(`addon_${bought.addon}`, utcDay(new Date(event.at)));
-        await store.metrics.bump('paid_event', utcDay(new Date(event.at)));
       }
+      await store.metrics.bump('paid_event', utcDay(new Date(event.at)));
       return;
     }
     case 'payment.refunded': {
       const { customer, payments, amount_minor: refunded, paid_minor: paid } = event.data;
       // What a thing bought once gave is taken back, in the share paid back (SECURITY.md S-135); a plan's refund changes nothing here (its subscription's own event does).
       if (!customer || !paid || !(await store.users.findById(customer))) return;
-      for (const payment of payments) await takeBack(store, customer, payment, refunded, paid);
+      for (const payment of payments) await takeBack(store, customer, payment, event.id, refunded, paid);
       return;
     }
     case 'invoice.made': return invoiceMade(store, event.data);
@@ -49,27 +52,26 @@ export async function onBillingEvent(event: BillingEvent): Promise<void> {
       if (user) await sendQuietly(withdrawalAcceptedMail(recipientOf(user), event.data.refunded_minor, event.data.currency), 'a withdrawal mail');
       return;
     }
+    default: return;
   }
 }
 
-/** The mail a change of the subscription calls for: a payment that did not go through (from a plan that was paid), a plan paused, one back once paid. */
-const MAILS: Array<[SubscriptionChange, typeof paymentFailedMail]> = [['payment_failed', paymentFailedMail], ['paused', planPausedMail], ['resumed', planResumedMail]];
-
-async function subscriptionChanged(store: AccountsStore, userId: string, sub: Subscription, changes: SubscriptionChange[], at: Date): Promise<void> {
-  // An account that is gone has no copy to keep (billing tells of a deleted customer's subscription only to alert its operator).
+/**
+ * The mail a change of the subscription calls for: a plan paused, which says what Spine gives meanwhile. A payment that did not go through, a card that expires and a renewal ahead
+ * are the billing service's reminders, and a payment that went through is told by its invoice: one payment, one mail.
+ */
+async function subscriptionChanged(store: AccountsStore, userId: string, sub: Subscription, changes: SubscriptionChange[]): Promise<void> {
+  if (changes.includes('started')) forgetPrices();
+  // An account that is gone has no copy to keep.
   if (!(await store.users.findById(userId))) return;
   // Spine's copy of the subscription (`subscription.ts`), what its plans, seats and gates read: a later word replaces it, an earlier one (repeated or late) does not.
-  await keepPlan(store, userId, sub, at.toISOString());
-  // A founding place is taken for good the first time an account has the founding price: counted once, by the day and with no account in the count, so it is not given back
-  // when the subscription ends or the account is deleted (the founding price is for the first who ever bought it). The account's mark in its copy makes it once; one marked
-  // before the copy was counted then.
-  if (sub.founding && (await store.plans.takeFounding(userId)) && (await store.usage.aiUsed(userId, EARLIER_FOUNDING_MARK)) === 0) await store.metrics.bump('founding_taken', utcDay(new Date()));
+  // Nothing follows from a word it refused (a reward, a mail): it is no longer how the account stands. The same event sent again after it failed half way is taken, and finishes.
+  if (!(await keepPlan(store, userId, sub))) return;
   // The first plan an invited account buys rewards whoever invited it (`plans/invitations.ts`), once its fourteen days have passed; a plan the operator gave is no purchase.
-  if (!sub.granted && subscriptionEntitles(sub, at)) await noteInviteePurchase(store, userId).catch(logFailure('rewarding an invitation', { account: userId }));
-  const mail = MAILS.find(([change]) => changes.includes(change));
-  if (!mail || !getMailer().enabled) return;
+  if (!sub.granted && subscriptionEntitles(sub, new Date())) await noteInviteePurchase(store, userId).catch(logFailure('rewarding an invitation', { account: userId }));
+  if (!changes.includes('paused') || !getMailer().enabled) return;
   const user = await store.users.findById(userId);
-  if (user) await sendQuietly(mail[1](user), 'a mail about a plan’s payment', { which: mail[0] });
+  if (user) await sendQuietly(planPausedMail(user), 'a mail about a plan’s payment', { which: 'paused' });
 }
 
 /**
@@ -81,8 +83,14 @@ async function invoiceMade(store: AccountsStore, made: Extract<BillingEvent, { t
   if (!mailer.enabled || !invoiceMailOn() || (made.credit && made.after_withdrawal)) return;
   const user = await store.users.findById(made.customer);
   if (!user) return;
-  await mailer.send(invoiceReadyMail(recipientOf(user), {
+  const mail = invoiceReadyMail(recipientOf(user), {
     number: made.number, credit: made.credit, reason: made.reason, what: made.what, totalMinor: made.total_minor, currency: made.currency,
     renewal: made.next_payment,
-  }));
+  });
+  try { await mailer.send(mail); } catch (err) {
+    // A mail that could not go now is tried again with the event. One the mail provider refuses for what it is (an address it does not take) would be refused each time, twice a day
+    // for good: said once in the log, and the invoice is on the account page.
+    if (!(err instanceof MailRefusedError)) throw err;
+    logger.warn('the mail about an invoice was refused for good and is not tried again', { account: made.customer, reason: err.message });
+  }
 }

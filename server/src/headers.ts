@@ -7,8 +7,9 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
  *
  * Also what those proxies refuse and the server alone would serve: a path with a dot-file in it (`@dotfiles` in the Caddyfile), except `/.well-known/`.
  */
-export function contentSecurityPolicy(relayUrl: string | undefined): string {
+export function contentSecurityPolicy(relayUrl: string | undefined, billingUrl?: string): string {
   const relay = (relayUrl ?? '').trim();
+  const billing = (billingUrl ?? '').trim();
   return [
     "default-src 'self'",
     "script-src 'self' 'wasm-unsafe-eval'",
@@ -16,6 +17,8 @@ export function contentSecurityPolicy(relayUrl: string | undefined): string {
     "img-src 'self' blob:",
     "font-src 'self'",
     `connect-src 'self'${relay ? ` ${relay}` : ''}`,
+    // The billing service's checkout opens over the app's page (`web/src/checkout.ts`), and no other site may be framed.
+    `frame-src 'self'${billing ? ` ${billing}` : ''}`,
     "object-src 'none'",
     "frame-ancestors 'none'",
     "base-uri 'none'",
@@ -23,8 +26,9 @@ export function contentSecurityPolicy(relayUrl: string | undefined): string {
   ].join('; ');
 }
 
+/** `payment=*`: a frame may be handed Apple Pay and Google Pay, and `frame-src` says which frame there can be; the provider's own, inside the billing service's, is that service's to choose. */
 export const PERMISSIONS_POLICY =
-  'accelerometer=(), camera=(self), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()';
+  'accelerometer=(), camera=(self), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=*, usb=()';
 
 export function securityHeaders(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   return {
@@ -33,7 +37,7 @@ export function securityHeaders(env: NodeJS.ProcessEnv = process.env): Record<st
     'x-frame-options': 'DENY',
     'referrer-policy': 'no-referrer',
     'permissions-policy': PERMISSIONS_POLICY,
-    'content-security-policy': contentSecurityPolicy(env.SPINE_RELAY_URL),
+    'content-security-policy': contentSecurityPolicy(env.SPINE_RELAY_URL, env.SPINE_BILLING_URL),
   };
 }
 

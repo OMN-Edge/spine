@@ -36,7 +36,7 @@ sf.regroupState = async () => {
 sf.regroupApply = async () => ({ touched: [] });
 // The upgrade dialog: a Premium monthly subscriber (mode=upgrade), a free account (mode=upgrade-free), a member of a family plan (mode=upgrade-member).
 const bl = api.billing as unknown as Record<string, unknown>;
-const premium = { status: 'active', interval: 'month', founding: false, ends_at: null, renews_at: '2026-12-20T00:00:00Z', provider: 'stripe' };
+const premium = { status: 'active', interval: 'month', founding: false, ends_at: null, renews_at: '2026-12-20T00:00:00Z', provider: 'payments' };
 bl.get = async () => ({ enabled: true, plan: mode === 'upgrade-free' ? 'free' : mode === 'upgrade-member' ? 'family' : 'premium', seat: mode === 'upgrade-member' ? 'member' : 'none', subscription: mode === 'upgrade-free' ? null : premium,
   prices: { currency: 'EUR', premium: { year: 49, month: 4.99 }, founding: { year: 39 }, family: { year: 89, month: 8.99 }, essential: { year: 24.9, month: 2.49 } }, family: true, essential: true });
 bl.previewChange = async () => ({ plan: 'family', interval: 'month', at: Math.floor(Date.now() / 1000), from: { plan: 'premium', interval: 'month' }, due_now: { minor: 267, currency: 'EUR' }, renews: { minor: 899, currency: 'EUR', at: '2026-12-20T00:00:00Z' }, founding_lost: false });

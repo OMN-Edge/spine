@@ -356,8 +356,8 @@ export function serverMac(parts: string[], env: NodeJS.ProcessEnv = process.env)
   return createHmac('sha256', serverSecret(env)).update(parts.join('\0'), 'utf8').digest();
 }
 
-/** The keys made from the server's secret: the one TOTP secrets are sealed under (S-21), the one that signs the links to an invoice's PDF, and the one billing's own numbering signs its links with in this process. */
-export type ServerKeyPurpose = 'totp' | 'invoice-pdf-links' | 'billing-links';
+/** The keys made from the server's secret: the one TOTP secrets are sealed under (S-21) and the one that signs the links to an invoice's PDF. */
+export type ServerKeyPurpose = 'totp' | 'invoice-pdf-links';
 
 /** A key made from the server's secret for one purpose; each is made as it was before there was one place for them, so nothing sealed or signed with one changes. */
 export function serverKey(purpose: ServerKeyPurpose, env: NodeJS.ProcessEnv = process.env): Buffer {
@@ -366,8 +366,6 @@ export function serverKey(purpose: ServerKeyPurpose, env: NodeJS.ProcessEnv = pr
       return Buffer.from(hkdfSync('sha256', serverSecret(env), 'spine', 'spine totp secret v1', 32));
     case 'invoice-pdf-links':
       return serverMac(['spine-invoice-pdf-links'], env);
-    case 'billing-links':
-      return serverMac(['spine-billing-links'], env);
   }
 }
 

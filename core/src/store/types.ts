@@ -1,5 +1,5 @@
 import type { UserRepository, InvitationRepository, EnrolmentRepository, CookieSessionRepository, SessionRepository, UsageRepository } from './types/identity.js';
-import type { BillingRepository, MetricsRepository, OperatorSettingsRepository, CatalogRepository, WaitlistRepository, SignupAllowanceRepository } from './types/billing.js';
+import type { BillingEventsRepository, MetricsRepository, OperatorSettingsRepository, WaitlistRepository, SignupAllowanceRepository } from './types/billing.js';
 import type { FamilyRepository, ReminderDateRepository, DelegationRepository } from './types/people.js';
 import type { StaffRepository, SupportRepository } from './types/operator.js';
 import type { PlanStateRepository } from './types/plans.js';
@@ -61,12 +61,10 @@ export * from './types/records.js';
  *     here.
  *  7. `cookieSessions.*` — the cookie session's state, found by the digest of the cookie's random id before there is an acting
  *     user (it is what says who that is), and holding no record.
- *  8. `billing.findBySubscription`/`findByCustomer`/`recordEvent`/`pruneEvents`/`foundingHeld`/`subscriptions` (the operator's list of what accounts pay for) and the invoice queue (`queueInvoice`, `invoicesDue`, `invoice`, `updateInvoice`, `claimInvoice`, `partsReversed`) — the payment provider's side (SECURITY.md **M-45**):
- *     a webhook names the provider's own ids, which the server recorded when it first heard of them, and the count of founding prices is of
- *     all accounts. Nothing here answers more than a plan. Spine's own copy of the plans likewise: `plans.list`/`count`/`foundingTaken` (the hourly
- *     mails, the founding places left) are across all accounts, and answer a plan, never a record.
- *  9. `metrics.*`, `waitlist.*`, `allowances.*`, `settings.*` and `catalog.*` — counts a day under a name, addresses of people who are not accounts (or not yet), the few settings
- *     the operator changes from the admin page (targets, budgets), and the products and prices the operator sells: none of them belongs to a user.
+ *  8. `billingEvents.*` — the ids of the billing service's events already applied (SECURITY.md **M-45**): random ids and a time, naming nobody. Spine's own copy of the plans
+ *     likewise: `plans.list`/`count` (the hourly mails, the operator's list) are across all accounts, and answer a plan, never a record.
+ *  9. `metrics.*`, `waitlist.*`, `allowances.*` and `settings.*` — counts a day under a name, addresses of people who are not accounts (or not yet), and the few settings
+ *     the operator changes from the admin page (targets, budgets): none of them belongs to a user.
  * 10. `staff.*` and the desk's side of `support.*` (`request`, `deskList`, `deskOf`, `addFromSupport`, `close`, `reopen`, `counts`, `withAccess`, `prune`) — the operator's side
  *     (SECURITY.md **M-57**, **M-58**): who holds which job, the operator's log, the support key, and the requests the people who answer see. The routes
  *     reach them only after the job is checked on the server, and what they answer of a request is its sealed bytes and its times. The review of doctors'
@@ -96,7 +94,7 @@ export interface AccountsStore {
   invitations: InvitationRepository;
   cookieSessions: CookieSessionRepository;
   maintenance: MaintenanceRepository;
-  billing: BillingRepository;
+  billingEvents: BillingEventsRepository;
   /** Spine's own copy of each account's plan, kept from billing's events (`types/plans.ts`): what the plans, seats and gates read. */
   plans: PlanStateRepository;
   metrics: MetricsRepository;
@@ -104,7 +102,6 @@ export interface AccountsStore {
   /** Addresses let in before they ask, under `approval` (**M-44**). */
   allowances: SignupAllowanceRepository;
   settings: OperatorSettingsRepository;
-  catalog: CatalogRepository;
   delegations: DelegationRepository;
   family: FamilyRepository;
   reminderDates: ReminderDateRepository;
@@ -205,6 +202,9 @@ export interface Store extends AccountsStore, RecordsStore {
 /** What `claimRequest` found of a key: new (go on), its first answer, still being made, or made with something else. */
 export type RequestClaim = { state: 'new' } | { state: 'done'; status: number; answer: string } | { state: 'busy' } | { state: 'mismatch' };
 
+/** Subscriptions a provider had not ended, invoices not made or not sent, withdrawals not decided, and the founding places sold. */
+export interface OldBilling { subscriptions: number; invoices: number; withdrawals: number; founding: number }
+
 export interface MaintenanceRepository {
   /**
    * A consistent copy of the whole store at `destination` (P11). Adapter
@@ -212,6 +212,11 @@ export interface MaintenanceRepository {
    * under load is unsafe in WAL mode; another store would dump differently.
    */
   snapshotTo(destination: string): Promise<void>;
+  /**
+   * What the billing Spine ran itself before left in a database that is older than the billing service: counts alone, read from tables nothing else reads any more, so the operator knows
+   * what to finish (docs/billing.md, "Upgrading"). Null where the database has none of them.
+   */
+  oldBilling(): Promise<OldBilling | null>;
   /** Startup: the uploads a closed page left reading or waiting (nothing can still be in flight, the registry is in-memory). */
   stalledSourceFiles(): Promise<Array<{ id: string; user_id: string; file_path: string; from_export: boolean }>>;
   /** Startup: fails the stalled uploads except the ones named, which are being started again. */

@@ -13,7 +13,7 @@ function usage() {
   printf "    -a      all of it, in order: -d -e -b -s, -r when relay.env exists, -n\n"
   printf "    -d      install system dependencies\n"
   printf "    -e      write .env (and relay.env, given a provider key) with generated secrets; an existing file is left alone\n"
-  printf "    -b      build core + anaf + billing + server + web app\n"
+  printf "    -b      build core + server + web app\n"
   printf "    -s      install and start systemd services\n"
   printf "    -r      install and start the relay for model calls on this machine (needs relay.env)\n"
   printf "    -n      set up nginx (certificates + site config, the relay's too when SPINE_RELAY_DOMAIN is set)\n"
@@ -66,7 +66,7 @@ function audit_dependencies() {
     return
   fi
   echo "Auditing dependencies..."
-  # One lockfile at the root covers core, anaf, billing, server and web
+  # One lockfile at the root covers core, server and web
   (cd "${SPINE_DIR}" && as_user npm audit --omit=dev --audit-level=high) || {
     echo "ERROR: a dependency has a high or critical advisory (see above). Update it, or SPINE_SKIP_AUDIT=1 to build anyway." >&2
     exit 1
@@ -74,8 +74,8 @@ function audit_dependencies() {
 }
 
 function build() {
-  # core, anaf, billing, server and web are npm workspaces: one install, and core, anaf and billing are built first because the server uses them
-  echo "Installing dependencies and building (core, anaf, billing, server, web app)..."
+  # core, server and web are npm workspaces: one install, and core is built first because the others use it
+  echo "Installing dependencies and building (core, server, web app)..."
   cd "${SPINE_DIR}"
   as_user npm ci
   as_user npm run build
@@ -421,11 +421,13 @@ function setup_nginx() {
   REPO_URL=$(env_value SPINE_REPO_URL | sed 's|/*$||')
   # SPINE_RELAY_URL is the address the page may send model calls to (docs/relay.md); it goes into the page's content security policy.
   RELAY_URL=$(env_value SPINE_RELAY_URL | sed 's|/*$||')
+  # SPINE_BILLING_URL is the one address whose page may open over the app's: the billing service's checkout (docs/billing.md, "Buying").
+  BILLING_URL=$(env_value SPINE_BILLING_URL | sed 's|/*$||')
   if [ -n "${REPO_URL}" ]; then
-    sed -e "s|SPINE_REPO_URL|${REPO_URL}|g" -e "s|SPINE_RELAY_URL|${RELAY_URL}|g" -e "s/SPINE_DOMAIN/${DOMAIN}/g" "${SPINE_DIR}/nginx/spine.conf"
+    sed -e "s|SPINE_REPO_URL|${REPO_URL}|g" -e "s|SPINE_RELAY_URL|${RELAY_URL}|g" -e "s|SPINE_BILLING_URL|${BILLING_URL}|g" -e "s/SPINE_DOMAIN/${DOMAIN}/g" "${SPINE_DIR}/nginx/spine.conf"
   else
     echo "SPINE_REPO_URL not set: no /source, /docs or /security redirects."
-    sed -e '/SPINE_REPO_URL/d' -e "s|SPINE_RELAY_URL|${RELAY_URL}|g" -e "s/SPINE_DOMAIN/${DOMAIN}/g" "${SPINE_DIR}/nginx/spine.conf"
+    sed -e '/SPINE_REPO_URL/d' -e "s|SPINE_RELAY_URL|${RELAY_URL}|g" -e "s|SPINE_BILLING_URL|${BILLING_URL}|g" -e "s/SPINE_DOMAIN/${DOMAIN}/g" "${SPINE_DIR}/nginx/spine.conf"
   fi | tee /etc/nginx/sites-available/spine > /dev/null
 
   ln -sf /etc/nginx/sites-available/spine /etc/nginx/sites-enabled/spine

@@ -67,8 +67,6 @@ spec:
             - { name: SPINE_PARSER, value: hybrid }
             - { name: SPINE_OCR, value: "off" }
             - { name: SPINE_MULTIMODAL_ENABLED, value: "true" }
-            # Spine issues an invoice for each payment and tells the buyer; Billyou numbers it (and, with SPINE_EFACTURA=on, sends it to ANAF: a live Stripe key needs that). Its key and series are in the operator's own settings (BILLYOU_API_KEY as a secret, BILLYOU_SERIES_ID). docs/billing.md, Invoices.
-            - { name: SPINE_INVOICING_PROVIDER, value: billyou }
             # Reads of sealed objects one account may have open at once on one instance (SECURITY.md S-58): the device asks for six files at a time, so twelve leaves room for a second device, and one account cannot take
             # much of an instance's forty requests. The code's default is 8, for a small host.
             - { name: SPINE_MAX_CONCURRENT_READS, value: "12" }
@@ -91,10 +89,11 @@ spec:
             - { name: SPINE_SHARE_MAX_MB, value: "30" }
             # The operator's page, /admin: who may use it, and who may only read the numbers (docs/billing.md). Set the first before the first sign-in there.
             # - { name: SPINE_ADMIN_EMAILS, value: "you@example.com" }
-            # Plans (docs/billing.md; what is sold and for how much is the catalog on the admin page, not a setting). The hourly job needs these three too; the relay needs only SPINE_BILLING=on.
+            # Plans (docs/billing.md): the billing service's address, and the key and the events secret it gave this app; what is sold and for how much is on its dashboard. The hourly job needs the same; the relay needs only SPINE_BILLING=on.
             # - { name: SPINE_BILLING, value: "on" }
-            # - { name: STRIPE_SECRET_KEY, valueFrom: { secretKeyRef: { name: spine-stripe-secret-key, key: latest } } }
-            # - { name: STRIPE_WEBHOOK_SECRET, valueFrom: { secretKeyRef: { name: spine-stripe-webhook-secret, key: latest } } }
+            # - { name: SPINE_BILLING_URL, value: "https://billing.example.com" }
+            # - { name: SPINE_BILLING_KEY, valueFrom: { secretKeyRef: { name: spine-billing-key, key: latest } } }
+            # - { name: SPINE_BILLING_EVENTS_SECRET, valueFrom: { secretKeyRef: { name: spine-billing-events-secret, key: latest } } }
             - { name: SESSION_SECRET, valueFrom: { secretKeyRef: { name: spine-session-secret, key: latest } } }
             - { name: SPINE_DATABASE_URL, valueFrom: { secretKeyRef: { name: spine-database-url, key: latest } } }
             - { name: SPINE_RELAY_SECRET, valueFrom: { secretKeyRef: { name: spine-relay-secret, key: latest } } }

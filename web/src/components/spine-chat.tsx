@@ -15,7 +15,7 @@ export function SpineChat({ children }: { children: ReactNode }) {
 /** Where the button rests on a page until it is moved: the plans have their buttons down the right edge ("Choose Family" was under it), so there it starts at the left. */
 export const bubbleHome = (pathname: string): BubblePlace => (pathname === '/plans' ? { ...BUBBLE_HOME, side: 'left' } : BUBBLE_HOME);
 /** The pages it is not shown on, on a phone: paying is one column of fields with its button at the foot, and nothing there is asked of the records. */
-export const bubbleHidden = (pathname: string): boolean => pathname === '/checkout' || pathname.startsWith('/checkout/');
+export const bubbleHidden = (pathname: string): boolean => pathname.startsWith('/checkout/');
 
 /**
  * Whether the panel's head says which page is open ("Looking at: Timeline"): only where the assistant is, since it is the assistant that reads the page. Under a doctor's

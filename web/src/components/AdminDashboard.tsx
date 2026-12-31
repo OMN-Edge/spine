@@ -45,9 +45,11 @@ export default function AdminDashboardView({ data }: { data: AdminDashboard }) {
           <Tile label={t('Sign-ups today')} value={n(w.today.signup)} sub={t('{week} in 7 days · {month} in 30 days', { week: n(w.days7.signup), month: n(w.days30.signup) })} />
           <Tile label={t('Payments today')} value={n(w.today.paid_event)} sub={t('{week} in 7 days · {month} in 30 days', { week: n(w.days7.paid_event), month: n(w.days30.paid_event) })} />
           <Tile label={t('Accounts')} value={data.accounts.total} sub={Object.entries(data.accounts.by_plan).map(([k, v]) => `${t(PLAN_NAMES[k] ?? k)} ${v}`).join(' · ')} />
-          <Tile label={t('Founding places taken')} value={`${data.accounts.founding.held}`} sub={t('of {limit}', { limit: data.accounts.founding.limit })}>
-            <Meter part={data.accounts.founding.held} whole={data.accounts.founding.limit} />
-          </Tile>
+          {data.accounts.founding && (
+            <Tile label={t('Founding places taken')} value={`${data.accounts.founding.held}`} sub={t('of {limit}', { limit: data.accounts.founding.limit })}>
+              <Meter part={data.accounts.founding.held} whole={data.accounts.founding.limit} />
+            </Tile>
+          )}
         </div>
       </section>
 

@@ -5,9 +5,9 @@ type Held = Pick<PlanState, 'plan' | 'status' | 'current_period_end'>;
 
 /**
  * What each plan includes, and the one function that says what an account has now. Pure: the relay, the routes and the account page all
- * ask it, so a limit is written once. Prices are Stripe's: the operator creates them there and names their ids in the environment.
+ * ask it, so a limit is written once.
  *
- * **No amount is written here**: what a plan costs is what Stripe says about the price the operator named in the environment (`server/src/billing/catalog.ts`).
+ * **No amount is written here**: what a plan costs, and how many places the founding price has, is what the billing service says is on sale (`server/src/plans/products.ts`).
  *
  * With billing off (`SPINE_BILLING`, the default, and every self-hosted instance) nothing here applies: `entitlementsOf` is not asked.
  */
@@ -18,9 +18,7 @@ export type PaidPlan = 'essential' | 'premium' | 'family';
 /** A page of AI processing is 1000, so a call can cost a part of one and the totals stay whole numbers. */
 export const PAGE = 1000;
 export const TRIAL_MONTHS = 3;
-/** The first this many paying accounts keep the founding price for as long as they stay subscribed. */
-export const FOUNDING_LIMIT = 500;
-/** A payment that failed leaves the account its plan this long (Stripe retries and reminds meanwhile). */
+/** A payment that failed leaves the account its plan this long (it is tried again meanwhile). */
 export const PAST_DUE_GRACE_DAYS = 7;
 /** An account that left a family (or was removed) cannot take a seat in another for this long, so seats cannot be passed around; coming back to the same family is allowed. */
 export const SEAT_COOLDOWN_DAYS = 30;

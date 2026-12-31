@@ -30,7 +30,6 @@ import Profiles from './pages/Profiles';
 import Person from './pages/Person';
 import ReaderGuard from './components/ReaderGuard';
 import Plans from './pages/Plans';
-import Checkout from './pages/Checkout';
 import BillingReturned from './pages/BillingReturned';
 import CheckoutDone from './pages/CheckoutDone';
 import Invite from './pages/Invite';
@@ -546,7 +545,6 @@ export default function App() {
         <Route path="/profiles" element={<PrivateRoute inDemo={false}><Profiles /></PrivateRoute>} />
         <Route path="/people/:id" element={<PrivateRoute inDemo={false}><Person /></PrivateRoute>} />
         <Route path="/plans" element={<PrivateRoute inDemo={false}><Plans /></PrivateRoute>} />
-        <Route path="/checkout" element={<PrivateRoute inDemo={false}><Checkout /></PrivateRoute>} />
         {/* Drawn before the password is asked: it shows the plan and the invoice, which the server tells a signed-in session, and asks nothing of the core. */}
         <Route path="/checkout/done" element={<CheckoutDone />} />
         {/* The tab the payment provider's own pages come back to: it tells the tab Spine is open in, and closes. Nothing of the account is on it. */}

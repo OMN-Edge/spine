@@ -1,7 +1,6 @@
 /** The operator's side (the admin page) and the conversation with support, from both ends. */
-import { appFetch } from '../core/client';
-import { apiError, path, req, post, put, del } from './http';
-import type { StaffJobs, StaffNotices, StaffPerson, AccountView, SupportKind, SupportRequestRow, DeskRequestRow, DeskThreadRequest, DeskKeyView, Paged, InvoiceVat, InvoiceSeller, OperatorSetting, AdminCode, AdminAiPage, FairUseSection, ArchivedInvoice, AdminChecklist, AdminDashboard, CatalogView } from './types';
+import { path, req, post, put, del } from './http';
+import type { StaffJobs, StaffNotices, StaffPerson, AccountView, SupportKind, SupportRequestRow, DeskRequestRow, DeskThreadRequest, DeskKeyView, Paged, OperatorSetting, AdminAiPage, FairUseSection, AdminChecklist, AdminDashboard } from './types';
 
 export const adminApi = {
   /** The accounts waiting for approval (SPINE_REGISTRATION=approval); only an address in SPINE_ADMIN_EMAILS is let see them. */
@@ -25,27 +24,9 @@ export const adminApi = {
     checklist: () => req<AdminChecklist>('/api/admin/checklist'),
     /** The settings the admin page changes: what applies, where it comes from, and whether this account may change them. */
     settings: () => req<{ settings: OperatorSetting[]; can_edit: boolean }>('/api/admin/settings'),
-    /** Who the invoices are made out by, whether this account may change it, and which provider numbers them (and Spine's series where it is Spine). */
-    seller: () => req<{ seller: InvoiceSeller | null; issuer: string | null; series: string | null; can_edit: boolean }>('/api/admin/seller'),
-    /** The invoices and credit notes of a month (`YYYY-MM`) or a quarter (`YYYY-Qn`) as a file for the accountant (the server's `routes/admin.ts`, `billing/invoicing/journal.ts`). */
-    invoiceExport: async (period: string, format: 'csv' | 'pdf'): Promise<Blob> => {
-      const res = await appFetch(path`/api/admin/invoices/export?period=${period}&format=${format}`);
-      if (!res.ok) throw await apiError(res);
-      return res.blob();
-    },
-    /** Whether the company is registered for VAT (the server's `billing/invoicing/vat.ts`). */
-    vat: () => req<{ vat: InvoiceVat; /** Whether anyone has said either way: until then `vat` is only what is assumed. */ chosen: boolean; issuer: string | null; seller_has_vat_id: boolean; romania_rate: number; oss_available: boolean; can_edit: boolean }>('/api/admin/vat'),
-    saveVat: (vat: InvoiceVat) => put<{ vat: InvoiceVat }>('/api/admin/vat', vat),
-    saveSeller: (seller: InvoiceSeller) => put<{ seller: InvoiceSeller | null }>('/api/admin/seller', seller),
     setSetting: (key: string, value: number | null) => put<{ settings: OperatorSetting[] }>('/api/admin/settings', { key, value }),
     /** The hidden fair-use ceilings, for an administrator only (the server's `plans/fair-use-admin.ts`). */
     ai: () => req<AdminAiPage>('/api/admin/ai'),
-    codes: () => req<{ codes: AdminCode[]; products: Array<'essential' | 'premium' | 'family' | 'page_topup'> }>('/api/admin/codes'),
-    makeCode: (code: { code: string; percent_off: number; duration: 'once' | 'repeating' | 'forever'; months?: number | null; products: string[]; first_time_only: boolean; max_redemptions: number | null; expires_on: string | null }) =>
-      post<{ code: AdminCode }>('/api/admin/codes', code),
-    /** Ends the plans of the people using a code that is free for as long as a plan runs. */
-    codeEnd: (id: string) => post<{ ended: number }>(path`/api/admin/codes/${id}/end`, {}),
-    codeOff: (id: string) => post<{ ok: true }>(path`/api/admin/codes/${id}/off`, {}),
     /** Chooses the model of a provider (null: the environment's); saved only after the relay says the provider is configured and answers. */
     setAiModel: (provider: string, model: string | null) => put<AdminAiPage>('/api/admin/ai/model', { provider, model }),
     fetchAiPrices: () => post<AdminAiPage>('/api/admin/ai/prices/fetch', {}),
@@ -53,36 +34,8 @@ export const adminApi = {
     setAiPrice: (model: string, input: number | null, output?: number) => put<AdminAiPage>('/api/admin/ai/prices', { model, input, ...(output === undefined ? {} : { output }) }),
     fairUse: () => req<{ sections: FairUseSection[] }>('/api/admin/fair-use'),
     setFairUse: (path: string, value: number | null) => put<{ sections: FairUseSection[] }>('/api/admin/fair-use', { path, value }),
-    /** Every invoice and credit note that has a number, with its buyer (the server's `billing/invoicing/archive.ts`); each one's PDF is at `/api/admin/invoices/archive/:id/pdf`. */
-    invoiceArchive: (look: { search: string; month: string; anaf: string; page: number }) => post<Paged & { months: string[]; invoices: ArchivedInvoice[] }>('/api/admin/invoices/find', look),
-    /** The invoices the operator owes: how many in each state, the ones that stopped and why, and the EU consumer sales against the yearly threshold (the server's `billing/invoicing/`). */
-    invoices: (page = 1) => req<Paged & {
-      counts: Record<'pending' | 'issued' | 'done' | 'failed' | 'check', number>;
-      stopped: Array<{ ref: string; state: 'failed' | 'check'; attempts: number; reason: string | null; invoice: string | null; at: string; can_retry: boolean }>;
-      eu: { year: number; this_year: number; last_year: number; limit: number };
-    }>(path`/api/admin/invoices?page=${page}`),
-    /** Tries an invoice that stopped again, or settles it because it was made by hand. */
-    mendInvoice: (ref: string, action: 'retry' | 'settle') => post<{ ok: boolean }>('/api/admin/invoices', { ref, action }),
-    /** Spine's own e-Factura link (the server's `spine-anaf` package): whether ANAF has authorised it and until when, and the newest documents with ANAF's word on each. */
-    efactura: () => req<{
-      enabled: boolean; mode?: 'test' | 'prod'; series?: string; seller?: { name: string; cif: string } | null;
-      authorised?: boolean; accessExpiresAt?: string | null; refreshExpiresAt?: string | null;
-    }>('/api/admin/efactura').then(v => v as { enabled: false } | Required<Pick<typeof v, 'mode' | 'series' | 'seller' | 'authorised' | 'accessExpiresAt' | 'refreshExpiresAt'>> & { enabled: true }),
-    /** Asks ANAF's own test service whether the token is accepted, with nothing sent to e-Factura. */
-    testEfactura: () => post<{ ok: boolean; status: number | null; message: string; certificateSeen: boolean }>('/api/admin/efactura/test', {}),
-    /** Where to send the browser to sign in with the certificate at ANAF. */
-    authoriseEfactura: () => post<{ url: string }>('/api/admin/efactura/authorise', {}),
-    /** The buyers who asked to withdraw from a purchase, and the operator's decision: pay back (all, or an amount) and end the plan, or decline with a reason. */
-    withdrawals: (page = 1) => req<Paged & { requests: Array<{ id: string; email: string | null; plan: string | null; interval: string | null; requested_at: string; first_payment: string | null; used: { pages: number; questions: number; translated: number } | null; earlier_refunds: number; suggested: { refundMinor: number; keptMinor: number; currency: string; days: number; periodDays: number } | null }> }>(path`/api/admin/withdrawals?page=${page}`),
-    /** What each account with a subscription has (the plan, who bills it, its state and end), for an administrator only. */
-    subscriptions: (page = 1) => req<Paged & { subscriptions: Array<{ email: string | null; plan: string; interval: string | null; provider: string; status: string; founding: boolean; until: string | null; ends: boolean }> }>(path`/api/admin/subscriptions?page=${page}`),
-    decideWithdrawal: (id: string, extra: { amount?: number } = {}) => post<{ ok: boolean }>('/api/admin/withdrawals', { id, action: 'refund', ...extra }),
-    /** What is sold (the server's `billing/products.ts`): each product with its prices as versions, whether each has been sent to the payment provider, and the prices named in the environment that are not yet in it. */
-    catalog: () => req<CatalogView>('/api/admin/catalog'),
-    saveProduct: (id: string, patch: { name?: string; description?: string | null; on_sale?: boolean }) => put<{ ok: boolean }>(path`/api/admin/catalog/${id}`, patch),
-    setPrice: (id: string, period: string, amountMinor: number) => put<{ ok: boolean; version: number }>(path`/api/admin/catalog/${id}/price`, { period, amount_minor: amountMinor }),
-    publishCatalog: () => post<{ reports: Array<{ product: string; state: 'in_step' | 'published' | 'failed'; message: string | null }> }>('/api/admin/catalog/publish', {}),
-    checkCatalog: () => post<{ differences: Array<{ product: string; period: string; currency: string; expectedMinor: number; foundMinor: number | null; message: string | null }> }>('/api/admin/catalog/check', {}),
+    /** What each account with a subscription has (the plan, who bills it, its state and end), from Spine's own copy, and where the billing service's dashboard is. */
+    subscriptions: (page = 1) => req<Paged & { dashboard: string | null; subscriptions: Array<{ /** The account's id, which the billing service names a customer by. */ account: string; email: string | null; plan: string; interval: string | null; provider: string | null; status: string; founding: boolean; until: string | null; ends: boolean }> }>(path`/api/admin/subscriptions?page=${page}`),
     accounts: (page = 1) => req<Paged & { pending: Array<{ id: string; email: string; created_at: string; email_confirmed: boolean }> }>(path`/api/admin/accounts?page=${page}`),
     approve: (id: string) => post<{ ok: boolean }>(path`/api/admin/accounts/${id}/approve`, {}),
     refuse: (id: string) => post<{ ok: boolean }>(path`/api/admin/accounts/${id}/refuse`, {}),

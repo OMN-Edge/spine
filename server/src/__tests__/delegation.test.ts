@@ -9,6 +9,7 @@ import { createTestUser, OWNER_ID } from './helpers/seed.js';
 import { verifyToken } from '../relay/token.js';
 import { readObject } from '../vault-files.js';
 import { resetMailer, type MailMessage } from '../mail/index.js';
+import { STAND_IN_ENV } from './helpers/billing.js';
 
 const K = (c: string) => c.repeat(100).slice(0, 100);
 const WRAPPED = K('w');
@@ -384,7 +385,7 @@ describe('letting another account into a profile', () => {
     });
 
     it('is not refused for what a plan holds: a free account takes in a second person, and more than it could store', async () => {
-      Object.assign(process.env, { SPINE_BILLING: 'on', STRIPE_SECRET_KEY: ['sk', 'test', 'x'].join('_'), STRIPE_WEBHOOK_SECRET: 's' });
+      Object.assign(process.env, { ...STAND_IN_ENV });
       const family = await makeVault('promo-family@spine.test');
       const free = await createTestUser('promo-free@spine.test', { createdAt: '2020-01-01T00:00:00.000Z' });
       const freeCookie = await loginAs(app, free.email, free.password);
@@ -449,7 +450,7 @@ describe('letting another account into a profile', () => {
   });
 
   it('is part of the plan, where there are plans', async () => {
-    Object.assign(process.env, { SPINE_BILLING: 'on', STRIPE_SECRET_KEY: ['sk', 'test', 'x'].join('_'), STRIPE_WEBHOOK_SECRET: 's' });
+    Object.assign(process.env, { ...STAND_IN_ENV });
     const free = await createTestUser('free-owner@spine.test', { createdAt: '2020-01-01T00:00:00.000Z' });
     const cookie = await loginAs(app, free.email, free.password);
     await app.inject({ method: 'PUT', url: '/api/vault/keys', headers: { cookie }, payload: { auth_value: fakeAuthValue(), keys: fakeVaultKeys() } });

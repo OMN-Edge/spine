@@ -33,8 +33,8 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-/** Tests, and their support: the folders of tests, the helpers under `testing/`, and a plugin kind's contract suite in billing (`plugins/<kind>/contract.ts`, run by the tests and left out of the build). */
-const TEST_PATH = /(^|\/)(__tests__|__integration__|testing)\/|\.test\.tsx?$|^billing\/service\/src\/plugins\/[^/]+\/contract\.ts$/;
+/** Tests, and their support: the folders of tests, and the helpers under `testing/`. */
+const TEST_PATH = /(^|\/)(__tests__|__integration__|testing)\/|\.test\.tsx?$/;
 const isTest = (file: string) => TEST_PATH.test(rel(file));
 /** The Node tools exist to run the whole app on Node in tests, so they are test support, not production. */
 const NODE_TOOLS = /^server\/src\/native\//;
@@ -203,32 +203,21 @@ describe('S14 — accounts and sign-in have one door', () => {
   });
 });
 
-describe('S15 — billing is a service of its own that imports nothing of Spine\u2019s', () => {
-  /** What each part of billing may import beyond its own files and Node: the client nothing; the service the client by name, and pdfkit, which draws an invoice (`plugins/tax/anaf/document.ts`). */
-  const ALLOWED: Record<string, Set<string>> = { 'billing/client/': new Set(), 'billing/service/': new Set(['billing-client', 'pdfkit']) };
-  it('imports only its own files, Node\u2019s built-ins and the packages on the list, tests included (so it can be taken out of the repository as it is)', () => {
-    const offenders: string[] = [];
-    for (const [part, packages] of Object.entries(ALLOWED)) {
-      for (const file of walk(path.join(repo, part, 'src'))) {
-        for (const spec of specifiers(file)) {
-          if (isRelative(spec)) { if (!target(file, spec).startsWith(`${part}src/`)) offenders.push(`${rel(file)} -> ${spec}`); continue; }
-          // A test may use its runner, and PDF.js to read back a PDF it made (both declared as the service's dev dependencies).
-          if (isTest(file) && ['vitest', 'pdfjs-dist'].includes(packageOf(spec))) continue;
-          if (!BUILTINS.has(spec) && !packages.has(packageOf(spec))) offenders.push(`${rel(file)} -> ${spec} (a package: add it to this check and say why, or leave it out)`);
-        }
-      }
-    }
-    expect(offenders).toEqual([]);
-  });
+describe('S15 — billing is a service of its own, reached through the client it releases', () => {
+  const NAME = '@omn-edge/onorat-client';
+  const RELEASE = /^https:\/\/github\.com\/OMN-Edge\/onorat-client\/releases\/download\/v(\d+\.\d+\.\d+)\/omn-edge-onorat-client-\1\.tgz$/;
 
-  it('is built before the server and declared by it, and both parts are in the lockfile\u2019s workspaces', () => {
-    const root = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8')) as { workspaces: string[]; scripts: Record<string, string> };
-    expect(root.workspaces).toEqual(expect.arrayContaining(['billing/client', 'billing/service']));
-    expect(root.scripts['build:server']).toMatch(/build:billing.*spine-server/);
-    expect(root.scripts.build).toMatch(/build:billing.*spine-server.*spine-web/);
-    expect(root.scripts['build:billing']).toMatch(/billing-client.*billing-service/);
-    const server = JSON.parse(fs.readFileSync(path.join(repo, 'server/package.json'), 'utf8')) as { dependencies: Record<string, string> };
-    expect(Object.keys(server.dependencies)).toEqual(expect.arrayContaining(['billing-client', 'billing-service']));
+  it('is declared by the server and the web app as the same release\u2019s file, held by its hash in the lockfile, and has no copy in this repository', () => {
+    const of = (file: string) => JSON.parse(fs.readFileSync(path.join(repo, file), 'utf8')) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string>; workspaces?: string[] };
+    const given = of('server/package.json').dependencies![NAME]!;
+    expect(given).toMatch(RELEASE);
+    expect(of('web/package.json').dependencies![NAME]).toBe(given);
+    for (const other of ['package.json', 'core/package.json']) expect({ ...of(other).dependencies, ...of(other).devDependencies }, other).not.toHaveProperty(NAME);
+    const lock = JSON.parse(fs.readFileSync(path.join(repo, 'package-lock.json'), 'utf8')) as { packages: Record<string, { resolved?: string; integrity?: string }> };
+    expect(lock.packages[`node_modules/${NAME}`]?.resolved).toBe(given);
+    expect(lock.packages[`node_modules/${NAME}`]?.integrity).toMatch(/^sha512-/);
+    expect(of('package.json').workspaces).toEqual(['core', 'server', 'web']);
+    expect(fs.existsSync(path.join(repo, 'billing'))).toBe(false);
   });
 });
 
@@ -255,49 +244,35 @@ describe('S17 — the chat is chat-kit, a package of its own, installed from its
   });
 });
 
-describe('S16 — Spine reaches billing through its client alone', () => {
-  /** Where Spine keeps its side of billing: the client, the events it reacts to, its copy of the subscriptions, and (while billing runs in this process) the store billing is given. */
+describe('S16 — Spine reaches billing through one folder', () => {
+  /** Where Spine keeps its side of billing: the client over its settings, the events it is told, its copy of the subscriptions, and an account leaving. */
   const SIDE = 'server/src/billing/';
   const spine = () => [...production('core'), ...production('server'), ...production('web')].filter(f => !rel(f).startsWith(SIDE));
-  /** The code of a file without its comments and without the paths of its routes, so prose, and an address the web app or a provider calls, are not a use of anything. */
-  const code = (file: string) => fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/[^\n]*$/gm, '').replace(/(['"`])\/(api|admin)\/[^'"`]*\1/g, "''");
+  /** The code of a file without its comments, so prose is not a use of anything. */
+  const code = (file: string) => fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/[^\n]*$/gm, '');
+  const reaches = (spec: string) => packageOf(spec) === '@omn-edge/onorat-client';
+  const PROVIDER = /stripe|billyou|anaf\b|efactura/i;
 
-  it('imports billing-client and nothing else of billing, outside its own side', () => {
-    const offenders: string[] = [];
-    for (const file of spine()) {
-      for (const spec of specifiers(file)) {
-        if (packageOf(spec) === 'billing-service') offenders.push(`${rel(file)} -> ${spec}`);
-        if (isRelative(spec) && /^billing\//.test(target(file, spec))) offenders.push(`${rel(file)} -> ${spec} (by path)`);
-      }
-    }
-    expect(offenders).toEqual([]);
+  it('imports the service\u2019s client in that folder alone, by its name; the web app\u2019s one file that opens the checkout imports its browser part, which makes no call', () => {
+    const outside = spine().flatMap(file => specifiers(file).filter(reaches).map(spec => `${rel(file)} -> ${spec}`));
+    expect(outside).toEqual(['web/src/checkout.ts -> @omn-edge/onorat-client/checkout']);
+    const inside = production('server').filter(f => rel(f).startsWith(SIDE)).flatMap(specifiers).filter(reaches);
+    expect([...new Set(inside)]).toEqual(['@omn-edge/onorat-client']);
   });
 
-  /** The one file of Spine that hands billing its tables (billing's store port over the accounts store, while billing runs in this process). */
-  const PORT = `${SIDE}store.ts`;
-  /** A call of a repository of billing's tables, or a use of them handed on (`store.billing`, `getAccountsStore().catalog`). */
-  const readsBilling = (text: string) => /\.(billing|catalog)\.[A-Za-z]+\(|\befactura[A-Z][A-Za-z]*\(|\b(store|tx|accounts|getAccountsStore\(\)|store\(\))\.(billing|catalog)\b/.test(text);
-
-  it('reads none of billing\u2019s tables but through the store port: no store.billing nor store.catalog anywhere in the server or core, its own side included, but in the port (the store itself implements them; the web app has no store)', () => {
-    const files = [...production('core'), ...production('server')].filter(f => !rel(f).startsWith('core/src/store/') && rel(f) !== PORT);
-    const offenders = files.filter(f => readsBilling(code(f))).map(rel);
-    expect(offenders).toEqual([]);
+  it('writes the service\u2019s address in no code: it is a setting, since its sandbox and the live service are two', () => {
+    const all = [...spine(), ...production('server').filter(f => rel(f).startsWith(SIDE))];
+    expect(all.filter(f => /onorat\.(ro|com|eu|net|cocinda)/i.test(code(f))).map(rel)).toEqual([]);
   });
 
-  // E3: the web app's billing screens (the operator's pages, the checkout) are unchanged by the separation and still show the providers by name; they move to billing's own admin later.
-  it('names no payment, invoicing or tax provider in the server\u2019s or core\u2019s code, but in the legal texts and in the store, which holds billing\u2019s tables until billing has its own', () => {
-    const offenders = spine().filter(f => !rel(f).startsWith('core/src/store/') && !rel(f).startsWith('web/') && rel(f) !== 'server/src/legal.ts')
-      .filter(f => /stripe|billyou|anaf|efactura/i.test(code(f))).map(rel);
-    expect(offenders).toEqual([]);
+  it('names no payment, invoicing or tax provider in the server\u2019s, core\u2019s or web app\u2019s code: which ones there are is the service\u2019s', () => {
+    // The names of the settings and secrets Spine's own billing had, warned of at start-up and kept from the relay, are in SIDE's settings.
+    expect(spine().filter(f => PROVIDER.test(code(f))).map(rel)).toEqual([]);
   });
 
-  it('the checks above can fail: they see an import, a table read and a provider\u2019s name', () => {
-    expect(packageOf('billing-service/api/app.js')).toBe('billing-service');
-    expect(readsBilling(code(path.join(repo, PORT)))).toBe(true);
-    expect(readsBilling('const sub = await store.billing.get(userId);')).toBe(true);
-    expect(readsBilling('const { total } = await getAccountsStore().catalog.list();')).toBe(true);
-    expect(readsBilling('const port = { billing: store.billing };')).toBe(true);
-    expect(/stripe|billyou|anaf|efactura/i.test(code(path.join(repo, 'server/src/billing/settings.ts')) + 'stripe')).toBe(true);
+  it('the checks above can fail: they see an import and a provider\u2019s name', () => {
+    expect(reaches('@omn-edge/onorat-client/sub')).toBe(true);
+    expect(PROVIDER.test(code(path.join(repo, SIDE, 'settings.ts')))).toBe(true);
   });
 });
 

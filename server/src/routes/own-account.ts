@@ -2,15 +2,15 @@ import type { FastifyInstance } from 'fastify';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { isSupportedLanguage } from 'spine-core/languages.js';
 import { isTimeZone } from '../mail/when.js';
-import { deleteAccount, wipeAccount } from '../identity/index.js';
+import { DeletionUnfinished, deleteAccount, wipeAccount } from '../identity/index.js';
 import { accountDeletedMail, mailAfter, recordsErasedMail, securityChangeMail } from '../identity/index.js';
 import { lifecycleMailStopped, resumeLifecycleMail, stopLifecycleMail } from '../lifecycle.js';
 import { currentOperator } from '../operator.js';
 import { HEALTH_CONSENT_VERSION, LEGAL_DOCS, TERMS_VERSION, consentNeeded, legalText, type LegalDoc } from '../legal.js';
 import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
 import { logger } from 'spine-core/logger.js';
-import { subscriptionOpen } from 'spine-core/billing/plans.js';
-import { subscriptionOf } from '../billing/subscription.js';
+import { stillRenews } from '../billing/subscription.js';
+import { BillingHolds, holdsReply } from '../billing/leave.js';
 
 export async function ownAccountRoutes(app: FastifyInstance) {
   // The texts a person agrees to. Public: they are read before an account exists.
@@ -99,13 +99,18 @@ export async function ownAccountRoutes(app: FastifyInstance) {
     if (typeof req.body?.confirm !== 'string' || req.body.confirm.trim().toLowerCase() !== user.email.toLowerCase()) {
       return reply.status(400).send({ error: 'type your email address to confirm' });
     }
-    // Leaving does not stop a subscription at the payment provider, and a person who left would go on being charged: cancel it first.
-    const sub = await subscriptionOf(getAccountsStore(), req.userId);
-    if (sub && sub.kind !== 'granted' && !sub.cancel_scheduled && subscriptionOpen(sub, new Date())) {
-      return reply.status(409).send({ error: 'cancel the subscription first (billing, manage), then delete the account', code: 'subscription_active' });
+    // A plan that renews is stopped by the person first, knowingly: leaving ends it that day, and nothing of what was paid is given back.
+    if (await stillRenews(getAccountsStore(), req.userId)) {
+      return reply.status(409).send({ error: 'cancel the plan first (on the account page), then delete the account', code: 'subscription_active' });
     }
     const farewell = accountDeletedMail(user, new Date().toISOString());
-    const summary = await deleteAccount(req.userId);
+    let summary: Awaited<ReturnType<typeof deleteAccount>>;
+    try { summary = await deleteAccount(req.userId); } catch (err) {
+      if (err instanceof DeletionUnfinished) return reply.status(500).send({ error: err.message, code: err.code });
+      if (!(err instanceof BillingHolds)) throw err;
+      const { status, body } = holdsReply(err);
+      return reply.status(status).send(body);
+    }
     logger.info('an account was deleted by its owner', { objects: summary.objects });
     mailAfter(req.userId, farewell, 'account deleted');
     await req.session.destroy();

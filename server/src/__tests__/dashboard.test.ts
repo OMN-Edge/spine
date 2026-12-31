@@ -36,7 +36,7 @@ describe('the dashboard', () => {
     const cookieAdmin = await loginAs(app, admin.email, admin.password);
     const res = await app.inject({ method: 'GET', url: '/api/admin/dashboard', headers: { cookie: cookieAdmin } });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ accounts: { founding: { limit: 500 } }, funnel: { signups: expect.any(Number) }, guardrails: expect.any(Array) });
+    expect(res.json()).toMatchObject({ accounts: { founding: null }, funnel: { signups: expect.any(Number) }, guardrails: expect.any(Array) });
   });
 
   it('is read by the marketing role too, which can change nothing', async () => {
@@ -111,7 +111,7 @@ describe('the dashboard', () => {
     }
     // A change binds the relay at once on this instance, with no file.
     const user = await createTestUser('ceiling-sub@spine.test', { createdAt: '2020-01-01T00:00:00.000Z' });
-    await putSubscription(store(), { user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'year', plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: '2020-01-01T00:00:00.000Z' });
+    await putSubscription(store(), { user_id: user.id, provider: 'operator', interval: 'year', plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: '2020-01-01T00:00:00.000Z' });
     const gate = createRelayGate(() => store());
     expect(await gate.admit(user.id, 'agent', { work: 'question-ceiling-0001' })).toBeNull();
     expect((await put(asAdmin, 'premium.yearly.messages', 1)).statusCode).toBe(200);

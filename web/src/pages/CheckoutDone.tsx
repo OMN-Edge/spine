@@ -16,44 +16,58 @@ import { wherePersonWas } from '../safe-path';
 import { action } from '../components/buttons';
 
 /**
- * Where the payment provider sends the person back after paying, and the first thing they read: that the payment arrived, what was paid, where the invoice is and when the plan
- * renews. The page is a full load, so the records are locked again; it is drawn before the password is asked, since all it shows is the account's plan and its invoice, which
+ * Where a purchase ends, inside the app when the payment page was opened over it (`checkout.ts`), or by the billing service sending the person back from that page's own address (`onorat=done&bought=<product>`, or `onorat=back` when they left it without paying, which goes on to the plans), and the first thing they read: that the payment arrived, what was paid, where the invoice is and when the plan
+ * renews. Coming back from another address is a full load, so the records are locked again; the page is drawn before the password is asked, since all it shows is the account's plan and its invoice, which
  * the server tells a signed-in session (`/api/billing`, `/api/billing/invoices`). It asks nothing of the device's core and opens nothing of the vault.
  *
- * A plan is the account's only once the provider has told this server (a signed message that takes a few seconds), so the page says it is waiting, asks again every two seconds,
+ * A plan is the account's only once the billing service has told this server (a signed message, or the answer to this page's own question, `paid`), so the page says it is waiting, asks again every two seconds,
  * and says what was bought once it is there. After a minute it says how it will know, and goes on asking, more slowly, so that it corrects itself. The day of the renewal
- * is the provider's to say, in a second message: until the server has it the page names none (`renewalAwaited`) and goes on asking, so the line appears with the true day.
+ * is the payment provider's to say, and may come later: until the server has it the page names none (`renewalAwaited`) and goes on asking, so the line appears with the true day.
  */
 const EVERY_MS = 2000;
 const SLOWLY_MS = 10_000;
 const LATE_AFTER_MS = 60_000;
-/** An invoice that has not come by now is not waited for here: the account page has it when it is made. */
-const INVOICE_WAIT_MS = 5 * 60_000;
-/** Where the address names no payment (an older link), the invoice is the account's newest, if it was made in the last minutes. */
+/** An invoice that has not come by now is not waited for here: the account page has it when it is made, and a purchase that a code made free has none. */
+const INVOICE_WAIT_MS = 2 * 60_000;
+/** The invoice of this payment is the account's newest, if it was made in the last minutes. */
 const RECENT_MS = 10 * 60_000;
 
-/** Whether what was bought is the account's: a plan the provider bills, or pages of a top-up left to use. */
-export function arrived(bought: string, billing: BillingView | null): boolean {
-  if (!billing) return false;
-  if (bought === 'page_topup') return (billing.addons?.page_topup.pages_left ?? 0) > 0;
-  const paid = billing.plan === 'essential' || billing.plan === 'premium' || billing.plan === 'family';
-  return paid && billing.subscription?.provider === 'stripe';
-}
-
-/** Whether a plan that has arrived still has no day for its renewal: the provider's word of the subscription is not here yet (a plan that is ending has none to come). */
-export function renewalAwaited(bought: string, billing: BillingView | null): boolean {
-  const sub = billing?.subscription;
-  return bought === 'plan' && arrived(bought, billing) && !!sub && !sub.renews_at && !sub.ends_at;
+/** What was bought, from the product's id in the address (`plans/products.ts` on the server): a plan (the founding price is Premium's), or the pages bought once. Null: no purchase of ours. */
+export type Bought = 'essential' | 'premium' | 'family' | 'page_topup';
+export function boughtOf(params: URLSearchParams): Bought | null {
+  const id = params.get('bought');
+  if (id === 'founding') return 'premium';
+  return id === 'essential' || id === 'premium' || id === 'family' || id === 'page_topup' ? id : null;
 }
 
 /**
- * The page, from what is known: the plan as the server has it, the invoice of this payment once it is in the account's list, whether a minute has passed with no word from the
- * provider, and whether the password is still to be asked.
+ * Where an address that names no purchase goes on to: the plans, when the payment page was left unpaid (the password box met first says that nothing was charged, `leftPayment`); and
+ * for something done on the provider's page that was no purchase (the card changed), the tab that says so and closes (`BillingReturned.tsx`). Null: this page's own.
  */
-export function DoneView({ bought, billing, invoice, late, locked, contact }: {
-  bought: 'plan' | 'page_topup';
+export const goesOnTo = (params: URLSearchParams): string | null => (params.get('onorat') === 'back' ? '/plans?payment=left' : boughtOf(params) ? null : '/billing/returned');
+
+/** Whether what was bought is the account's: the plan bought, paid for, or the pages of this purchase (the server says so: pages of an earlier one may be left). */
+export function arrived(bought: Bought, billing: BillingView | null): boolean {
+  if (!billing) return false;
+  if (bought === 'page_topup') return billing.addons?.page_topup.arrived === true;
+  return billing.plan === bought && !!billing.subscription && billing.subscription.provider !== 'operator';
+}
+
+/** Whether a plan that has arrived still has no day for its renewal (a plan that is ending has none to come). */
+export function renewalAwaited(bought: Bought, billing: BillingView | null): boolean {
+  const sub = billing?.subscription;
+  return bought !== 'page_topup' && arrived(bought, billing) && !!sub && !sub.renews_at && !sub.ends_at;
+}
+
+/**
+ * The page, from what is known: the plan as the server has it, the invoice of this payment once it is in the account's list (and whether it is still waited for), whether a minute has
+ * passed with no word of the payment, and whether the password is still to be asked.
+ */
+export function DoneView({ bought, billing, invoice, invoiceWaited, late, locked, contact }: {
+  bought: Bought;
   billing: BillingView | null;
   invoice: InvoiceRow | null;
+  invoiceWaited: boolean;
   late: boolean;
   locked: boolean;
   contact: string | null;
@@ -74,7 +88,7 @@ export function DoneView({ bought, billing, invoice, late, locked, contact }: {
 
   const facts: ReceiptFact[] = [];
   if (!here) {
-    facts.push({ id: 'paid', state: 'waiting', children: <p className={statement}>{t('Waiting for Stripe’s confirmation')}</p> });
+    facts.push({ id: 'paid', state: 'waiting', children: <p className={statement}>{t('Waiting for the payment to be confirmed')}</p> });
   } else {
     const paidSum = invoice && typeof invoice.total_minor === 'number' && invoice.currency ? format.money(invoice.total_minor, invoice.currency) : null;
     facts.push({
@@ -83,13 +97,13 @@ export function DoneView({ bought, billing, invoice, late, locked, contact }: {
         {invoice?.what && <p className={aside}>{invoice.what}</p>}
       </>,
     });
-    // Where the operator issues invoices: this payment's, by its number once it is made.
-    if (billing?.billing_details) {
+    // This payment's invoice, by its number once it is made; one that does not come (a purchase a code made free has none) is no longer spoken of.
+    if (invoice || invoiceWaited) {
       facts.push(invoice
         ? { id: 'invoice', state: 'done', children: <><p className={statement}>{t('Invoice {number} is on your account page.', { number: invoice.number })}</p><p className={aside}>{t('As a PDF, to download whenever you need it.')}</p></> }
         : { id: 'invoice', state: 'waiting', children: <><p className={statement}>{t('Your invoice is being made.')}</p><p className={aside}>{t('It will be on your account page, and we send you an email when it is ready.')}</p></> });
     }
-    if (bought === 'plan' && sub?.renews_at && !sub.ends_at) {
+    if (bought !== 'page_topup' && sub?.renews_at && !sub.ends_at) {
       const when = format.date(sub.renews_at);
       facts.push({
         id: 'renewal', state: 'ahead', children: <>
@@ -103,7 +117,7 @@ export function DoneView({ bought, billing, invoice, late, locked, contact }: {
   const heading = here
     ? bought === 'page_topup' ? t('100 pages added.') : t('{plan} is active.', { plan: NAME[plan] ?? '' })
     : late ? t('The payment is not confirmed yet.') : t('Confirming your payment…');
-  const archive = here && bought === 'plan' ? importLeft(billing) : 0;
+  const archive = here && bought !== 'page_topup' ? importLeft(billing) : 0;
   return (
     <div className="min-h-screen bg-gray-50">
       <header className="mx-auto flex max-w-6xl items-center justify-between px-5 py-5 sm:px-8">
@@ -116,9 +130,9 @@ export function DoneView({ bought, billing, invoice, late, locked, contact }: {
           <p className="mt-6 max-w-xl text-lg text-gray-700 lg:text-xl lg:leading-relaxed">
             {here && (bought === 'page_topup' ? t('They are used once this month’s pages are, and do not run out at the end of the month.') : GIVES[plan] ?? '')}
             {here && archive > 0 && <> {tn(archive, 'And {n} more page once, to bring in the papers you already have.', 'And {n} more pages once, to bring in the papers you already have.')}</>}
-            {!here && !late && t('Stripe usually confirms a payment within seconds. This page says so when it does.')}
+            {!here && !late && t('A payment is usually confirmed within seconds. This page says so when it is.')}
             {!here && late && <>
-              {t('Stripe usually confirms a payment within seconds, and this page says so when it does; nothing more is needed from you. If you were charged and nothing changes within an hour, write to us.')}
+              {t('A payment is usually confirmed within seconds, and this page says so when it is; nothing more is needed from you. If you were charged and nothing changes within an hour, write to us.')}
               {contact && <> {contact.includes('@') ? <a href={`mailto:${contact}`} className="text-brand-600 underline">{contact}</a> : contact}</>}
             </>}
           </p>
@@ -137,42 +151,47 @@ export function DoneView({ bought, billing, invoice, late, locked, contact }: {
 }
 
 export default function CheckoutDone() {
-  const { authenticated, demo, deviceState } = useAuth();
+  const { authenticated, demo } = useAuth();
   const location = useLocation();
-  const billing = useBilling();
-  const operator = useOperator();
   const [params] = useSearchParams();
-  const bought = params.get('bought') === 'page_topup' ? 'page_topup' : 'plan';
-  // The checkout's own reference, which the provider puts in the address it sends the person back to: the invoice of this payment carries it.
-  const ref = params.get('ref');
+  const bought = boughtOf(params);
+  if (demo) return <Navigate to="/" replace />;
+  const elsewhere = goesOnTo(params);
+  if (elsewhere || !bought) return <Navigate to={elsewhere ?? '/plans'} replace />;
+  if (!authenticated) return <Navigate to="/login" replace state={{ from: wherePersonWas(location) }} />;
+  return <Waiting bought={bought} />;
+}
+
+function Waiting({ bought }: { bought: Bought }) {
+  const { deviceState } = useAuth();
+  const billing = useBilling({ paid: true });
+  const operator = useOperator();
   const here = arrived(bought, billing);
   const [invoice, setInvoice] = useState<InvoiceRow | null>(null);
+  const [invoiceGivenUp, setInvoiceGivenUp] = useState(false);
   const [late, setLate] = useState(false);
   const since = useRef(Date.now());
-  const invoiceAwaited = here && !!billing?.billing_details && !invoice;
+  const invoiceAwaited = here && !invoice && !invoiceGivenUp;
   const renewalWaited = renewalAwaited(bought, billing);
-  const signedIn = authenticated && !demo;
 
   useEffect(() => {
-    if (!signedIn || (here && !invoiceAwaited && !renewalWaited)) return;
+    if (here && !invoiceAwaited && !renewalWaited) return;
     let timer = 0;
     const ask = () => {
       const waited = Date.now() - since.current;
       if (!here) { planChanged(); if (waited > LATE_AFTER_MS) setLate(true); }
-      else if (waited > INVOICE_WAIT_MS) return;
+      else if (waited > INVOICE_WAIT_MS) { setInvoiceGivenUp(true); return; }
       else {
         // The plan is here: its invoice and the day it renews follow, each asked for until it is known.
         if (renewalWaited) planChanged();
-        if (invoiceAwaited) void api.billing.invoices(1, 5).then(r => { const found = r.invoices.find(i => (ref ? i.ref === ref : !i.credit_note && Date.now() - Date.parse(i.at) < RECENT_MS)); if (found) setInvoice(found); }).catch(() => undefined);
+        if (invoiceAwaited) void api.billing.invoices(1, 5).then(r => { const found = r.invoices.find(i => !i.credit_note && Date.now() - Date.parse(i.at) < RECENT_MS); if (found) setInvoice(found); }).catch(() => undefined);
       }
       timer = window.setTimeout(ask, waited > LATE_AFTER_MS ? SLOWLY_MS : EVERY_MS);
     };
     // The invoice is usually made by the time the plan is here: asked for at once, the plan after the first wait.
     timer = window.setTimeout(ask, here && invoiceAwaited ? 0 : EVERY_MS);
     return () => window.clearTimeout(timer);
-  }, [signedIn, here, invoiceAwaited, renewalWaited, ref]);
+  }, [here, invoiceAwaited, renewalWaited]);
 
-  if (demo) return <Navigate to="/" replace />;
-  if (!authenticated) return <Navigate to="/login" replace state={{ from: wherePersonWas(location) }} />;
-  return <DoneView bought={bought} billing={billing} invoice={invoice} late={late && !here} locked={deviceState === 'locked'} contact={operator?.contact ?? null} />;
+  return <DoneView bought={bought} billing={billing} invoice={invoice} invoiceWaited={invoiceAwaited} late={late && !here} locked={deviceState === 'locked'} contact={operator?.contact ?? null} />;
 }

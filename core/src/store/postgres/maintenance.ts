@@ -1,5 +1,5 @@
 import type { MaintenanceRepository } from '../types.js';
-import { changed, many, type Query } from './query.js';
+import { changed, countOf, many, one, type Query } from './query.js';
 
 /**
  * Boot-time operations across all rows, run by the process itself. No acting user (the third documented exception to P12's rule).
@@ -10,6 +10,21 @@ export function maintenanceRepository(q: Query): MaintenanceRepository {
   return {
     async snapshotTo() {
       throw new Error('a Postgres database is backed up by its host (managed backups, or pg_dump), not by a snapshot file');
+    },
+
+    async oldBilling() {
+      const there = async (table: string) => (await one<{ at: string | null }>(q, 'SELECT to_regclass($1)::text AS at', [table]))?.at != null;
+      // Made by that billing and by nothing since; `subscriptions` is still made in every database.
+      const [invoices, withdrawals] = [await there('invoice_queue'), await there('withdrawal_requests')];
+      if (!invoices && !withdrawals) return null;
+      const count = async (held: boolean, query: string) => (held ? countOf(q, query) : 0);
+      return {
+        subscriptions: await count(true, "SELECT COUNT(*) AS n FROM subscriptions WHERE provider <> 'operator' AND status <> 'canceled'"),
+        invoices: await count(invoices, "SELECT COUNT(*) AS n FROM invoice_queue WHERE state <> 'done'"),
+        withdrawals: await count(withdrawals, "SELECT COUNT(*) AS n FROM withdrawal_requests WHERE state = 'requested'"),
+        // A place stayed taken when its account was deleted: each was counted by the day too, with no account in it.
+        founding: Math.max(await count(true, 'SELECT COUNT(*) AS n FROM subscriptions WHERE founding = 1'), await count(true, "SELECT COALESCE(SUM(n), 0) AS n FROM metrics WHERE name = 'founding_taken'")),
+      };
     },
 
     async claimDueReminders(today, at) {

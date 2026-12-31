@@ -61,7 +61,7 @@ export default function People({ email }: { email: string | null }) {
 
 function JobSelect({ label, value, onChange, levels }: { label: string; value: JobLevel; onChange: (v: JobLevel) => void; levels: JobLevel[] }) {
   const { t } = useI18n();
-  // Support is on or off; billing and marketing each may look, or may change.
+  // Support is on or off; billing may look (what changes a payment is on the billing service's own dashboard); marketing may look, or may change.
   const words: Record<JobLevel, string> = { off: t('off'), look: t('may look'), change: levels.length === 2 ? t('on') : t('may change') };
   return (
     <label className="text-sm text-gray-800">{label}{' '}
@@ -87,7 +87,7 @@ function PersonRow({ p, onChange, keyView, email, onGiven }: { p: StaffPerson; o
       ) : (
         <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-2">
           <JobSelect label={t('Support')} value={p.support ? 'change' : 'off'} levels={['off', 'change']} onChange={v => onChange({ ...jobs, support: v !== 'off' })} />
-          <JobSelect label={t('Billing')} value={p.billing} levels={['off', 'look', 'change']} onChange={v => onChange({ ...jobs, billing: v })} />
+          <JobSelect label={t('Billing')} value={p.billing === 'off' ? 'off' : 'look'} levels={['off', 'look']} onChange={v => onChange({ ...jobs, billing: v })} />
           <JobSelect label={t('Marketing')} value={p.marketing} levels={['off', 'look', 'change']} onChange={v => onChange({ ...jobs, marketing: v })} />
           <button type="button" onClick={() => onChange({ support: false, billing: 'off', marketing: 'off' })} className="ml-auto text-sm text-gray-600 hover:text-red-700">{t('Remove')}</button>
         </div>
@@ -151,7 +151,7 @@ function AddPerson({ onAdd }: { onAdd: (email: string, jobs: Jobs) => Promise<vo
       <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-2">
         <input type="email" required value={address} onChange={e => setAddress(e.target.value)} placeholder={t('The address of their Spine account')} aria-label={t('The address of their Spine account')} className="min-w-[16rem] flex-1 rounded border border-gray-300 px-3 py-1.5 text-sm" />
         <JobSelect label={t('Support')} value={jobs.support ? 'change' : 'off'} levels={['off', 'change']} onChange={v => setJobs({ ...jobs, support: v !== 'off' })} />
-        <JobSelect label={t('Billing')} value={jobs.billing} levels={['off', 'look', 'change']} onChange={v => setJobs({ ...jobs, billing: v })} />
+        <JobSelect label={t('Billing')} value={jobs.billing} levels={['off', 'look']} onChange={v => setJobs({ ...jobs, billing: v })} />
         <JobSelect label={t('Marketing')} value={jobs.marketing} levels={['off', 'look', 'change']} onChange={v => setJobs({ ...jobs, marketing: v })} />
         <button type="submit" className={action({ kind: 'outlined' })}>{t('Add')}</button>
       </div>

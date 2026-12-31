@@ -43,7 +43,7 @@ Set once: `PROJECT_ID=your-project`, `REGION=europe-west4`, `ZONE=europe-west4-a
    gcloud compute addresses describe spine-ip --region=$REGION --format='value(address)'
    ```
 
-4. **DNS** at the registrar of `spinevault.eu`: an A record for `spinevault.eu` and one for `relay.spinevault.eu`, both to the address printed above. Caddy gets a certificate for each by itself once they resolve, so wait for them before step 6. The card is paid on Stripe's own page ([billing.md](billing.md)), which is not on this machine and needs no record of yours.
+4. **DNS** at the registrar of `spinevault.eu`: an A record for `spinevault.eu` and one for `relay.spinevault.eu`, both to the address printed above. Caddy gets a certificate for each by itself once they resolve, so wait for them before step 6. Plans are paid for on the billing service's page ([billing.md](billing.md)), which is not on this machine and needs no record of yours.
 
 5. **Docker and the code on the machine.**
 
@@ -85,7 +85,7 @@ Set once: `PROJECT_ID=your-project`, `REGION=europe-west4`, `ZONE=europe-west4-a
 
 - **Brevo:** the sending domain `spinevault.eu` with SPF, DKIM and DMARC records at the registrar, a verified sender `notices@spinevault.eu`, the API key. The mail's mark is served from `https://spinevault.eu/icons/`, so the site must be up for it to show.
 - **Vertex AI:** the settings of [relay.md](relay.md), "Before the first real user", and Claude, if used, enabled in Model Garden by an administrator.
-- **Stripe:** [billing.md](billing.md); uncomment the billing block of `.env` only when every value is there, and restart (`docker compose up -d`). **The relay reads the server's database** (`compose.yaml` gives it the `data` volume): with plans on it asks the accounts store what each account may do, and an account it does not hold is refused (`plan_required`, SECURITY.md **S-64**). Both containers open one SQLite file on one disk, which is fine on a local volume; on a network filesystem it is not, and at a scale where their writes wait on each other, put both on Postgres (`SPINE_STORE=postgres`, `SPINE_DATABASE_URL`, and `SPINE_RELAY_DATA=relay-data` in `.env` so that the relay does not keep the vault's volume); try a read of a document with a test account before the first customer.
+- **Plans:** [billing.md](billing.md); uncomment the billing block of `.env` only when every value is there, and restart (`docker compose up -d`). **The relay reads the server's database** (`compose.yaml` gives it the `data` volume): with plans on it asks the accounts store what each account may do, and an account it does not hold is refused (`plan_required`, SECURITY.md **S-64**). Both containers open one SQLite file on one disk, which is fine on a local volume; on a network filesystem it is not, and at a scale where their writes wait on each other, put both on Postgres (`SPINE_STORE=postgres`, `SPINE_DATABASE_URL`, and `SPINE_RELAY_DATA=relay-data` in `.env` so that the relay does not keep the vault's volume); try a read of a document with a test account before the first customer.
 - **Addresses:** `security@spinevault.eu` (in `SECURITY.md`) and `privacy@spinevault.eu` (`SPINE_OPERATOR_PRIVACY_CONTACT`) and the one for everything else (`SPINE_OPERATOR_CONTACT`), and `SPINE_OPERATOR_SECURITY_CONTACT`, which the server publishes at `/.well-known/security.txt`, must exist before anyone writes to them.
 
 ## Updating

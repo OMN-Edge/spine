@@ -10,8 +10,8 @@ import accountSource from '../pages/Account.tsx?raw';
 import planCardSource from './PlanCard.tsx?raw';
 
 /**
- * The account's plan tile, in each state it must handle. What the plan is comes from the server; the card, the cancelling and the invoices are the
- * provider's page, which the buttons open where the person asked (`api.billing.portal`). Nothing here is drawn for an instance with no plans.
+ * The account's plan tile, in each state it must handle. What the plan is comes from the server; the card is changed on
+ * the provider's page (`api.billing.portal`), and the plan is stopped or kept here (`api.billing.renewal`). Nothing here is drawn for an instance with no plans.
  */
 const shown = vi.hoisted(() => ({ view: null as BillingView | null }));
 vi.mock('../billing', async importOriginal => ({ ...(await importOriginal<typeof import('../billing')>()), useBilling: () => shown.view }));
@@ -25,11 +25,11 @@ const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;|&#3
 const draw = (view: BillingView) => { shown.view = view; return text(renderToStaticMarkup(<MemoryRouter><PlanCard /></MemoryRouter>)); };
 
 const paid = (sub: Partial<NonNullable<BillingView['subscription']>> = {}, extra: Partial<BillingView> = {}): BillingView => ({
-  enabled: true, plan: 'premium', can_manage: true,
-  subscription: { status: 'active', interval: 'month', founding: false, ends_at: null, renews_at: '2026-12-15T00:00:00.000Z', provider: 'stripe', ...sub },
+  enabled: true, plan: 'premium', can_manage: true, can_renew: true,
+  subscription: { status: 'active', interval: 'month', founding: false, ends_at: null, renews_at: '2026-12-15T00:00:00.000Z', provider: 'payments', ...sub },
   ...extra,
 });
-const ACTIONS = ['Change plan', 'Cancel plan', 'Card and payments'];
+const ACTIONS = ['Change plan', 'Cancel plan', 'Change card'];
 
 describe('the plan tile', () => {
   it('shows nothing where there are no plans', () => {
@@ -75,14 +75,25 @@ describe('the plan tile', () => {
     expect(page).not.toContain('Cancel plan');
     expect(page).not.toContain('Cancelling stops the renewal');
     expect(page).toContain('Keep Premium');
-    expect(page).toContain('Card and payments');
+    expect(page).toContain('Change card');
     expect(draw(paid())).not.toContain('Keep Premium');
+  });
+
+  it('puts a payment that is owed before anything it sells and before the allowances, with the way to settle it', () => {
+    const prices = { currency: 'EUR', premium: { year: 49, month: 4.99 }, founding: { year: 39 }, addons: { page_topup: 19.99 } };
+    const page = draw(paid({ status: 'past_due' }, { prices, addons: { page_topup: { buyable: true, pages_left: 3 } } } as never));
+    const at = ['Your last payment did not go through', 'Update payment method', 'Try the payment again', 'Extra pages', 'Add 100 pages for'].map(words => page.indexOf(words));
+    expect(at.every(i => i >= 0)).toBe(true);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(page.split('Update payment method')).toHaveLength(2);
   });
 
   it('says a payment did not go through, and puts the card first', () => {
     const page = draw(paid({ status: 'past_due' }));
     expect(page).toContain('Your last payment did not go through');
-    expect(page.indexOf('Update payment method')).toBeLessThan(page.indexOf('Card and payments'));
+    expect(page.indexOf('Update payment method')).toBeLessThan(page.indexOf('Cancel plan'));
+    // The card's page is offered once, by the button that matters now.
+    expect(page).not.toContain('Change card');
     expect(page).toContain('Cancel plan');
     expect(draw(paid())).not.toContain('Update payment method');
     // The renewal that failed is not promised above the sentence that says so, and no number of days is made up for the provider's tries.
@@ -105,7 +116,7 @@ describe('the plan tile', () => {
 
   it('says a plan paused after its payment failed at every retry, and that paying resumes it', () => {
     // The plan gives nothing while paused: the account is on the free plan, with the subscription still the provider's.
-    const page = draw({ enabled: true, plan: 'free', can_manage: true, paused: true, subscription: null });
+    const page = draw({ enabled: true, plan: 'free', can_manage: true, paused: true, can_renew: true, subscription: null });
     expect(page).toContain('Your paid plan is paused');
     expect(page).toContain('then your plan resumes as it was');
     expect(page.indexOf('Update payment method')).toBeLessThan(page.indexOf('Try the payment again'));
@@ -119,15 +130,17 @@ describe('the plan tile', () => {
     expect(draw(paid())).not.toContain('Try the payment again');
   });
 
-  it('offers the provider’s page and the billing details only while there is a subscription', () => {
-    // The provider knows the account from a plan that has ended: nothing is left to manage there, and the invoices are on this page.
-    const ended = draw({ enabled: true, plan: 'free', can_manage: true, billing_details: true, subscription: null, prices: { currency: 'EUR', premium: { year: 49, month: 4.99 }, founding: { year: 39 } } } as BillingView);
-    expect(ended).not.toContain('Card and payments');
-    expect(ended).not.toContain('Change billing details');
+  it('offers the card’s page only while there is a subscription', () => {
+    // The billing service knows the account from a plan that has ended: nothing is left to manage, and the invoices are on this page.
+    const ended = draw({ enabled: true, plan: 'free', can_manage: true, subscription: null, prices: { currency: 'EUR', premium: { year: 49, month: 4.99 }, founding: { year: 39 } } } as BillingView);
+    expect(ended).not.toContain('Change card');
     expect(ended).toContain('Choose a plan');
-    const running = draw(paid({}, { billing_details: true }));
-    expect(running).toContain('Card and payments');
-    expect(running).toContain('Change billing details');
+    expect(draw(paid())).toContain('Change card');
+  });
+
+  it('offers no cancelling and no keeping while the billing service does not answer', () => {
+    expect(draw(paid({}, { can_manage: false, can_renew: false }))).not.toContain('Cancel plan');
+    expect(draw(paid({ ends_at: '2026-12-15T00:00:00.000Z', renews_at: null }, { can_renew: false }))).not.toContain('Keep Premium');
   });
 
   it('says what the trial becomes without the word “upgrade”', () => {
@@ -143,7 +156,7 @@ describe('the plan tile', () => {
     const source = planCardSource;
     expect(source).toContain('Your plan ends, and within 14 days we pay back what you paid less the days that have passed');
     expect(source).not.toContain('If we accept');
-    expect(page.indexOf('Card and payments')).toBeLessThan(page.indexOf('Withdraw from this purchase'));
+    expect(page.indexOf('Change card')).toBeLessThan(page.indexOf('Withdraw from this purchase'));
     expect(draw(paid())).not.toContain('Withdraw from this purchase');
   });
 
@@ -151,13 +164,13 @@ describe('the plan tile', () => {
     const page = draw(paid({ renews_minor: 3900, currency: 'EUR' }, { withdrawal: { allowed: false, until: null, requested: true }, addons: { page_topup: { buyable: true, pages_left: 100 } }, prices: { currency: 'EUR', addons: { page_topup: 5 } } } as Partial<BillingView>));
     expect(page).toContain('You have withdrawn from this purchase. Your plan ends');
     for (const gone of ['Renews on', 'Change plan', 'Cancel plan', 'Cancelling stops the renewal', 'Add 100 pages']) expect(page).not.toContain(gone);
-    expect(page).toContain('Card and payments');
+    expect(page).toContain('Change card');
     // Where the renewal was: the first thing under the plan's name.
-    expect(page.indexOf('You have withdrawn')).toBeLessThan(page.indexOf('Card and payments'));
+    expect(page.indexOf('You have withdrawn')).toBeLessThan(page.indexOf('Change card'));
   });
 
   it('offers no payment actions to a plan the operator granted or a seat in someone else\'s plan', () => {
-    for (const view of [paid({ provider: 'operator', ends_at: '2027-01-01T00:00:00.000Z', renews_at: null }, { can_manage: false }), paid({}, { can_manage: false, seat: 'member' })]) {
+    for (const view of [paid({ provider: 'operator', ends_at: '2027-01-01T00:00:00.000Z', renews_at: null }, { can_manage: false, can_renew: false }), paid({}, { can_manage: false, can_renew: false, seat: 'member' })]) {
       const page = draw(view);
       for (const action of ACTIONS) expect(page).not.toContain(action);
     }
@@ -170,7 +183,7 @@ describe('the plan tile', () => {
   const plansLink = (markup: string) => /<a([^>]*href="\/plans"[^>]*)>Choose a plan<\/a>/.exec(markup)?.[1]?.match(/class="([^"]*)"/)?.[1] ?? null;
 
   it('does not sell on the first days of the trial: it shows the days left and one quiet way to the plans', () => {
-    const view = { enabled: true, plan: 'trial', trial_ends_at: inDays(87), can_manage: false, subscription: null, essential: true, prices, founding_left: 12 } as BillingView;
+    const view = { enabled: true, plan: 'trial', trial_ends_at: inDays(87), can_manage: false, subscription: null, essential: true, prices, founding: { places: { left: 12, total: 500 } } } as BillingView;
     const page = draw(view);
     // The trial is named once, with its days beside the name.
     expect(page).toContain('Your plan: Free trial, 87 days left');
@@ -184,12 +197,12 @@ describe('the plan tile', () => {
 
   it('draws a usage bar with a thin fill at zero, so an empty meter is told from a missing one', () => {
     const meter = { used: 0, allowance: 50 } as never;
-    shown.view = { enabled: true, plan: 'trial', trial_ends_at: inDays(87), can_manage: false, subscription: null, essential: true, prices, founding_left: 12, ai: { period: 'trial', reading: { used: 0, allowance: 100 } as never, chat: meter, translation: meter } } as never;
+    shown.view = { enabled: true, plan: 'trial', trial_ends_at: inDays(87), can_manage: false, subscription: null, essential: true, prices, founding: { places: { left: 12, total: 500 } }, ai: { period: 'trial', reading: { used: 0, allowance: 100 } as never, chat: meter, translation: meter } } as never;
     expect(renderToStaticMarkup(<MemoryRouter><PlanCard /></MemoryRouter>)).toContain('width:1.5%');
   });
 
   it('makes the way to the plans the main button once the trial is nearly over, and on the free plan, and sells nothing on the card itself', () => {
-    for (const view of [{ enabled: true, plan: 'trial', trial_ends_at: inDays(10), can_manage: false, subscription: null, essential: true, prices, founding_left: 12 }, { enabled: true, plan: 'free', can_manage: false, subscription: null, prices, founding_left: 0 }] as BillingView[]) {
+    for (const view of [{ enabled: true, plan: 'trial', trial_ends_at: inDays(10), can_manage: false, subscription: null, essential: true, prices, founding: { places: { left: 12, total: 500 } } }, { enabled: true, plan: 'free', can_manage: false, subscription: null, prices, founding: null }] as BillingView[]) {
       expect(plansLink(html(view))).toMatch(/bg-brand-600/);
       expect(draw(view)).not.toContain('Premium for');
     }
@@ -197,7 +210,7 @@ describe('the plan tile', () => {
 
   it('alarms nobody on the free plan: no trial rows of nought, no warning, only what it gives and the way to the plans', () => {
     const none = { used: 0, allowance: 0 } as never;
-    const view = { enabled: true, plan: 'free', can_manage: false, subscription: null, prices, founding_left: 12, ai: { period: 'month', reading: { used: 0, allowance: 3 } as never, chat: none, translation: none } } as never as BillingView;
+    const view = { enabled: true, plan: 'free', can_manage: false, subscription: null, prices, founding: { places: { left: 12, total: 500 } }, ai: { period: 'month', reading: { used: 0, allowance: 3 } as never, chat: none, translation: none } } as never as BillingView;
     const page = draw(view);
     expect(page).toContain('You can add 3 pages this month');
     expect(page).toContain('Choose a plan');
@@ -208,18 +221,18 @@ describe('the plan tile', () => {
   });
 
   it('says a trial’s total is used up, and names the price that is offered and not a title', () => {
-    const view = (founding_left: number) => ({ enabled: true, plan: 'trial', trial_ends_at: inDays(40), can_manage: false, subscription: null, essential: true, prices, founding_left, ai: { period: 'trial', reading: { used: 10, allowance: 100 } as never, chat: { used: 50, allowance: 50 } as never, translation: { used: 0, allowance: 50 } as never } }) as never as BillingView;
+    const view = (left: number | null) => ({ enabled: true, plan: 'trial', trial_ends_at: inDays(40), can_manage: false, subscription: null, essential: true, prices, founding: left === null ? null : { places: { left, total: 500 } }, ai: { period: 'trial', reading: { used: 10, allowance: 100 } as never, chat: { used: 50, allowance: 50 } as never, translation: { used: 0, allowance: 50 } as never } }) as never as BillingView;
     const page = draw(view(12));
     expect(page).toContain('Questions in the trial: 50 of 50');
     expect(page).toContain('You have used up one of the trial’s totals');
     expect(page).toContain('Premium by the year is at the founding price while places are left.');
     expect(page).not.toContain('Founding member');
-    expect(draw(view(0))).not.toContain('founding price');
+    expect(draw(view(null))).not.toContain('founding price');
   });
 
-  it('sends a top-up to the checkout, not to the provider', () => {
+  it('sells a top-up from the card, at its price', () => {
     const view = paid({}, { prices: { ...prices, addons: { page_topup: 19.99 } }, addons: { page_topup: { buyable: true, pages_left: 3 } } });
-    expect(html(view)).toContain('href="/checkout?addon=page_topup"');
+    expect(html(view)).toMatch(/<button[^>]*>Add 100 pages for €19.99<\/button>/);
   });
 
   it('keeps the invitation of a friend off the plan’s card: it is a card of its own, after the seats of a shared plan', () => {
@@ -285,8 +298,8 @@ describe('the plan tile', () => {
     const { PricingPage } = await import('../pages/Pricing');
     const { default: Plans } = await import('../pages/Plans');
     const options = { registration: 'open' as const, instance: 'public' as const, billing: true, waitlist: false };
-    const pricing = text(renderToStaticMarkup(<MemoryRouter><PricingPage pricing={{ enabled: true, prices, essential: true, founding_left: 12 }} authenticated={false} options={options} /></MemoryRouter>));
-    shown.view = { enabled: true, plan: 'free', can_manage: false, subscription: null, essential: true, prices, founding_left: 0 } as BillingView;
+    const pricing = text(renderToStaticMarkup(<MemoryRouter><PricingPage pricing={{ enabled: true, prices, essential: true, founding: { places: { left: 12, total: 500 } } }} authenticated={false} options={options} /></MemoryRouter>));
+    shown.view = { enabled: true, plan: 'free', can_manage: false, subscription: null, essential: true, prices, founding: null } as BillingView;
     const plans = text(renderToStaticMarkup(<MemoryRouter><Plans /></MemoryRouter>));
     for (const shownAmount of ['€24.90', '€49']) { expect(pricing).toContain(shownAmount); expect(plans).toContain(shownAmount); }
     expect(plans).not.toContain('€49.00');

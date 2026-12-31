@@ -21,10 +21,11 @@ import { usageReport, formatReport } from '../usage-report.js';
 import { dropStaleHolders } from '../staff/jobs.js';
 import { resetMailer, type MailMessage } from '../mail/index.js';
 import { putSubscription } from './helpers/plans.js';
+import { STAND_IN_ENV } from './helpers/billing.js';
 
 const LONG_AGO = '2020-01-01T00:00:00.000Z';
 const BILLING = {
-  SPINE_BILLING: 'on', STRIPE_SECRET_KEY: ['sk', 'test', 'x'].join('_'), STRIPE_WEBHOOK_SECRET: 'whsec_test',
+  ...STAND_IN_ENV,
 };
 const sha256 = (v: string) => createHash('sha256').update(v).digest('hex');
 const GB = 1024 ** 3;
@@ -56,7 +57,7 @@ describe('the hidden fair-use ceilings', () => {
   };
   const account = async (plan: 'premium' | 'family' | null = 'premium', interval: 'month' | 'year' = 'year', periodEnd: string | null = null) => {
     const user = await createTestUser(`ceiling-${++n}@spine.test`, { createdAt: LONG_AGO });
-    if (plan) await putSubscription(store(), { user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval, plan, status: 'active', founding: false, current_period_end: periodEnd, cancel_scheduled: false, updated_at: LONG_AGO });
+    if (plan) await putSubscription(store(), { user_id: user.id, provider: 'operator', interval, plan, status: 'active', founding: false, current_period_end: periodEnd, cancel_scheduled: false, updated_at: LONG_AGO });
     return user;
   };
   const at = (iso: string) => createRelayGate(() => store(), () => new Date(iso));
@@ -294,7 +295,7 @@ describe('the hidden fair-use ceilings', () => {
     it('are the billing year for an annual one, from the month the year began, and a new year starts again at its renewal', async () => {
       const user = await account('premium', 'year', '2027-09-20T00:00:00Z');
       const ceiling = fairUseOf('premium').yearly.messages;
-      const sub = await store().billing.get(user.id);
+      const sub = await store().plans.get(user.id);
       expect(windowMonths(sub, new Date('2027-06-15T00:00:00Z'))[0]).toBe('2026-09');
       expect(windowMonths(sub, new Date('2027-06-15T00:00:00Z')).at(-1)).toBe('2027-06');
       // Used before the year began: not counted. Used in its first month: counted.
@@ -304,7 +305,7 @@ describe('the hidden fair-use ceilings', () => {
       expect(await at('2027-06-15T12:00:00Z').admit(user.id, 'agent', { work: 'question-bil-00002' })).toMatchObject({ code: 'fair_use' });
       // It renews: the new year began in September 2027, and what was used in the one before no longer counts.
       await putSubscription(store(), { ...sub!, current_period_end: '2028-09-20T00:00:00Z' });
-      expect(windowMonths(await store().billing.get(user.id), new Date('2027-10-05T00:00:00Z'))[0]).toBe('2027-09');
+      expect(windowMonths(await store().plans.get(user.id), new Date('2027-10-05T00:00:00Z'))[0]).toBe('2027-09');
       expect(await at('2027-10-05T12:00:00Z').admit(user.id, 'agent', { work: 'question-bil-00003' })).toBeNull();
     });
 

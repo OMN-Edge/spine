@@ -1,4 +1,4 @@
-import { billing } from '../billing/client.js';
+import { bankRate } from './bank-rate.js';
 import { logger } from 'spine-core/logger.js';
 import { reasonOf } from '../failure.js';
 
@@ -200,7 +200,7 @@ export async function fetchPrices(today: string, fetcher: typeof fetch = fetch):
 }
 
 /** Euros for a dollar, at the National Bank's rates of the day (lei for each), or null where they cannot be had. */
-export async function eurPerUsd(rateOf: (currency: string) => Promise<number> = currency => billing().rate(currency)): Promise<number | null> {
+export async function eurPerUsd(rateOf: (currency: string) => Promise<number> = currency => bankRate(currency)): Promise<number | null> {
   try { return (await rateOf('USD')) / (await rateOf('EUR')); } catch { return null; }
 }
 
