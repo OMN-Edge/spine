@@ -1,6 +1,6 @@
 import { billingOn } from '../billing/settings.js';
 import { HEALTH_CONSENT_VERSION, TERMS_VERSION } from '../legal.js';
-import { currentOperator } from '../operator.js';
+import { operatorKnown } from '../operator.js';
 import { operatorContact } from '../mail/layout.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { v4 as uuidv4 } from 'uuid';
@@ -146,7 +146,7 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
 
   // What the sign-in page needs to know before anyone is signed in.
   app.get('/api/auth/options', async (_req, reply) => {
-    return reply.send({ registration, recovery: getMailer().enabled, instance, billing: billingOn(), waitlist: waitlistSettings().on, operator: await currentOperator(), contact: operatorContact() });
+    return reply.send({ registration, recovery: getMailer().enabled, instance, billing: billingOn(), waitlist: waitlistSettings().on, operator: operatorKnown(), contact: operatorContact() });
   });
 
   if (registration === 'open' || registration === 'approval') {

@@ -45,9 +45,9 @@ An account that pays moves up at once, from the plans page (`/plans`, reached by
 
 ## Buying
 
-Every way to a plan leads to the plans page in the app (`web/src/pages/Plans.tsx`; the pricing page leads a signed-in person there with the period chosen). Its button asks for a payment page (`POST /api/billing/checkout`) and goes to it in the same tab: the billing service's, where the buyer gives their billing details and a code, consents to the start of the service and pays by card. Before that page is opened Spine refuses an account that has a plan, that owes a payment or whose withdrawal is open. A buyer who was shown the founding price when the last place went is told so (`founding_gone`) and is not taken to a dearer page.
+Every way to a plan leads to the plans page in the app (`web/src/pages/Plans.tsx`; the pricing page leads a signed-in person there with the period chosen). Its button asks for a payment page (`POST /api/billing/checkout`) and goes to it in the same tab: the billing service's, where the buyer gives their billing details and a code, consents to the start of the service and pays by card. Before that page is opened Spine refuses an account that has a plan, that owes a payment or whose withdrawal is open. The address of every page the service names (to pay, to confirm a payment, to change the card) must be https, or http to this machine, before a browser is sent there (`server/src/billing/address.ts`); its host is not checked, since a card may be changed on the payment provider's own page. A buyer who was shown the founding price when the last place went is told so (`founding_gone`) and is not taken to a dearer page.
 
-The buyer comes back to one of two addresses, saved with the app at the billing service: `/checkout/done?onorat=done&bought=<product>` after paying, or `/checkout/done?onorat=back` without, which goes on to the plans page. The first (`web/src/pages/CheckoutDone.tsx`) is drawn before the password is asked, since coming back opens the app anew, says the plan is active once the billing service has said so, and then shows the invoice and the renewal. The address alone gives nothing: the plan comes from the service's signed event, or from its answer when the page asks how the account stands (`GET /api/billing?paid=1`). A purchase made free by a code has no invoice, and the page stops waiting for one after two minutes.
+The buyer comes back to one of two addresses, saved with the app at the billing service: `/checkout/done?onorat=done&bought=<product>` after paying, or `/checkout/done?onorat=back` without, which goes on to the plans page. The first (`web/src/pages/CheckoutDone.tsx`) is drawn before the password is asked, since coming back opens the app anew, says the plan is active once the billing service has said so, and then shows the invoice and the renewal. The address alone gives nothing: the plan comes from the service's signed event, or from its answer when the page asks how the account stands (`GET /api/billing?paid=1`). A top-up is said to have arrived when one was paid for after its payment page was opened (`addons.page_topup.arrived`), whatever pages an earlier one left. A purchase made free by a code has no invoice, and the page stops waiting for one after two minutes.
 
 **Codes** are made and turned off on the billing service's dashboard and typed on its page.
 
@@ -57,13 +57,17 @@ The billing service tells Spine what happened by a signed request (`POST /api/bi
 
 | Event | What Spine does |
 | --- | --- |
-| `subscription.changed` | Keeps the account's plan as it now stands, a later word over an earlier one by the subscription's own time and never the other way; notes an invited account's first plan; mails the account when its plan is paused |
+| `subscription.changed` | Keeps the account's plan as it now stands, a later word over an earlier one by the subscription's own time and never the other way; notes an invited account's first plan; mails the account when its plan is paused. An earlier word that comes late changes nothing and is followed by nothing |
 | `payment.succeeded` | Gives the pages of a top-up, once for a payment |
-| `payment.refunded` | Takes back the share of a top-up's pages that was paid back, never more than are left |
-| `invoice.made` | Mails the account that an invoice or a credit note is ready, where `SPINE_INVOICING_MAIL` is on |
+| `payment.refunded` | Takes back the share of a top-up's pages that was paid back, never more than are left. It is kept against the payment, so one told before the purchase itself counts when the purchase comes |
+| `invoice.made` | Mails the account that an invoice or a credit note is ready, where `SPINE_INVOICING_MAIL` is on. Where the mail could not go the event is asked for again; where the mail provider refuses the message itself (Brevo's `invalid_parameter`, `missing_parameter` or `out_of_range`) it is not, and the log says so |
 | `withdrawal.decided` | Closes the account's request and mails what was paid back |
 
-Any other event changes nothing. What an event would have said is also read whenever the account's page asks how it stands, so one that never arrived is made up for the next time the person looks. While the billing service does not answer, plans and limits stand on Spine's copy, the account page shows it, and buying and changing answer 502 `billing_unreachable`. An account the service has no subscription for keeps the plan Spine's copy gives it until that ends.
+Any other event changes nothing. What an event would have said is also read whenever the account's page asks how it stands, so one that never arrived is made up for the next time the person looks. While the billing service does not answer, plans and limits stand on Spine's copy, the account page shows it, and buying and changing answer 502 `billing_unreachable`.
+
+The prices are asked for at most once a minute and the seller every ten. Past that the answer held is given at once and a new one asked for behind it (prices for an hour more, the seller for a day), by one call for everyone who comes meanwhile, and a call that failed is not made again for fifteen seconds. A page that reads (the prices, the seller, how an account stands) gives up on the service after four seconds. The sign-in page never waits: it names the company once that is known. A purchase and a change of plan are priced by an answer no older than a minute.
+
+**A plan the service does not know.** Where Spine's copy has a paid plan and the service answers that the account has no subscription, the plan was bought before the service was there: the copy is closed (`closeOldPlan`, `server/src/billing/subscription.ts`). One paid up to a day ahead is kept to that day and marked as ending; one whose payment was owed is over. Neither keeps the account from being deleted, nor the server from selling another plan. Only that answer closes a copy: while the service does not answer, or refuses the call for any reason, the copy stands, and so do its refusals. A plan the operator gave is never closed so.
 
 ## The top-up
 
@@ -77,7 +81,7 @@ One thing is bought once, not by subscription: a **page top-up** (Essential, Pre
 
 **One mail for a thing that happened.** Spine mails an invoice or a credit note that is ready (with the sum and the next payment), a plan that is paused, a plan's last days, the end of the trial, and a withdrawal asked for and paid back; all in the account's language, with nothing attached. The billing service mails its reminders: a payment that did not go through, a card that expires and a renewal ahead. Spine sends none of those three, and no mail for a payment besides its invoice's.
 
-**Deleting an account.** A plan that renews is cancelled first (409 `subscription_active`). Before anything is deleted here the billing service is told to delete the customer: the card, the address and the billing details go there and at the payment provider, and the invoices stay as the law asks. It is refused while a withdrawal waits to be paid back (409 `withdrawal_open`), and nothing is deleted while the service does not answer (503 `billing_unreachable`).
+**Deleting an account.** A plan that renews is cancelled first (409 `subscription_active`). Before anything is deleted here the billing service is told to delete the customer: the card, the address and the billing details go there and at the payment provider, and the invoices stay as the law asks. It is refused while a withdrawal waits to be paid back (409 `withdrawal_open`), and nothing is deleted while the service does not answer (503 `billing_unreachable`). The service is told first because it may refuse. Where a step after it fails (the backup's copy cannot be removed, say), the answer is 500 `deletion_unfinished`: the account is still there with its sign-in, its plan has ended, a purchase is refused (410 `customer_deleted`), and the person is told to delete it again, which goes on from where it stopped. The operator's `delete-user` does the same, and the log names the account.
 
 ## What is measured
 
@@ -100,7 +104,7 @@ On the billing service's dashboard: the company that sells and its payment provi
 | Variable | Purpose |
 | --- | --- |
 | `SPINE_BILLING` | `on` to have plans. Off by default; refused with `SPINE_INSTANCE=private` |
-| `SPINE_BILLING_URL` | Where the billing service answers, an address alone (https, or http to this machine). The sandbox and the live service are two addresses, so there is no default |
+| `SPINE_BILLING_URL` | Where the billing service answers, an address alone (https, or http to `localhost` or `127.0.0.1`). The sandbox and the live service are two addresses, so there is no default |
 | `SPINE_BILLING_KEY` | The app's key, sent with each call. A secret |
 | `SPINE_BILLING_EVENTS_SECRET` | What the events are signed with. A secret |
 | `SPINE_INVOICING_MAIL` | `on` (the default) has Spine mail the account when an invoice or a credit note is ready; `off` sends none |
@@ -170,9 +174,28 @@ What follows for a plan: inside the fourteen days a withdrawal is carried out, w
 
 `npm test -w spine-server` covers the calls, the signature, the order and repetition of events, the founding places, the gate and the limits, against a stand-in for the billing service (`server/src/testing/stand-in-billing.ts`). `npm run check:buy-flow` (web/) buys, stops, resumes, upgrades and withdraws in a real browser against the same stand-in; it calls no provider and costs nothing.
 
+## Upgrading from the billing Spine ran itself
+
+Up to 1.2.1 Spine took payments through Stripe and made the invoices itself. An instance that sold plans then finishes that business where it is; nothing of it is moved to the billing service. The old tables stay in the database, unread, and the server does not go on with what they hold.
+
+Before the upgrade, on the old version:
+
+1. **Subscriptions.** End each at Stripe, or have its buyer cancel, so that nobody is charged by a provider Spine no longer listens to. What was paid for is kept in Spine until its day; a buyer who wants to go on buys again through the billing service.
+2. **Invoices.** Let the queue finish, settle those that stopped (`npm run cli -- invoices`), and export the invoices of each period from the admin page: the new version shows none of them, and the law has them kept for ten years.
+3. **Withdrawals.** Decide the open ones and pay them back at Stripe.
+
+After it:
+
+4. `npm run cli -- old-billing` counts what is still unfinished in the database: subscriptions that have not ended, invoices not finished, withdrawals not decided, and the founding places sold. It names nobody and changes nothing. The counts are of the tables as the old version left them, so what is ended at Stripe afterwards is still counted.
+5. **Founding places.** Set the places of the product `founding` on the billing service's dashboard to 500 less the founding places sold that the command says.
+6. **Settings.** On the server, the job and wherever its settings are kept (`.env`, or the overlay and values files of a Cloud Run deployment):
+   - add `SPINE_BILLING_URL`, `SPINE_BILLING_KEY` and `SPINE_BILLING_EVENTS_SECRET` (on Cloud Run the last two are the secrets `spine-billing-key` and `spine-billing-events-secret`), to the server and to the job, never to the relay; `SPINE_BILLING` and `SPINE_INVOICING_MAIL` stay;
+   - remove `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `SPINE_PAYMENT_PROVIDER`, `SPINE_BILLING_PROVIDER`, `SPINE_INVOICING_PROVIDER`, `SPINE_INVOICING_SERIES`, `SPINE_INVOICING_VAT_NOTE`, `SPINE_INVOICING_VAT_NOTE_EN`, `BILLYOU_API_KEY`, `BILLYOU_SERIES_ID`, `SPINE_EFACTURA`, `SPINE_EFACTURA_MODE`, `SPINE_EFACTURA_REDIRECT_URI`, `SPINE_EFACTURA_KEY`, `ANAF_CLIENT_ID` and `ANAF_CLIENT_SECRET`, and the secrets kept for them. The server names those it still has at start-up.
+
 ## Operating it
 
-- `npm run cli -- grant-plan you@example.com --days=90 [--plan=essential|premium|family]` gives the paid plan without a payment (a friend, a reviewer), through the billing service; `revoke-plan` ends it.
+- `npm run cli -- grant-plan you@example.com --days=90 [--plan=essential|premium|family]` gives the paid plan without a payment (a friend, a reviewer), through the billing service; `revoke-plan` ends it. A plan given before the service was there is ended in Spine's copy, where the service answers that it gave none (409); on any other refusal nothing is changed.
+- `npm run cli -- old-billing` counts what the billing Spine ran itself left unfinished ("Upgrading from the billing Spine ran itself").
 - `npm run cli -- waitlist` lists the addresses that asked to be told when Spine opens, `waitlist-remove` removes one.
 - `npm run cli -- metrics --days=30` shows the counts the marketing plan measures: `signup`, `signup_from_share`, `signup_from_doctors`, `signup_from_card`, `signup_from_invite`, `share_opened`, `card_opened`, `checkout_started`, `checkout_started_page_topup`, `paid_event`, `addon_page_topup`, `invitation_bonus`, `invitation_reward`, `plan_changed_*`, `limit_pages`, `limit_messages`, `limit_translated`, `limit_other`, `limit_feature_*`, `fair_use` and the `budget_alert_*` steps. They are numbers a day under a name, never who.
 - An account cannot delete itself while a subscription runs and is not set to end (409 `subscription_active`), so a person who leaves is not charged afterwards. The operator's `npm run cli -- delete-user --yes` refuses too, until the plan is stopped on the billing service's dashboard.

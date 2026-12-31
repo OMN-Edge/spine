@@ -11,6 +11,8 @@ import fs from 'fs';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { publicUrl, resolveBackupDir } from 'spine-core/config.js';
+import { logger } from 'spine-core/logger.js';
+import { reasonOf } from '../failure.js';
 import { type UserTokenKind, getAccountsStore } from 'spine-core/store/index.js';
 import type { VaultKeys } from 'spine-core/store/types.js';
 import { createUserToken, hashUserToken } from './user-tokens.js';
@@ -174,6 +176,12 @@ export function accessRequestMail(to: Recipient, link: string, requestedAt: stri
   });
 }
 
+/** A deletion that began and could not be finished: billing let the account go (its plan has ended there), and removing its files or rows failed. Asked for again, it finishes. */
+export class DeletionUnfinished extends Error {
+  readonly code = 'deletion_unfinished';
+  constructor() { super('the account was deleted only in part: ask for its deletion again to finish it'); }
+}
+
 export interface DeletedAccount {
   /** Sealed objects in its vault. The server knows no more of what it holds: no uploads or documents. */
   objects: number;
@@ -199,24 +207,32 @@ export async function describeAccount(userId: string): Promise<DeletedAccount> {
  * most likely to fail (the backup is often on another disk, which the process
  * must be allowed to write to: `spine-web.service`), and when it does nothing of
  * the records is gone yet. The other way round, an account was left signed in with no records.
+ *
+ * Throws `BillingHolds` where billing keeps the account for now (nothing was deleted), and `DeletionUnfinished` where a step after billing failed: every step can be run again.
  */
 export async function deleteAccount(userId: string): Promise<DeletedAccount> {
   const user = await getAccountsStore().users.findById(userId);
   const summary = await describeAccount(userId);
   // Billing first: it may refuse (a refund that waits), and nothing of the account may be gone when it does. One that was never let in has bought nothing and is not known there.
   if (user?.email_verified_at && user.approved !== 0) await leaveBilling(userId);
-  await removeFiles(userId);
-  // A doctor's certificate goes with the account, unless the practice was declined as a fraud (docs/doctors.md, "What is kept"); starting over keeps it.
-  await removeCertificateOf(userId);
-  // A clinic the account owns on the backbone passes to its next member, or goes when nobody else is in it.
-  await handOverClinicsOf(userId);
-  // What clinics were sending the account, and what waits for it: the bytes go with the rows. The apps it registered stay, with what waits in their
-  // inboxes for other people, until the support job gives them to another account (docs/integrations.md, "When its developer's account is deleted");
-  // one that never served anyone goes with the account (`UNSERVED_APPS`), and has no inbox to wait in.
-  await discardStudiesOfUser(userId);
-  // Each clinic app it allowed learns it is gone, from its feed, by the identifier it knew; nothing else of the account is kept for it.
-  await noteAccountGone(userId);
-  await getAccountsStore().users.delete(userId);
+  try {
+    await removeFiles(userId);
+    // A doctor's certificate goes with the account, unless the practice was declined as a fraud (docs/doctors.md, "What is kept"); starting over keeps it.
+    await removeCertificateOf(userId);
+    // A clinic the account owns on the backbone passes to its next member, or goes when nobody else is in it.
+    await handOverClinicsOf(userId);
+    // What clinics were sending the account, and what waits for it: the bytes go with the rows. The apps it registered stay, with what waits in their
+    // inboxes for other people, until the support job gives them to another account (docs/integrations.md, "When its developer's account is deleted");
+    // one that never served anyone goes with the account (`UNSERVED_APPS`), and has no inbox to wait in.
+    await discardStudiesOfUser(userId);
+    // Each clinic app it allowed learns it is gone, from its feed, by the identifier it knew; nothing else of the account is kept for it.
+    await noteAccountGone(userId);
+    await getAccountsStore().users.delete(userId);
+  } catch (err) {
+    // The account is there still, with its sign-in, so the deletion can be asked for again and goes on from here; until then billing sells it nothing (it is deleted there).
+    logger.error('an account was deleted in part: ask for its deletion again to finish it', { account: userId, reason: reasonOf(err) });
+    throw new DeletionUnfinished();
+  }
   return summary;
 }
 

@@ -1,7 +1,8 @@
 import { getAccountsStore } from 'spine-core/store/index.js';
 import type { AccountsStore } from 'spine-core/store/types.js';
+import { logger } from 'spine-core/logger.js';
 import { subscriptionEntitles } from 'spine-core/billing/plans.js';
-import { getMailer, sendQuietly } from '../mail/index.js';
+import { MailRefusedError, getMailer, sendQuietly } from '../mail/index.js';
 import { recipientOf } from '../mail/i18n.js';
 import { grantOnce, takeBack } from '../plans/addons.js';
 import { noteInviteePurchase } from '../plans/invitations.js';
@@ -64,7 +65,8 @@ async function subscriptionChanged(store: AccountsStore, userId: string, sub: Su
   // An account that is gone has no copy to keep.
   if (!(await store.users.findById(userId))) return;
   // Spine's copy of the subscription (`subscription.ts`), what its plans, seats and gates read: a later word replaces it, an earlier one (repeated or late) does not.
-  await keepPlan(store, userId, sub);
+  // Nothing follows from a word it refused (a reward, a mail): it is no longer how the account stands. The same event sent again after it failed half way is taken, and finishes.
+  if (!(await keepPlan(store, userId, sub))) return;
   // The first plan an invited account buys rewards whoever invited it (`plans/invitations.ts`), once its fourteen days have passed; a plan the operator gave is no purchase.
   if (!sub.granted && subscriptionEntitles(sub, new Date())) await noteInviteePurchase(store, userId).catch(logFailure('rewarding an invitation', { account: userId }));
   if (!changes.includes('paused') || !getMailer().enabled) return;
@@ -81,8 +83,14 @@ async function invoiceMade(store: AccountsStore, made: Extract<BillingEvent, { t
   if (!mailer.enabled || !invoiceMailOn() || (made.credit && made.after_withdrawal)) return;
   const user = await store.users.findById(made.customer);
   if (!user) return;
-  await mailer.send(invoiceReadyMail(recipientOf(user), {
+  const mail = invoiceReadyMail(recipientOf(user), {
     number: made.number, credit: made.credit, reason: made.reason, what: made.what, totalMinor: made.total_minor, currency: made.currency,
     renewal: made.next_payment,
-  }));
+  });
+  try { await mailer.send(mail); } catch (err) {
+    // A mail that could not go now is tried again with the event. One the mail provider refuses for what it is (an address it does not take) would be refused each time, twice a day
+    // for good: said once in the log, and the invoice is on the account page.
+    if (!(err instanceof MailRefusedError)) throw err;
+    logger.warn('the mail about an invoice was refused for good and is not tried again', { account: made.customer, reason: err.message });
+  }
 }

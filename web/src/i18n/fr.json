@@ -3672,5 +3672,8 @@
  "You pay on the page of a separate billing service. Your card never reaches Spine, which keeps only the plan you have. A price includes any VAT that is due on it.": "Vous payez sur la page d’un service de facturation distinct. Votre carte ne parvient jamais à Spine, qui ne conserve que l’offre que vous avez. Chaque prix inclut la TVA lorsqu’elle est due.",
  "For the first {total} people only, instead of {regular}. The price stays yours for as long as your subscription runs, and you can take it during your free trial.": "Pour les {total} premières personnes seulement, au lieu de {regular}. Ce prix vous reste acquis tant que dure votre abonnement, et vous pouvez en profiter dès votre essai gratuit.",
  "Instead of {regular}. The price stays yours for as long as your subscription runs, and you can take it during your free trial.": "Au lieu de {regular}. Ce prix vous reste acquis tant que dure votre abonnement, et vous pouvez en profiter dès votre essai gratuit.",
- "{taken} of {total} taken": "{taken} sur {total} prises"
+ "{taken} of {total} taken": "{taken} sur {total} prises",
+ "Nothing is owed, so nothing was charged.": "Rien n’est dû : rien n’a été débité.",
+ "The deletion of your account has begun and is not finished, so nothing can be bought. Delete the account again on your account page to finish it, or write to us.": "La suppression de votre compte a commencé et n’est pas terminée : rien ne peut être acheté. Supprimez de nouveau le compte depuis la page de votre compte pour la terminer, ou écrivez-nous.",
+ "The account was deleted only in part: any paid plan has ended, and some of what is kept here could not be removed. Delete it again to finish; if it fails again, write to us.": "Le compte n’a été supprimé qu’en partie : l’offre payante, s’il y en avait une, a pris fin, et une partie de ce qui est conservé ici n’a pas pu être supprimée. Supprimez-le de nouveau pour terminer ; si cela échoue encore, écrivez-nous."
 }

@@ -202,6 +202,9 @@ export interface Store extends AccountsStore, RecordsStore {
 /** What `claimRequest` found of a key: new (go on), its first answer, still being made, or made with something else. */
 export type RequestClaim = { state: 'new' } | { state: 'done'; status: number; answer: string } | { state: 'busy' } | { state: 'mismatch' };
 
+/** Subscriptions a provider had not ended, invoices not made or not sent, withdrawals not decided, and the founding places sold. */
+export interface OldBilling { subscriptions: number; invoices: number; withdrawals: number; founding: number }
+
 export interface MaintenanceRepository {
   /**
    * A consistent copy of the whole store at `destination` (P11). Adapter
@@ -209,6 +212,11 @@ export interface MaintenanceRepository {
    * under load is unsafe in WAL mode; another store would dump differently.
    */
   snapshotTo(destination: string): Promise<void>;
+  /**
+   * What the billing Spine ran itself before left in a database that is older than the billing service: counts alone, read from tables nothing else reads any more, so the operator knows
+   * what to finish (docs/billing.md, "Upgrading"). Null where the database has none of them.
+   */
+  oldBilling(): Promise<OldBilling | null>;
   /** Startup: the uploads a closed page left reading or waiting (nothing can still be in flight, the registry is in-memory). */
   stalledSourceFiles(): Promise<Array<{ id: string; user_id: string; file_path: string; from_export: boolean }>>;
   /** Startup: fails the stalled uploads except the ones named, which are being started again. */

@@ -7,12 +7,11 @@ import { loadStoreConfig, resolveBackupDir } from 'spine-core/config.js';
 import { objects } from './objects/index.js';
 import { openPool } from 'spine-core/store/postgres/pool.js';
 import { setRelayLogin } from 'spine-core/store/postgres/relay-role.js';
-import { subscriptionOpen } from 'spine-core/billing/plans.js';
 import { billing, BillingError, forgetCustomer } from './billing/client.js';
-import { customerInStep, endGrantedCopy, subscriptionOf } from './billing/subscription.js';
+import { customerInStep, endGrantedCopy, stillRenews } from './billing/subscription.js';
 import { BillingHolds } from './billing/leave.js';
 import { billingOn } from './billing/settings.js';
-import { ALLOWANCE_CEILING, ALLOWANCE_DAYS, ALLOWANCE_MAX_DAYS, RESET_TTL_MS, accountDeletedMail, approvedMail, deleteAccount, describeAccount, issueUserToken, resetLink, signInLink } from './identity/index.js';
+import { ALLOWANCE_CEILING, ALLOWANCE_DAYS, ALLOWANCE_MAX_DAYS, RESET_TTL_MS, DeletionUnfinished, accountDeletedMail, approvedMail, deleteAccount, describeAccount, issueUserToken, resetLink, signInLink } from './identity/index.js';
 import { getMailer } from './mail/index.js';
 import { adminEmails, loadRegistrationMode } from './config.js';
 
@@ -47,6 +46,7 @@ import { giveApp } from './apps/give.js';
  *   npm run cli -- delete-user <email> [--yes]
  *   npm run cli -- grant-plan <email> [--days=N] [--plan=premium|family]
  *   npm run cli -- revoke-plan <email>
+ *   npm run cli -- old-billing   what the billing Spine ran itself before left unfinished: counts only, nothing changed (docs/billing.md)
  *   npm run cli -- waitlist
  *   npm run cli -- waitlist-remove <email>
  *   npm run cli -- metrics [--days=N]
@@ -83,6 +83,7 @@ const USAGE = `usage:
   allow-signup-remove <email>
   grant-plan <email> [--days=N] [--plan=premium|family]
   revoke-plan <email>
+  old-billing
   waitlist
   waitlist-remove <email>
   metrics [--days=N]
@@ -254,15 +255,14 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       }
 
       // As for an owner deleting it: a subscription that renews would go on charging a person who has no account to cancel it from.
-      const sub = await subscriptionOf(store, user.id);
-      if (sub && sub.kind !== 'granted' && !sub.cancel_scheduled && subscriptionOpen(sub, new Date())) {
+      if (await stillRenews(store, user.id)) {
         io.err(`${email} has a paid plan that renews: stop it on the billing service's dashboard first`);
         return 1;
       }
 
       const farewell = accountDeletedMail(user, new Date().toISOString());
       try { await deleteAccount(user.id); } catch (err) {
-        if (err instanceof BillingHolds) { io.err(err.message); return 1; }
+        if (err instanceof BillingHolds || err instanceof DeletionUnfinished) { io.err(err.message); return 1; }
         throw err;
       }
       io.out(`deleted ${email}: ${held.objects} sealed object(s)`);
@@ -350,6 +350,17 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       return 0;
     }
 
+    // What the billing Spine ran itself left unfinished in this database (docs/billing.md, "Upgrading from the billing Spine ran itself"): numbers alone, and nothing is changed.
+    case 'old-billing': {
+      const left = await store.maintenance.oldBilling();
+      if (!left) { io.out('this database has nothing of the old billing'); return 0; }
+      io.out(`subscriptions that have not ended: ${left.subscriptions}`);
+      io.out(`invoices not finished: ${left.invoices}`);
+      io.out(`withdrawals not decided: ${left.withdrawals}`);
+      io.out(`founding places sold: ${left.founding}`);
+      return 0;
+    }
+
     case 'revoke-plan': {
       const email = normaliseEmail(positional[0] ?? '');
       const user = await store.users.findByEmail(email);
@@ -361,7 +372,8 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
         await customerInStep(store, user.id);
       } catch (err) {
         if (!(err instanceof BillingError)) throw err;
-        // One given before the billing service was there is known only here.
+        // 409 is the service's answer for a customer with no given plan: one given before the service was there is known only here. Any other refusal says nothing of the plan.
+        if (err.status !== 409) { io.err(`billing did not end it, and nothing was changed: ${err.body.error}`); return 1; }
         if (!(await endGrantedCopy(store, user.id))) { io.err(`${email} has no granted plan`); return 1; }
       }
       io.out(`the granted plan of ${email} has ended`);

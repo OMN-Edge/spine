@@ -3672,5 +3672,8 @@
  "You pay on the page of a separate billing service. Your card never reaches Spine, which keeps only the plan you have. A price includes any VAT that is due on it.": "Plătești pe pagina unui serviciu de facturare separat. Cardul tău nu ajunge niciodată la Spine, care păstrează doar ce plan ai. Prețul include TVA-ul datorat.",
  "For the first {total} people only, instead of {regular}. The price stays yours for as long as your subscription runs, and you can take it during your free trial.": "Doar pentru primii {total} de oameni, în loc de {regular}. Prețul rămâne al tău cât timp abonamentul este activ și îl poți lua și în perioada de probă.",
  "Instead of {regular}. The price stays yours for as long as your subscription runs, and you can take it during your free trial.": "În loc de {regular}. Prețul rămâne al tău cât timp abonamentul este activ și îl poți lua și în perioada de probă.",
- "{taken} of {total} taken": "{taken} din {total} ocupate"
+ "{taken} of {total} taken": "{taken} din {total} ocupate",
+ "Nothing is owed, so nothing was charged.": "Nu ai nimic de plată, așa că nu s-a încasat nimic.",
+ "The deletion of your account has begun and is not finished, so nothing can be bought. Delete the account again on your account page to finish it, or write to us.": "Ștergerea contului tău a început și nu s-a încheiat, așa că nu se poate cumpăra nimic. Șterge din nou contul, din pagina contului, ca să o închei, sau scrie-ne.",
+ "The account was deleted only in part: any paid plan has ended, and some of what is kept here could not be removed. Delete it again to finish; if it fails again, write to us.": "Contul a fost șters doar în parte: planul plătit, dacă aveai unul, s-a încheiat, iar o parte din ce păstrăm aici nu a putut fi ștearsă. Șterge-l din nou ca să închei; dacă nu reușește nici atunci, scrie-ne."
 }

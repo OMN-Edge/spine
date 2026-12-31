@@ -1,4 +1,8 @@
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { useSettings } from 'spine-core/config.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
@@ -44,6 +48,32 @@ describe('an account that leaves', () => {
     service.first = c => (c.method === 'DELETE' ? { status: 410, json: { error: 'gone', code: 'customer_deleted' } } : undefined);
     expect((await leave(user)).statusCode).toBe(200);
     expect(await store().users.findById(user.id)).toBeNull();
+  });
+
+  it.skipIf(process.getuid?.() === 0)('is told that its deletion is not finished when its files cannot be removed after billing let it go, is sold nothing meanwhile, and goes when it asks again', async () => {
+    const user = await createTestUser('half-gone@spine.test', { createdAt: '2020-01-01T00:00:00.000Z' });
+    const cookie = await loginAs(app, user.email, user.password);
+    const ask = (url: string, payload: Record<string, unknown>) => app.inject({ method: 'POST', url, headers: { cookie }, payload });
+    const backup = mkdtempSync(join(tmpdir(), 'spine-half-gone-'));
+    useSettings({ ...process.env, SPINE_BACKUP_DIR: backup } as never);
+    const mirrored = join(backup, 'vault', user.id);
+    mkdirSync(mirrored, { recursive: true });
+    writeFileSync(join(mirrored, 'object'), 'sealed');
+    chmodSync(join(backup, 'vault'), 0o500);
+    chmodSync(mirrored, 0o500);
+    const half = await ask('/api/account/delete', { confirm: user.email });
+    expect([half.statusCode, half.json().code]).toEqual([500, 'deletion_unfinished']);
+    expect(service.of(user.id).deleted).toBe(true);
+    expect(await store().users.findById(user.id)).not.toBeNull();
+    expect((await ask('/api/billing/checkout', { interval: 'year' })).json().code).toBe('customer_deleted');
+    const byHand = await cli('delete-user', user.email, '--yes');
+    expect([byHand.code, byHand.said]).toEqual([1, expect.stringContaining('ask for its deletion again')]);
+    chmodSync(join(backup, 'vault'), 0o700);
+    chmodSync(mirrored, 0o700);
+    expect((await ask('/api/account/delete', { confirm: user.email })).statusCode).toBe(200);
+    expect(await store().users.findById(user.id)).toBeNull();
+    useSettings(process.env as never);
+    rmSync(backup, { recursive: true, force: true });
   });
 
   it('is deleted by the operator’s command in the same way', async () => {

@@ -46,10 +46,10 @@ export function boughtOf(params: URLSearchParams): Bought | null {
  */
 export const goesOnTo = (params: URLSearchParams): string | null => (params.get('onorat') === 'back' ? '/plans?payment=left' : boughtOf(params) ? null : '/billing/returned');
 
-/** Whether what was bought is the account's: the plan bought, paid for, or pages of a top-up left to use. */
+/** Whether what was bought is the account's: the plan bought, paid for, or the pages of this purchase (the server says so: pages of an earlier one may be left). */
 export function arrived(bought: Bought, billing: BillingView | null): boolean {
   if (!billing) return false;
-  if (bought === 'page_topup') return (billing.addons?.page_topup.pages_left ?? 0) > 0;
+  if (bought === 'page_topup') return billing.addons?.page_topup.arrived === true;
   return billing.plan === bought && !!billing.subscription && billing.subscription.provider !== 'operator';
 }
 

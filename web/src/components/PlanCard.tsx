@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { api } from '../api';
 import { openProviderPage, planChanged, useBilling } from '../billing';
-import { checkoutProblem, useCheckout } from '../checkout';
+import { RETRIED, checkoutProblem, retriedAs, useCheckout, type Retried } from '../checkout';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { Notice } from './AuthCard';
@@ -29,7 +29,7 @@ export default function PlanCard() {
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
   const [invoiceTotal, setInvoiceTotal] = useState(0);
   const [withdrawing, setWithdrawing] = useState(false);
-  const [retried, setRetried] = useState<'paid' | 'declined' | null>(null);
+  const [retried, setRetried] = useState<Retried | null>(null);
   // The card is changed on the provider's page, in a tab of its own (`openProviderPage`): what the plan says is read again when this tab is shown again or the
   // other tab says it is back, since it is the billing service's message to this server (not the person's return) that changes it.
   useEffect(() => {
@@ -76,10 +76,13 @@ export default function PlanCard() {
     try {
       const outcome = await api.billing.retry();
       if (outcome.status === 'confirm') { window.location.href = outcome.url; return; }
-      setRetried(outcome.status === 'declined' ? 'declined' : 'paid');
+      setRetried(outcome.status);
       // The billing service tells the server by its own message, a few seconds later.
       if (outcome.status !== 'declined') window.setTimeout(planChanged, 4000);
-    } catch (err) { setError(checkoutProblem(err, t('Could not try the payment again'), t)); }
+    } catch (err) {
+      const outcome = retriedAs(err);
+      if (outcome) { setRetried(outcome); planChanged(); } else setError(checkoutProblem(err, t('Could not try the payment again'), t));
+    }
     setBusy(false);
   };
   const { plan, subscription, ai, vault, shares, prices } = billing;
@@ -90,6 +93,8 @@ export default function PlanCard() {
   const paid = plan === 'essential' || plan === 'premium' || plan === 'family';
   // A plan that runs and renews can be cancelled; one that is ending, was granted, or is a seat in someone else's has nothing to cancel, and neither has any while the billing service does not answer.
   const cancellable = !!billing.can_renew && !!sub && !sub.ends_at && billing.seat !== 'member';
+  // Trying the payment again found it paid, or nothing owed: what asked for it is not shown while the plan is read again.
+  const settled = retried === 'paid' || retried === 'nothing';
   const failing = sub?.status === 'past_due' && sub.provider !== 'operator' && !sub.ends_at;
   // The trial's questions and translated pages are totals for the whole trial, shown from the first day. They are the trial's only: a plan that gives none of a thing (the free one) has no total of it to show or to use up.
   const inTrial = plan === 'trial';
@@ -134,15 +139,24 @@ export default function PlanCard() {
           {sub.founding && ` ${t('Founding member price, kept for as long as you stay subscribed.')}`}
         </p>
       )}
-      {sub?.status === 'past_due' && retried !== 'paid' && (
+      {/* A payment that did not go through comes first, with what settles it: before the allowances and anything that is sold. */}
+      {sub?.status === 'past_due' && !settled && (
+        <div className="mb-3">
         <p className="text-sm text-amber-700 mb-3">
           {sub.stops_at
             ? t('Your last payment did not go through. Your plan stops on {date} unless it goes through: update your payment method, or try the payment again.', { date: day(sub.stops_at) })
             : t('Your last payment did not go through. It is tried again over the next days, and your plan continues meanwhile; update your payment method to keep it.')}
         </p>
+        {billing.can_manage && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+            <button disabled={busy} onClick={() => go(() => api.billing.portal())} className={buttonClass}>{t('Update payment method')}</button>
+            <button disabled={busy} onClick={() => void retry()} className={action({ kind: 'outlined' })}>{t('Try the payment again')}</button>
+          </div>
+        )}
+        </div>
       )}
       {/* Paused by the provider after the payment failed at every retry: the free plan's limits meanwhile, the records kept, and paying resumes the plan as it was. */}
-      {billing.paused && billing.can_manage && retried !== 'paid' && (
+      {billing.paused && billing.can_manage && !settled && (
         <div className="mb-3">
           <p className="text-sm text-amber-700 mb-3">{t('Your paid plan is paused: its payment did not go through. Your records are all here; the free plan’s limits apply until the payment is made, and then your plan resumes as it was.')}</p>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
@@ -152,8 +166,7 @@ export default function PlanCard() {
           </div>
         </div>
       )}
-      {retried === 'paid' && <p role="status" className="text-sm text-gray-700 mb-3">{t('The payment went through. Your plan goes on.')}</p>}
-      {retried === 'declined' && <p role="alert" className="text-sm text-red-700 mb-3">{t('The payment was refused again. Update your payment method, then try again.')}</p>}
+      {retried && <p role={settled ? 'status' : 'alert'} className={`text-sm mb-3 ${settled ? 'text-gray-700' : 'text-red-700'}`}>{t(RETRIED[retried])}</p>}
 
       <ul className="text-sm text-gray-700 space-y-3 mb-4">
         {ai && ai.reading.allowance !== null && (
@@ -204,16 +217,13 @@ export default function PlanCard() {
       {/* What is done with a subscription, shown while there is one: an account the provider knows from a plan that has ended has its invoices below and the plans above. */}
       {billing.can_manage && sub && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-          {/* A payment that did not go through comes first: the card is changed on the provider's page. */}
-          {sub?.status === 'past_due' && <button disabled={busy} onClick={() => go(() => api.billing.portal())} className={buttonClass}>{t('Update payment method')}</button>}
-          {sub?.status === 'past_due' && retried !== 'paid' && <button disabled={busy} onClick={() => void retry()} className={action({ kind: 'outlined' })}>{t('Try the payment again')}</button>}
           {paid && !withdrawn && billing.seat !== 'member' && !sub?.ends_at && <Link to="/plans" className={action({ kind: 'outlined' })}>{t('Change plan')}</Link>}
           {/* A plan that was cancelled and has not ended yet is kept by setting it to renew again. */}
           {billing.can_renew && !withdrawn && billing.seat !== 'member' && !!sub.ends_at && <button disabled={busy} onClick={() => void renew(true)} className={action({ kind: 'outlined' })}>{t('Keep {plan}', { plan: name })}</button>}
           {/* An ending plan is not changed; the plans are still there to read, and to choose from when it ends. */}
           {paid && !withdrawn && billing.seat !== 'member' && !!sub?.ends_at && <Link to="/plans" className="text-brand-600 hover:underline">{t('See all plans')}</Link>}
           {cancellable && !withdrawn && <button disabled={busy} onClick={() => void renew(false)} className="text-brand-600 hover:underline">{t('Cancel plan')}</button>}
-          {/* The same page as "Update payment method", which stands first while a payment is owed: said once. */}
+          {/* The same page as "Update payment method", which stands above while a payment is owed: said once. */}
           {sub.status !== 'past_due' && <button disabled={busy} onClick={() => go(() => api.billing.portal())} className="text-brand-600 hover:underline">{t('Change card')}</button>}
         </div>
       )}

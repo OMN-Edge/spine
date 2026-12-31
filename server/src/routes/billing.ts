@@ -6,11 +6,11 @@ import { isUpgrade, subscriptionEntitles, type PaidPlan } from 'spine-core/billi
 import { billing, BillingError, forgetCustomer, forgetPrices, pricesNow } from '../billing/client.js';
 import { receiveEvent, SIGNATURE_HEADER } from '../billing/receive.js';
 import { billingOn } from '../billing/settings.js';
-import { customerInStep, keepAnswer, noteWithdrawal, stillRequested, subscriptionOf, withdrawalOpen } from '../billing/subscription.js';
+import { customerInStep, keepAnswer, noteWithdrawal, planInTheWay, stillRequested, subscriptionOf, withdrawalOpen } from '../billing/subscription.js';
 import { offerOf, onSale, priceFor, pricesOf } from '../plans/products.js';
 import { standingOf } from '../plans/seat.js';
 import { withdrawalReceivedMail } from '../plans/withdrawal-mail.js';
-import { mayBuy, type Addon } from '../plans/addons.js';
+import { mayBuy, noteTopupAsked, type Addon } from '../plans/addons.js';
 import { planView } from '../plans/view.js';
 import { utcDay } from '../plans/window.js';
 import { alertBilling } from '../staff/notices.js';
@@ -57,11 +57,14 @@ export async function billingRoutes(app: FastifyInstance) {
   app.get('/api/pricing', async (_req, reply) => {
     if (!billingOn()) return reply.header('Cache-Control', 'no-store').send({ enabled: false });
     // Where billing does not answer the page has no amounts and says so (`on_sale` with no prices), and is not kept by a browser.
-    const list = await pricesNow().catch(err => { logger.warn('billing did not say what is on sale', { reason: reasonOf(err) }); return undefined; });
-    if (list === undefined) return reply.header('Cache-Control', 'no-store').send({ enabled: true, on_sale: true, prices: null, essential: false, family: false, founding: null, seller: 'operator', seller_name: (await currentOperator())?.name ?? null });
-    const offer = offerOf(list);
+    const [list, operator] = await Promise.all([
+      pricesNow().catch(err => { logger.warn('billing did not say what is on sale', { reason: reasonOf(err) }); return undefined; }),
+      currentOperator(),
+    ]);
     // Who sells: the operator, and the page says in whose name (the same name as the footer's company line).
-    const seller = { seller: 'operator' as const, seller_name: (await currentOperator())?.name ?? null };
+    const seller = { seller: 'operator' as const, seller_name: operator?.name ?? null };
+    if (list === undefined) return reply.header('Cache-Control', 'no-store').send({ enabled: true, on_sale: true, prices: null, essential: false, family: false, founding: null, ...seller });
+    const offer = offerOf(list);
     // `on_sale`: whether Premium is on sale; without them no amount is ever shown, and the page says nothing is on sale rather than "try again".
     const sale = onSale(offer);
     return reply.header('Cache-Control', 'public, max-age=60').send({ enabled: true, on_sale: sale, prices: sale ? pricesOf(list, offer) : null, essential: !!offer.essential, family: !!offer.family, founding: offer.founding ? { places: offer.founding.places } : null, ...seller });
@@ -149,7 +152,7 @@ export async function billingRoutes(app: FastifyInstance) {
     if (!billingOn()) return { ok: false, status: 404, body: NO_PLANS } as const;
     const store = getAccountsStore();
     const now = new Date();
-    const offer = offerOf(await pricesNow());
+    const offer = offerOf(await pricesNow({ fresh: true }));
     if (body.addon !== undefined) {
       // The thing bought once, a top-up of pages, for the plans it is meant for; an account with a subscription needs nothing more to buy it.
       if (body.addon !== 'page_topup') return { ok: false, status: 400, body: { error: 'addon must be page_topup' } } as const;
@@ -165,7 +168,7 @@ export async function billingRoutes(app: FastifyInstance) {
     const plan = body.plan === 'family' ? 'family' : body.plan === 'essential' ? 'essential' : 'premium';
     if (plan === 'family' && !offer.family) return { ok: false, status: 400, body: { error: 'the family plan is not sold here', code: 'plan_not_offered' } } as const;
     if (plan === 'essential' && !offer.essential) return { ok: false, status: 400, body: { error: 'the Essential plan is not sold here', code: 'plan_not_offered' } } as const;
-    const sub = await subscriptionOf(store, userId);
+    const sub = await planInTheWay(store, userId, now);
     // A late payment may still be taken, though the plan has stopped or was cancelled: no second one is sold beside it, and it is not a plan to change (S-133).
     if (sub?.status === 'past_due') return { ok: false, status: 409, body: { error: 'the last payment did not go through and may still be tried again', code: 'payment_owed' } } as const;
     if (subscriptionEntitles(sub, now)) return { ok: false, status: 409, body: { error: 'this account already has a plan; change it from the billing page', code: 'already_subscribed' } } as const;
@@ -189,6 +192,8 @@ export async function billingRoutes(app: FastifyInstance) {
     if (!purchase.ok) return reply.status(purchase.status).send(purchase.body);
     const user = await getAccountsStore().users.findById(req.userId);
     if (!user) return reply.status(404).send({ error: 'not found' });
+    // The page the buyer comes back to waits for this purchase, not for pages that were there before it (`plans/addons.ts`).
+    if (purchase.addon) await noteTopupAsked(getAccountsStore(), req.userId);
     const started = await asking(reply, async () => {
       try {
         return await billing().checkout(req.userId, {
@@ -231,7 +236,7 @@ export async function billingRoutes(app: FastifyInstance) {
     if (await withdrawalOpen(store, userId, { confirm: stillRequested })) return { ok: false, error: 409, body: { error: 'this purchase is being withdrawn from', code: 'withdrawal_open' } } as const;
     const from = sub.plan as PaidPlan;
     if (!isUpgrade(from, sub.interval, plan, interval)) return { ok: false, error: 409, body: { error: 'only a change to a higher plan, or to yearly, is made here', code: 'not_an_upgrade' } } as const;
-    const price = priceFor(offerOf(await pricesNow()), plan, interval);
+    const price = priceFor(offerOf(await pricesNow({ fresh: true })), plan, interval);
     if (!price) return { ok: false, error: 400, body: { error: 'this is not sold here', code: 'plan_not_offered' } } as const;
     return { ok: true, interval: sub.interval, price, from, founding_lost: sub.founding && !(plan === 'premium' && interval === 'year') } as const;
   };
@@ -295,7 +300,8 @@ export async function billingRoutes(app: FastifyInstance) {
     const tried = await asking(reply, () => billing().retry(req.userId));
     forgetCustomer(req.userId);
     if (!tried) return reply;
-    if (tried.value.status === 'paid') await customerInStep(getAccountsStore(), req.userId, { refresh: true });
+    // Paid now, or paid before Spine was told: how it stands is read again.
+    if (tried.value.status === 'paid' || tried.value.status === 'nothing') await customerInStep(getAccountsStore(), req.userId, { refresh: true });
     return reply.send(tried.value);
   });
 

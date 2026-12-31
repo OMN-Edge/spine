@@ -256,8 +256,10 @@ describe('plans and payment', () => {
       expect((await ask({ interval: 'week' })).statusCode).toBe(400);
       expect((await ask({ plan: 'family', interval: 'year' })).json().code).toBe('plan_not_offered');
       expect((await ask({ plan: 'essential', interval: 'year' })).json().code).toBe('plan_not_offered');
-      await putSubscription(getAccountsStore(), { user_id: user.id, interval: 'year', plan: 'premium', status: 'past_due', current_period_end: LONG_AGO });
+      service.hold(user.id, { status: 'past_due', current_period_end: LONG_AGO });
+      await get('/api/billing', { cookie: user.cookie });
       expect((await ask({ interval: 'year' })).json().code).toBe('payment_owed');
+      service.of(user.id).subscription = null;
       await putSubscription(getAccountsStore(), { user_id: user.id, interval: 'year', plan: 'premium', status: 'canceled', current_period_end: LONG_AGO });
       await getAccountsStore().plans.setWithdrawal(user.id, new Date().toISOString());
       service.of(user.id).withdrawal = true;
@@ -313,7 +315,7 @@ describe('plans and payment', () => {
       expect(service.calls.at(-1)!.body).toEqual({ action: 'payment_method' });
     });
 
-    it('charges a failing payment again when the person asks, says the day the plan stops, and refuses when nothing is owed', async () => {
+    it('charges a failing payment again when the person asks, says the day the plan stops, and says when nothing is owed', async () => {
       on();
       const user = await account('owes');
       const ended = new Date(Date.now() - DAY).toISOString();
@@ -323,7 +325,33 @@ describe('plans and payment', () => {
       expect(Date.parse(view.subscription.stops_at)).toBeGreaterThan(Date.now());
       expect((await post('/api/billing/retry', {}, user.cookie)).json()).toEqual({ status: 'paid' });
       expect((await getAccountsStore().plans.get(user.id))?.status).toBe('active');
-      expect((await post('/api/billing/retry', {}, user.cookie)).json().code).toBe('nothing_owed');
+      expect((await post('/api/billing/retry', {}, user.cookie)).json()).toEqual({ status: 'nothing' });
+      expect((await post('/api/billing/retry', {}, (await account('owes-nothing')).cookie)).json().code).toBe('nothing_owed');
+    });
+
+    it('sends the browser only to an https address, whichever call billing answers with one', async () => {
+      on();
+      const user = await account('sent-on');
+      const buyer = await account('sent-to-pay');
+      service.hold(user.id, { plan: 'essential' });
+      await get('/api/billing', { cookie: user.cookie });
+      const at = () => Math.floor(Date.now() / 1000);
+      const calls: Array<[path: string, answer: (url: string) => unknown, ask: () => ReturnType<typeof post>, field: string]> = [
+        ['/checkout', url => ({ url }), () => post('/api/billing/checkout', { interval: 'year' }, buyer.cookie), 'url'],
+        ['/portal', url => ({ url }), () => post('/api/billing/portal', {}, user.cookie), 'url'],
+        ['/retry', url => ({ status: 'confirm', url }), () => post('/api/billing/retry', {}, user.cookie), 'url'],
+        ['/change', url => ({ changed: false, confirm_url: url }), () => post('/api/billing/change', { plan: 'premium', interval: 'year', at: at() }, user.cookie), 'confirm_url'],
+      ];
+      for (const [path, answer, ask, field] of calls) {
+        const answering = (url: string) => { service.first = c => (c.path.endsWith(path) ? { status: 200, json: answer(url) } : undefined); };
+        for (const bad of ['javascript:alert(1)', 'http://pay.example.com/x', 'https://a:b@pay.example.com/x', '/pay/1', '']) {
+          answering(bad);
+          const refused = await ask();
+          expect([refused.statusCode, refused.json().code], `${path} ${bad}`).toEqual([502, 'billing_unreachable']);
+        }
+        // The payment provider's own page is another host than the service's.
+        for (const good of ['https://pay.example.com/x?y=1', 'http://localhost:4100/pay/1']) { answering(good); expect((await ask()).json()[field], `${path} ${good}`).toBe(good); }
+      }
     });
   });
 
@@ -793,6 +821,34 @@ describe('plans and payment', () => {
       // A payment that was no top-up takes nothing.
       await refund('pay_of_a_plan', 1000);
       expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
+    });
+
+    it('takes back what was paid back before the purchase was told of, in part or whole, once the purchase is, and the rest when it follows', async () => {
+      const user = await account('addon-refund-first', 'premium');
+      const refund = (payment: string, minor: number) => tell(app, service, service.event('payment.refunded', { customer: user.id, payments: [payment], amount_minor: minor, paid_minor: 1000, currency: 'EUR' } as never));
+      expect((await refund('pay_early', 1000)).statusCode).toBe(200);
+      expect(await topupLeft(store(), user.id)).toBe(0);
+      await bought(user.id, 'pay_early');
+      expect(await topupLeft(store(), user.id)).toBe(0);
+      await refund('pay_part', 250);
+      await bought(user.id, 'pay_part');
+      expect(await topupLeft(store(), user.id)).toBe(75);
+      await refund('pay_part', 250);
+      expect(await topupLeft(store(), user.id)).toBe(50);
+      await bought(user.id, 'pay_part');
+      expect(await topupLeft(store(), user.id)).toBe(50);
+    });
+
+    it('is said to have arrived when the one whose payment page was opened last is paid, not while pages of an earlier one are left', async () => {
+      const user = await account('addon-arrives', 'premium');
+      const arrived = async () => (await get('/api/billing', { cookie: user.cookie })).json().addons.page_topup;
+      await bought(user.id, 'pay_before');
+      expect((await post('/api/billing/checkout', { addon: 'page_topup' }, user.cookie)).statusCode).toBe(200);
+      expect(await arrived()).toMatchObject({ pages_left: 100, arrived: false });
+      for (const event of service.pay(user.id)) await tell(app, service, event);
+      expect(await arrived()).toMatchObject({ pages_left: 200, arrived: true });
+      await post('/api/billing/checkout', { addon: 'page_topup' }, user.cookie);
+      expect((await arrived()).arrived).toBe(false);
     });
 
     it('takes the pages back whatever the ids look like: one that holds what reads as a month is no date, and forgets no count', async () => {

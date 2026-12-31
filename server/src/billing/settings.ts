@@ -1,4 +1,5 @@
 import { ConfigError } from 'spine-core/config.js';
+import { isSafeAddress } from './address.js';
 
 /**
  * The settings of Spine's plans: whether there are any (`SPINE_BILLING`), where the billing service is and the two secrets it gave this app (`SPINE_BILLING_URL`,
@@ -22,7 +23,7 @@ export const BILLING_SECRETS: readonly string[] = ['SPINE_BILLING_KEY', 'SPINE_B
 export const RETIRED_SECRETS: readonly string[] = ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'BILLYOU_API_KEY', 'ANAF_CLIENT_SECRET', 'SPINE_EFACTURA_KEY'];
 
 /** The settings of the billing Spine used to run itself: a server that still has one is told at start-up, since nothing reads it any more and a secret among them should not stay on the machine. */
-export const RETIRED_SETTINGS: readonly string[] = [...RETIRED_SECRETS, 'SPINE_PAYMENT_PROVIDER', 'SPINE_BILLING_PROVIDER', 'SPINE_INVOICING_PROVIDER', 'SPINE_INVOICING_SERIES', 'BILLYOU_SERIES_ID', 'SPINE_EFACTURA', 'ANAF_CLIENT_ID'];
+export const RETIRED_SETTINGS: readonly string[] = [...RETIRED_SECRETS, 'SPINE_PAYMENT_PROVIDER', 'SPINE_BILLING_PROVIDER', 'SPINE_INVOICING_PROVIDER', 'SPINE_INVOICING_SERIES', 'BILLYOU_SERIES_ID', 'SPINE_EFACTURA', 'SPINE_EFACTURA_MODE', 'SPINE_EFACTURA_REDIRECT_URI', 'SPINE_INVOICING_VAT_NOTE', 'SPINE_INVOICING_VAT_NOTE_EN', 'ANAF_CLIENT_ID'];
 export const retiredSettings = (env: NodeJS.ProcessEnv = process.env): string[] => RETIRED_SETTINGS.filter(name => (env[name] ?? '').trim() !== '');
 
 /** Whether Spine mails the buyer when an invoice or a credit note is made (`SPINE_INVOICING_MAIL`, on unless off). */
@@ -32,14 +33,13 @@ export function invoiceMailOn(env: NodeJS.ProcessEnv = process.env, problems?: s
   return raw !== 'off';
 }
 
-const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
-
-/** The address, or what is wrong with it: https (the key goes with every call), or plain http to this machine; an origin alone, since the calls' paths are added to it. */
+/** The address, or what is wrong with it: https (the key goes with every call), or plain http to this machine (by the names the service's client takes, `address.ts`); an origin alone, since the calls' paths are added to it. */
 function readUrl(raw: string, problems: string[]): string {
   let url: URL;
   try { url = new URL(raw); } catch { problems.push('SPINE_BILLING_URL is not an address'); return ''; }
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOCAL.has(url.hostname))) problems.push('SPINE_BILLING_URL must be https (or http to this machine)');
-  if (url.username || url.password || url.search || url.hash || url.pathname !== '/') problems.push('SPINE_BILLING_URL must be an address alone, such as https://billing.example.com');
+  const named = url.username !== '' || url.password !== '';
+  if (!named && !isSafeAddress(url)) problems.push('SPINE_BILLING_URL must be https (or http to localhost or 127.0.0.1)');
+  if (named || url.search || url.hash || url.pathname !== '/') problems.push('SPINE_BILLING_URL must be an address alone, such as https://billing.example.com');
   return url.origin;
 }
 

@@ -90,7 +90,7 @@ describe('the page after paying', () => {
   });
 
   it('says a top-up’s pages were added, its sum and its invoice, and no renewal', async () => {
-    const page = text(await draw({ bought: 'page_topup', billing: premium({ addons: { page_topup: { buyable: true, pages_left: 100 } } }), invoice: { ...INVOICE, number: 'TST-00005', what: 'Spine 100 pages', total_minor: 500 } }));
+    const page = text(await draw({ bought: 'page_topup', billing: premium({ addons: { page_topup: { buyable: true, pages_left: 100, arrived: true } } }), invoice: { ...INVOICE, number: 'TST-00005', what: 'Spine 100 pages', total_minor: 500 } }));
     expect(page).toContain('100 pages added.');
     expect(page).toContain('You paid €5 today.');
     expect(page).not.toContain('Renews on');

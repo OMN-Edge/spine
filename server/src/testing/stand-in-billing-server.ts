@@ -50,11 +50,13 @@ http.createServer((req, res) => {
     }
     if (url.pathname.startsWith('/card/')) return html(`<h1>Your card</h1><p><a href="${escaped(spine)}/checkout/done?onorat=done">Return to Spine</a></p>`);
     if (url.pathname === '/stand-in' && req.method === 'POST') {
-      const order = JSON.parse(raw) as { do: 'hold' | 'fail' | 'refund' | 'invoices' | 'state'; ref: string; over?: Record<string, unknown>; count?: number };
+      const order = JSON.parse(raw) as { do: 'hold' | 'fail' | 'settle' | 'refund' | 'invoices' | 'state'; ref: string; over?: Record<string, unknown>; count?: number };
       const held = service.of(order.ref);
       let events: BillingEvent[] = [];
       if (order.do === 'hold') { service.hold(order.ref, order.over); events = [service.changed(order.ref, ['started'])]; }
       if (order.do === 'fail' && held.subscription) { service.hold(order.ref, { ...held.subscription, status: 'past_due', current_period_end: new Date().toISOString(), updated_at: new Date().toISOString() }); events = [service.changed(order.ref, ['payment_failed'])]; }
+      // Paid at the provider, and the word of it not come yet.
+      if (order.do === 'settle' && held.subscription) service.hold(order.ref, { ...held.subscription, status: 'active', updated_at: new Date().toISOString() });
       if (order.do === 'refund') { held.withdrawal = false; events = [service.event('withdrawal.decided', { customer: order.ref, refunded_minor: 100, currency: 'EUR' })]; }
       if (order.do === 'invoices') {
         for (let n = 1; n <= (order.count ?? 1); n++) held.invoices.unshift({ ref: `inv_seed_${n}`, number: `TST-${String(n).padStart(4, '0')}`, at: new Date(Date.UTC(2026, 0, 1) + n * 86_400_000).toISOString(), credit_note: n % 13 === 0, what: 'Spine Premium', total_minor: n % 13 === 0 ? -499 : 499, currency: 'EUR', pdf: Buffer.from('%PDF-1.4\n% an invented invoice\n%%EOF\n') });
@@ -65,6 +67,7 @@ http.createServer((req, res) => {
     const call: Call = { method: req.method ?? 'GET', path: url.pathname, query: url.searchParams, body: raw ? JSON.parse(raw) as Record<string, unknown> : {} };
     const answer = service.handle(call, req.headers.authorization?.replace(/^Bearer /, '') ?? null);
     if (answer === 'down') return void req.socket.destroy();
+    if (answer === 'hang') return;
     res.writeHead(answer.status, { 'content-type': answer.bytes ? 'application/pdf' : 'application/json' });
     res.end(answer.bytes ? Buffer.from(answer.bytes) : JSON.stringify(answer.json ?? {}));
   });

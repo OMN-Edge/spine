@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { signEvent, SIGNATURE_HEADER, type BillingEvent, type Company, type Customer, type Invoice, type Price, type PriceList, type Subscription, type SubscriptionChange } from '@omn-edge/onorat-client';
+import { signEvent, SIGNATURE_HEADER, type BillingEvent, type Company, type Customer, type Invoice, type OnoratApi, type Price, type PriceList, type Subscription, type SubscriptionChange } from '@omn-edge/onorat-client';
 
 /**
  * A billing service for the tests and the browser checks, kept in memory: the calls Spine makes, answered as the service's reference says (docs/billing.md), and its events, signed with
@@ -17,6 +17,11 @@ const DAY = 86_400_000;
 interface Held { subscription: Subscription | null; withdrawal: boolean; paidAt: string | null; invoices: Array<Invoice & { pdf: Uint8Array }>; deleted: boolean; email: string | null; details: boolean }
 export interface Call { method: string; path: string; query: URLSearchParams; body: Record<string, unknown> }
 type Answer = { status: number; json?: unknown; bytes?: Uint8Array };
+/** What the client says a call answers: each answer below is held to it when the tests are type-checked, so the stand-in cannot drift from the client's types. */
+type Says<K extends keyof OnoratApi> = Awaited<ReturnType<OnoratApi[K]>>;
+const says = <K extends keyof OnoratApi>(json: Says<K>): Answer => ({ status: 200, json });
+/** The answer of a call the client reads nothing from. */
+const DONE: Answer = { status: 200, json: { ok: true } };
 
 export class StandInBilling {
   readonly customers = new Map<string, Held>();
@@ -27,8 +32,8 @@ export class StandInBilling {
   onSale = new Set(AMOUNTS.map(([product]) => product));
   founding: { total: number; left: number; shown: boolean } | null = { total: 500, left: 500, shown: true };
   seller: Company | null = null;
-  /** Answers a call first, by its method and path (`POST /v1/customers/u1/checkout`); `down` is no answer at all. */
-  first: ((call: Call) => Answer | 'down' | undefined) | null = null;
+  /** Answers a call first, by its method and path (`POST /v1/customers/u1/checkout`); `down` is no answer at all, `hang` one that never comes (the caller gives up). */
+  first: ((call: Call) => Answer | 'down' | 'hang' | undefined) | null = null;
   constructor(readonly origin = STAND_IN.url, readonly now: () => number = Date.now) {}
 
   of(ref: string): Held {
@@ -115,14 +120,14 @@ export class StandInBilling {
 
   private refuse = (status: number, code: string, error = code): Answer => ({ status, json: { error, code } });
 
-  handle(call: Call, key: string | null): Answer | 'down' {
+  handle(call: Call, key: string | null): Answer | 'down' | 'hang' {
     this.calls.push(call);
     const given = this.first?.(call);
     if (given) return given;
     if (key !== STAND_IN.key) return { status: 401, json: { error: 'no such key' } };
     const { method, path, body } = call;
-    if (method === 'GET' && path === '/v1/prices') return { status: 200, json: this.prices() };
-    if (method === 'GET' && path === '/v1/seller') return { status: 200, json: this.seller };
+    if (method === 'GET' && path === '/v1/prices') return says<'prices'>(this.prices());
+    if (method === 'GET' && path === '/v1/seller') return says<'seller'>(this.seller);
     const at = /^\/v1\/customers\/([^/]+)(\/.*)?$/.exec(path);
     if (!at) return { status: 404, json: { error: 'not found' } };
     const ref = decodeURIComponent(at[1]!);
@@ -133,13 +138,13 @@ export class StandInBilling {
       if (held.withdrawal) return this.refuse(409, 'withdrawal_open');
       const kept = held.invoices.length;
       this.customers.set(ref, { ...held, subscription: null, email: null, details: false, deleted: true });
-      return { status: 200, json: { deleted: true, invoices_kept: kept } };
+      return says<'deleteCustomer'>({ deleted: true, invoices_kept: kept });
     }
     if (held.deleted) return this.refuse(410, 'customer_deleted');
     const running = !!sub && !sub.granted && sub.status !== 'canceled';
     const touch = (over: Partial<Subscription>) => { held.subscription = { ...sub!, ...over, updated_at: this.iso() }; return held.subscription; };
     switch (what) {
-      case 'GET ': return { status: 200, json: this.customer(ref) };
+      case 'GET ': return says<'customer'>(this.customer(ref));
       case 'POST /checkout': {
         const price = this.priceOf(body.price);
         if (!price) return this.refuse(400, 'plan_not_offered');
@@ -148,34 +153,35 @@ export class StandInBilling {
         held.email = String(body.email);
         const id = createHash('sha256').update(`${ref}:${this.checkouts.length}`).digest('hex').slice(0, 16);
         this.checkouts.push({ id, ref, price: String(body.price), addon: (body.addon as string | undefined) ?? null, email: String(body.email), language: (body.language as string | null | undefined) ?? null, top: body.top === true });
-        return { status: 200, json: { url: `${this.origin}/pay/${id}` } };
+        return says<'checkout'>({ url: `${this.origin}/pay/${id}` });
       }
       case 'POST /change/preview':
       case 'POST /change': {
         const price = this.priceOf(body.price);
         if (!running) return this.refuse(409, 'no_subscription');
         if (!price || price.period === 'once') return this.refuse(400, 'plan_not_offered');
-        if (what === 'POST /change/preview') return { status: 200, json: { due_now: { minor: Math.max(0, price.minor - this.amountOf(sub)), currency: 'EUR' }, renews: { minor: price.minor, currency: 'EUR', at: sub.current_period_end } } };
+        if (what === 'POST /change/preview') return says<'changePreview'>({ due_now: { minor: Math.max(0, price.minor - this.amountOf(sub)), currency: 'EUR' }, renews: { minor: price.minor, currency: 'EUR', at: sub.current_period_end } });
         touch({ plan: price.product, interval: price.period });
-        return { status: 200, json: { changed: true } };
+        return says<'change'>({ changed: true });
       }
       case 'POST /retry': {
-        if (!running || sub.status === 'active') return this.refuse(409, 'nothing_owed');
+        if (!running) return this.refuse(409, 'nothing_owed');
+        if (sub.status === 'active') return says<'retry'>({ status: 'nothing' });
         touch({ status: 'active', current_period_end: this.iso(this.now() + 30 * DAY) });
-        return { status: 200, json: { status: 'paid' } };
+        return says<'retry'>({ status: 'paid' });
       }
-      case 'POST /portal': return running ? { status: 200, json: { url: `${this.origin}/card/${encodeURIComponent(ref)}` } } : { status: 404, json: { error: 'nothing to manage' } };
+      case 'POST /portal': return running ? says<'portal'>({ url: `${this.origin}/card/${encodeURIComponent(ref)}` }) : { status: 404, json: { error: 'nothing to manage' } };
       case 'PUT /subscription/renewal': {
         if (!running) return this.refuse(409, 'no_subscription');
         if (held.withdrawal) return this.refuse(409, 'withdrawal_open');
-        return { status: 200, json: touch({ cancel_scheduled: body.renews !== true }) };
+        return says<'setRenewal'>(touch({ cancel_scheduled: body.renews !== true }));
       }
-      case 'GET /withdrawal': return { status: 200, json: this.customer(ref).withdrawal };
+      case 'GET /withdrawal': return says<'withdrawal'>(this.customer(ref).withdrawal);
       case 'POST /withdrawal': {
         if (held.withdrawal) return this.refuse(409, 'withdrawal_open');
         if (!this.customer(ref).withdrawal.allowed) return this.refuse(409, 'withdrawal_not_allowed');
         held.withdrawal = true;
-        return { status: 200, json: {} };
+        return DONE;
       }
       case 'POST /subscription/end': {
         if (!sub || !held.withdrawal) return { status: 200, json: { ended: false } };
@@ -184,17 +190,17 @@ export class StandInBilling {
       }
       case 'GET /invoices': {
         const limit = Number(call.query.get('limit') ?? 20), offset = Number(call.query.get('offset') ?? 0);
-        return { status: 200, json: { total: held.invoices.length, invoices: held.invoices.slice(offset, offset + limit).map(({ pdf: _pdf, ...row }) => row) } };
+        return says<'invoices'>({ total: held.invoices.length, invoices: held.invoices.slice(offset, offset + limit).map(({ pdf: _pdf, ...row }) => row) });
       }
       case 'PUT /grant': {
         if (running) return this.refuse(409, 'pays_for_a_plan');
         this.hold(ref, { plan: String(body.plan), interval: null, granted: true, biller: null, cancel_scheduled: true, current_period_end: `${String(body.until)}T23:59:59.000Z` });
-        return { status: 200, json: {} };
+        return DONE;
       }
       case 'DELETE /grant': {
-        if (!sub?.granted || sub.status === 'canceled') return this.refuse(404, 'no_grant');
+        if (!sub?.granted || sub.status === 'canceled') return { status: 409, json: { error: 'the customer has no given plan' } };
         touch({ status: 'canceled', current_period_end: this.iso() });
-        return { status: 200, json: {} };
+        return DONE;
       }
       default: {
         const pdf = /^GET \/invoices\/([^/]+)\/pdf$/.exec(what);
@@ -210,6 +216,7 @@ export class StandInBilling {
     const headers = new Headers(init?.headers);
     const answer = this.handle({ method: init?.method ?? 'GET', path: url.pathname, query: url.searchParams, body: init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {} }, headers.get('authorization')?.replace(/^Bearer /, '') ?? null);
     if (answer === 'down') throw new TypeError('fetch failed');
+    if (answer === 'hang') return new Promise<never>((_resolve, reject) => { init?.signal?.addEventListener('abort', () => reject(init.signal!.reason as Error)); });
     return answer.bytes ? new Response(Buffer.from(answer.bytes), { status: answer.status, headers: { 'content-type': 'application/pdf' } }) : new Response(JSON.stringify(answer.json ?? {}), { status: answer.status, headers: { 'content-type': 'application/json' } });
   };
 }

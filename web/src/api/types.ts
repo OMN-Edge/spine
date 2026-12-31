@@ -611,7 +611,8 @@ export interface BillingView {
   /** `limit` is null where the plan does not limit how many are live. */
   shares?: { live: number; limit: number | null };
   /** The things bought once: whether this account may buy each now, and what is left of it. */
-  addons?: { page_topup: { buyable: boolean; pages_left: number } };
+  /** `arrived`: the top-up whose payment page was opened last has been paid for. */
+  addons?: { page_topup: { buyable: boolean; pages_left: number; arrived?: boolean } };
   /** The link this account can send, what each side gets, and how many of the most it has been rewarded for. */
   invite?: { token: string; pages: number; reward_pages: number; rewarded: number; max: number; on_the_way?: string[] };
   features?: { translation: boolean; chat: boolean; linking: boolean; related: boolean; files_export: boolean; approval_mode: boolean; delegation: boolean };

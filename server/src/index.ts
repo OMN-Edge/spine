@@ -27,6 +27,7 @@ import { developerRoutes } from './routes/developers.js';
 import { lookUpCmsr } from './practices/register.js';
 import { billingRoutes } from './routes/billing.js';
 import { retiredSettings } from './billing/settings.js';
+import { operatorKnown } from './operator.js';
 import { familyRoutes } from './routes/family.js';
 import { reminderRoutes } from './routes/reminders.js';
 import { ownAccountRoutes } from './routes/own-account.js';
@@ -237,6 +238,9 @@ const retired = retiredSettings();
 if (retired.length > 0) app.log.warn({ settings: retired }, 'these settings are not read any more: billing is a service of its own (docs/billing.md); remove them');
 const noContact = contactWarning();
 if (noContact) app.log.warn(noContact);
+
+// Who sells is on the sign-in page's footer, which does not wait for it: asked for now, so it is known by the time a page is.
+operatorKnown();
 
 await app.listen({ port: config.port, host: config.host });
 

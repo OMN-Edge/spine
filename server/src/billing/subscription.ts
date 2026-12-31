@@ -1,5 +1,7 @@
+import { subscriptionOpen } from 'spine-core/billing/plans.js';
 import { logger } from 'spine-core/logger.js';
 import type { AccountsStore, PlanState, PlanStateInput } from 'spine-core/store/types.js';
+import { reasonOf } from '../failure.js';
 import { billing, customerNow, forgetCustomer, type Customer, type Subscription } from './client.js';
 
 /**
@@ -54,17 +56,64 @@ export async function keepPlan(store: AccountsStore, userId: string, sub: Subscr
 
 /**
  * How the account stands at billing, with Spine's copy brought up to it; null where billing does not answer, or not for this account: the copy then stands alone. An account billing
- * has no subscription for keeps the copy it has (a plan from before the service, until its end).
+ * has no subscription for has its copy closed (`closeOldPlan`): a plan from before the service gives what was paid for until its end, and does not renew.
  */
 export async function customerInStep(store: AccountsStore, userId: string, options: { refresh?: boolean } = {}): Promise<Customer | null> {
   try {
     const customer = await customerNow(userId, options);
     if (customer.subscription) await keepPlan(store, userId, customer.subscription);
+    else await closeOldPlan(store, userId);
     return customer;
   } catch (err) {
-    logger.warn('billing did not say how an account stands; Spine’s own copy is shown', { account: userId, reason: err instanceof Error ? err.message : String(err) });
+    logger.warn('billing did not say how an account stands; Spine’s own copy is shown', { account: userId, reason: reasonOf(err) });
     return null;
   }
+}
+
+/** Whether billing, asked now, says that it has no subscription for the account. No answer, or a refusal of any kind, is no such answer. One it has is kept in Spine's copy. */
+async function noneAtBilling(store: AccountsStore, userId: string): Promise<boolean> {
+  try {
+    forgetCustomer(userId);
+    const { subscription } = await customerNow(userId);
+    if (subscription) await keepPlan(store, userId, subscription);
+    return subscription === null;
+  } catch (err) {
+    logger.warn('billing did not say whether an account has a plan; Spine’s own copy stands', { account: userId, reason: reasonOf(err) });
+    return false;
+  }
+}
+
+/**
+ * Closes the copy of a paid plan that billing says it has no subscription for: one bought before the service, which nothing here can cancel, renew or charge. A plan paid up to a day
+ * still ahead is kept to that day and marked as ending then; one whose payment was owed, or with no end, is over. Asked of billing anew (`noneAtBilling`). A
+ * plan the operator gave is never closed here. True where the copy was closed.
+ */
+export async function closeOldPlan(store: AccountsStore, userId: string, now = new Date()): Promise<boolean> {
+  // Read before billing is asked: a plan bought in between has a later word in the copy, which the write below then leaves.
+  const held = await store.plans.get(userId);
+  if (!held || held.kind !== 'paid' || held.cancel_scheduled || !subscriptionOpen(held, now)) return false;
+  if (!(await noneAtBilling(store, userId))) return false;
+  const { user_id: _account, updated_at: told, ...state } = held;
+  const runs = held.status !== 'past_due' && held.current_period_end !== null;
+  const closed = await store.plans.put(userId, runs ? { ...state, cancel_scheduled: true } : { ...state, status: 'canceled', cancel_scheduled: true }, told);
+  if (closed) logger.info('a plan billing does not know was closed', { account: userId, ends: runs ? held.current_period_end : 'now' });
+  return closed;
+}
+
+/** The plan that keeps the account from buying another: one that runs, or whose payment is still owed. One billing says it knows nothing of is closed and does not. */
+export async function planInTheWay(store: AccountsStore, userId: string, now = new Date()): Promise<PlanState | null> {
+  const sub = await store.plans.get(userId);
+  if (!sub || !subscriptionOpen(sub, now)) return null;
+  if (sub.kind === 'paid' && (await (sub.cancel_scheduled ? noneAtBilling(store, userId) : closeOldPlan(store, userId, now)))) return null;
+  return store.plans.get(userId);
+}
+
+/** Whether the account pays for a plan that would go on being charged were the account deleted: its own copy says so, and billing does not say that it has none for it. */
+export async function stillRenews(store: AccountsStore, userId: string, now = new Date()): Promise<boolean> {
+  const renews = async () => { const sub = await store.plans.get(userId); return !!sub && sub.kind !== 'granted' && !sub.cancel_scheduled && subscriptionOpen(sub, now); };
+  if (!(await renews())) return false;
+  await closeOldPlan(store, userId, now);
+  return renews();
 }
 
 /** After a change Spine asked for and billing answered with the subscription as it is then: kept at once, without waiting for the event that says the same. */

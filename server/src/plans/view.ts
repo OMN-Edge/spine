@@ -10,7 +10,7 @@ import { importGrant, pagesAllowed } from './carry.js';
 import { TOTALS, totalKey } from './totals.js';
 import { standingOf } from './seat.js';
 import { BONUS_PAGES, MAX_REWARDED, REWARD_PAGES, inviteToken, keptBonus, rewardsOnTheWay } from './invitations.js';
-import { mayBuy, topupLeft } from './addons.js';
+import { mayBuy, topupArrived, topupLeft } from './addons.js';
 
 /** The day a plan whose payment is failing stops giving what it gives, unless the payment goes through first: the grace after the period's end (`subscriptionEntitles`). */
 function stopsAt(sub: { status: string; current_period_end: string | null }): string | null {
@@ -104,9 +104,9 @@ export async function planView(store: AccountsStore, userId: string, now: Date, 
     vault: { used_bytes: pool ? pool.bytes : vault.bytes, limit_bytes: pooled ? Math.min(e.vaultBytes ?? vaultLimit, vaultLimit * standing.entitlements.seats) : vaultLimit },
     // Only the free plan limits how many are live; null is no limit but the instance's.
     shares: { live: pool ? pool.links : shares.bundles, limit: e.liveShares === null ? null : sharesLimit },
-    // What is bought once: which of them this account may buy now (and the operator sells), and what is left of it.
+    // What is bought once: which of them this account may buy now (and the operator sells), what is left of it, and whether the one whose payment page was opened last is paid for.
     addons: {
-      page_topup: { buyable: !!offer.addons.pageTopup && mayBuy('page_topup', e.plan), pages_left: topup },
+      page_topup: { buyable: !!offer.addons.pageTopup && mayBuy('page_topup', e.plan), pages_left: topup, arrived: await topupArrived(store, userId) },
     },
     // The link this account can send: both sides get pages when someone makes an account with it, and it is rewarded for at most `max` of them.
     // `on_the_way`: the day each reward still waiting arrives (a purchase's withdrawal window), never who bought.

@@ -80,6 +80,7 @@ export default function YourData() {
       setError(code === 'subscription_active' ? t('This account has a paid plan that renews. Cancel it first (on the plan card), then delete the account: otherwise you would go on being charged.')
         : code === 'withdrawal_open' ? t('You have withdrawn from a purchase that has not been paid back yet. The account can be deleted once it has been.')
         : code === 'billing_unreachable' ? t('The payment service does not answer just now, so the account was not deleted. Try again in a moment.')
+        : code === 'deletion_unfinished' ? t('The account was deleted only in part: any paid plan has ended, and some of what is kept here could not be removed. Delete it again to finish; if it fails again, write to us.')
         : err instanceof Error ? err.message : t('Something went wrong. Try again.'));
     } finally { setBusy(false); }
   };

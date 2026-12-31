@@ -21,7 +21,7 @@ export async function leaveBilling(userId: string): Promise<void> {
   try {
     await billing().deleteCustomer(userId);
   } catch (err) {
-    // 404: billing never heard of it; 410: it left already (a deletion that stopped half way, run again).
+    // 404: the company has no payment provider there yet, so nothing was sold; 410: it left already (a deletion that stopped half way, run again).
     if (err instanceof BillingError && (err.status === 404 || err.status === 410)) return;
     if (err instanceof BillingError && err.body.code === 'withdrawal_open') throw new BillingHolds('withdrawal_open');
     logger.warn('an account could not leave billing', { account: userId, reason: err instanceof Error ? err.message : String(err) });

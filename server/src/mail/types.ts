@@ -26,7 +26,7 @@ export interface MailMessage {
 export interface Mailer {
   /** False for the `none` adapter. Callers check this rather than catching a throw. */
   readonly enabled: boolean;
-  /** Rejects on any failure; the caller decides what the user is told. */
+  /** Rejects on any failure, with `MailRefusedError` where the provider says the message itself is at fault; the caller decides what the user is told. */
   send(message: MailMessage): Promise<void>;
 }
 
@@ -42,6 +42,14 @@ export interface MailerConfig {
 }
 
 export type MailerFactory = (config: MailerConfig) => Mailer;
+
+/** The provider refused the message itself, as it is (an address it does not take): sending the same again would be refused again. Any other failure may pass. */
+export class MailRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MailRefusedError';
+  }
+}
 
 export class MailerConfigError extends Error {
   constructor(message: string) {

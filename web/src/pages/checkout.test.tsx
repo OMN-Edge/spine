@@ -33,14 +33,29 @@ describe('the address a buyer comes back to', () => {
 
 describe('the page after paying', () => {
   const base = { enabled: true } as BillingView;
-  it('has a plan once the provider bills one, and a top-up once its pages are there, and not before', () => {
+  it('has a plan once the provider bills one, and a top-up once this purchase is paid, whatever pages an earlier one left, and not before', () => {
     expect(arrived('premium', null)).toBe(false);
     expect(arrived('premium', { ...base, plan: 'trial', subscription: null })).toBe(false);
     expect(arrived('premium', { ...base, plan: 'premium', subscription: { provider: 'payments' } as never })).toBe(true);
     expect(arrived('premium', { ...base, plan: 'premium', subscription: { provider: 'operator' } as never })).toBe(false); // a grant is not this payment
     expect(arrived('family', { ...base, plan: 'premium', subscription: { provider: 'payments' } as never })).toBe(false); // nor is the plan it is changed from
-    expect(arrived('page_topup', { ...base, plan: 'premium', addons: { page_topup: { buyable: true, pages_left: 0 } } })).toBe(false);
-    expect(arrived('page_topup', { ...base, plan: 'premium', addons: { page_topup: { buyable: true, pages_left: 100 } } })).toBe(true);
+    expect(arrived('page_topup', { ...base, plan: 'premium', addons: { page_topup: { buyable: true, pages_left: 0, arrived: false } } })).toBe(false);
+    expect(arrived('page_topup', { ...base, plan: 'premium', addons: { page_topup: { buyable: true, pages_left: 40, arrived: false } } })).toBe(false);
+    expect(arrived('page_topup', { ...base, plan: 'premium', addons: { page_topup: { buyable: true, pages_left: 140, arrived: true } } })).toBe(true);
+  });
+});
+
+describe('a failed payment tried again', () => {
+  it('is said to be paid only when it was: where nothing is owed, that is what is said, in every language', async () => {
+    const { RETRIED, retriedAs } = await import('../checkout');
+    const { ApiError } = await import('../api');
+    expect(RETRIED.nothing).toBe('Nothing is owed, so nothing was charged.');
+    expect(retriedAs(new ApiError('nothing_owed', 409, 'nothing_owed'))).toBe('nothing');
+    expect(retriedAs(new ApiError('down', 502, 'billing_unreachable'))).toBeNull();
+    for (const words of await Promise.all([import('../i18n/ro.json'), import('../i18n/fr.json'), import('../i18n/de.json')])) {
+      const said = words.default as Record<string, string>;
+      expect(new Set(Object.values(RETRIED).map(key => said[key])).size).toBe(3);
+    }
   });
 });
 
@@ -53,6 +68,7 @@ describe('buying', () => {
     expect(checkoutProblem(new ApiError('this is not for the account’s plan', 409, 'plan_not_offered'), 'fallback')).toBe('This is not sold for your account.');
     expect(checkoutProblem(new ApiError('the founding places are taken', 409, 'founding_gone'), 'fallback')).toBe('The last founding place has just been taken. The price shown now is the usual one.');
     expect(checkoutProblem(new ApiError('the billing service did not answer', 502, 'billing_unreachable'), 'fallback')).toBe('The payment service does not answer just now. Try again in a moment.');
+    expect(checkoutProblem(new ApiError('customer_deleted', 410, 'customer_deleted'), 'fallback')).toMatch(/^The deletion of your account has begun and is not finished/);
     expect(checkoutProblem(new ApiError('upstream said no', 502), 'fallback')).toBe('fallback');
     expect(checkoutProblem(new Error('Failed to fetch'), 'fallback')).toBe('fallback');
   });

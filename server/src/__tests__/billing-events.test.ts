@@ -3,9 +3,9 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
 import { standInBilling, tell } from './helpers/billing.js';
-import { resetMailer, type MailMessage } from '../mail/index.js';
+import { MailRefusedError, resetMailer, type MailMessage } from '../mail/index.js';
 import { accountEntitlements } from '../plans/entitlements.js';
-import { REWARD_PAGES, rewardDue } from '../plans/invitations.js';
+import { REWARD_PAGES, rewardDue, rewardsOnTheWay } from '../plans/invitations.js';
 import { topupLeft } from '../plans/addons.js';
 import { forgetOldEvents } from '../billing/receive.js';
 import type { SubscriptionChange } from '../billing/client.js';
@@ -118,6 +118,48 @@ describe('billing’s events', () => {
     service.hold(user.id, { plan: 'family', status: 'canceled', current_period_end: new Date().toISOString(), updated_at: new Date(Date.now() + 2000).toISOString() });
     await changed(user.id, ['ended'] as never);
     expect((await accountEntitlements(user.id))?.plan).toBe('free');
+  });
+
+  it('that say how an account stood before are followed by nothing: no mail and no reward, whatever order they come in', async () => {
+    const inviter = await account('late-inviter');
+    const user = await account('late-word');
+    await store().invitations.record(user.id, inviter.id, new Date().toISOString());
+    const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+    service.hold(user.id, { updated_at: at(-60_000) });
+    const started = service.changed(user.id, ['started']);
+    service.hold(user.id, { status: 'paused', updated_at: at(-30_000) });
+    const paused = service.changed(user.id, ['paused']);
+    service.hold(user.id, { status: 'canceled', current_period_end: at(-1_000), updated_at: at(0) });
+    const ended = service.changed(user.id, ['ended'] as never);
+    for (const event of [ended, paused, started]) expect((await tell(app, service, event)).statusCode).toBe(200);
+    expect(sent).toEqual([]);
+    expect(await store().plans.get(user.id)).toMatchObject({ status: 'canceled' });
+    expect(await rewardsOnTheWay(store(), inviter.id)).toEqual([]);
+  });
+
+  it('that failed half way finish when they are sent again, though the copy was written the first time', async () => {
+    const user = await account('half-way');
+    service.hold(user.id, { status: 'paused' });
+    const event = service.changed(user.id, ['paused']);
+    // The copy is kept, and the step after it fails: the person is looked for a second time, for the mail.
+    const find = store().users.findById.bind(store().users);
+    let looked = 0;
+    const broken = vi.spyOn(store().users, 'findById').mockImplementation(async id => { if (id === user.id && ++looked === 2) throw new Error('the database went away'); return find(id); });
+    expect((await tell(app, service, event)).statusCode).toBe(500);
+    broken.mockRestore();
+    expect(await store().plans.get(user.id)).toMatchObject({ status: 'paused' });
+    expect(sent).toEqual([]);
+    expect((await tell(app, service, event)).json()).toEqual({ ok: true });
+    expect(sent).toHaveLength(1);
+  });
+
+  it('about an invoice are taken when its mail is refused for good, and come again when it only could not go now', async () => {
+    const user = await account('ev-refused');
+    const made = () => service.event('invoice.made', { customer: user.id, number: 'TST-8', credit: false, reason: 'renewal', what: 'Spine Premium', total_minor: 4900, currency: 'EUR', next_payment: null, after_withdrawal: false });
+    resetMailer({ enabled: true, async send() { throw new MailRefusedError('Brevo refused the message (invalid_parameter)'); } });
+    expect((await tell(app, service, made())).statusCode).toBe(200);
+    resetMailer({ enabled: true, async send() { throw new Error('Brevo rejected the message with status 503'); } });
+    expect((await tell(app, service, made())).statusCode).toBe(500);
   });
 
   it('give nothing for a product Spine has no plan for', async () => {

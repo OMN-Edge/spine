@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { createMailer, MAILERS, resetMailer, sendQuietly } from '../mail/index.js';
+import { MailRefusedError, createMailer, MAILERS, resetMailer, sendQuietly } from '../mail/index.js';
 import { recipientOf } from '../mail/i18n.js';
 import { logger } from 'spine-core/logger.js';
 import { parseSender } from '../mail/adapters/brevo.js';
@@ -85,6 +85,18 @@ describe('the brevo adapter', () => {
 
     await expect(failure).rejects.toThrow('status 400');
     await expect(failure).rejects.not.toThrow(/secret@example\.com|live-token/);
+  });
+
+  it('says apart a message refused for what it is from one that could not go now, by the word of the refusal', async () => {
+    const answered = (status: number, body: string) => createMailer(config(vi.fn().mockResolvedValue(new Response(body, { status })))).send({ to: 'secret@example.com', subject: 's', text: 't' }).then(() => null, (err: Error) => err);
+    const refused = await answered(400, '{"code":"invalid_parameter","message":"secret@example.com is not valid"}');
+    expect(refused).toBeInstanceOf(MailRefusedError);
+    expect(refused!.message).not.toContain('secret');
+    for (const [status, body] of [[400, '{"code":"not_enough_credits"}'], [400, 'not json'], [401, '{"code":"unauthorized"}'], [429, '{"code":"invalid_parameter"}'], [503, '{}']] as const) {
+      const passing = await answered(status, body);
+      expect(passing, body).toBeInstanceOf(Error);
+      expect(passing, body).not.toBeInstanceOf(MailRefusedError);
+    }
   });
 
   it('does not retry', async () => {

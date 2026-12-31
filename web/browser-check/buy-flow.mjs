@@ -157,6 +157,13 @@ try {
   check(await arrivesAt('/pay/'), 'a top-up goes to the payment page too');
   await clickText('Pay');
   check(await waitFor('100 pages added.', 25000), 'and its pages are added once it is paid');
+  await go('/plans');
+  await waitFor('100 more pages');
+  await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim().startsWith('Add 100 pages for'))?.click());
+  await arrivesAt('/pay/');
+  await clickText('Pay');
+  check(await arrivesAt('/checkout/done') && await waitFor('Confirming your payment…', 5000), 'a second one is waited for, though pages of the first are left');
+  check(await waitFor('100 pages added.', 25000), 'and said once it is paid');
 
   // The renewal fails: the service's word reaches the card. The service knows the account by its id, as the checkouts name it.
   const { checkouts } = await billing.order({ do: 'state', ref: 'none' });
@@ -167,6 +174,12 @@ try {
   await shot('account-d-3-failed', false);
   await clickText('Try the payment again');
   check(await waitFor('The payment went through.'), 'and is paid again from there');
+  await billing.order({ do: 'fail', ref });
+  await go('/account');
+  await waitFor('Try the payment again');
+  await billing.order({ do: 'settle', ref });
+  await clickText('Try the payment again');
+  check(await waitFor('Nothing is owed, so nothing was charged.') && !(await text()).includes('The payment went through.'), 'one that was settled meanwhile is said to be owed no more, and not to have been paid now');
 
   // Withdrawing.
   await go('/account');

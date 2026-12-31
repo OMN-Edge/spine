@@ -223,7 +223,7 @@ CREATE INDEX IF NOT EXISTS idx_shared_requests_user ON shared_requests(user_id, 
 CREATE INDEX IF NOT EXISTS idx_shared_opens_user ON shared_opens(user_id);
 
 -- Retired, and still made so that every database has the same tables: what an account paid for while Spine ran its own billing, and its customer record at the payment provider
--- then. Nothing reads or writes them; an account's rows go with it (ACCOUNT_TABLES). The tables of the invoices made then, which belong to nobody's account and are kept ten years,
+-- then. Nothing writes them, and only the operator's count of what was left unfinished reads them (maintenance.oldBilling); an account's rows go with it (ACCOUNT_TABLES). The tables of the invoices made then, which belong to nobody's account and are kept ten years,
 -- are not made any more and stay where they are in a database that has them.
 CREATE TABLE IF NOT EXISTS subscriptions (
   user_id TEXT PRIMARY KEY REFERENCES users(id),

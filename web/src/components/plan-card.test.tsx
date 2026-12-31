@@ -79,6 +79,15 @@ describe('the plan tile', () => {
     expect(draw(paid())).not.toContain('Keep Premium');
   });
 
+  it('puts a payment that is owed before anything it sells and before the allowances, with the way to settle it', () => {
+    const prices = { currency: 'EUR', premium: { year: 49, month: 4.99 }, founding: { year: 39 }, addons: { page_topup: 19.99 } };
+    const page = draw(paid({ status: 'past_due' }, { prices, addons: { page_topup: { buyable: true, pages_left: 3 } } } as never));
+    const at = ['Your last payment did not go through', 'Update payment method', 'Try the payment again', 'Extra pages', 'Add 100 pages for'].map(words => page.indexOf(words));
+    expect(at.every(i => i >= 0)).toBe(true);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(page.split('Update payment method')).toHaveLength(2);
+  });
+
   it('says a payment did not go through, and puts the card first', () => {
     const page = draw(paid({ status: 'past_due' }));
     expect(page).toContain('Your last payment did not go through');

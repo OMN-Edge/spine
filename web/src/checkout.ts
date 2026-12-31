@@ -12,12 +12,23 @@ const PROBLEMS: Record<string, string> = {
   plan_not_offered: msg('This is not sold for your account.'),
   not_the_payer: msg('Your account holds a seat in another account’s plan: the account that pays for it chooses the plan.'),
   founding_gone: msg('The last founding place has just been taken. The price shown now is the usual one.'),
+  customer_deleted: msg('The deletion of your account has begun and is not finished, so nothing can be bought. Delete the account again on your account page to finish it, or write to us.'),
   billing_unreachable: msg('The payment service does not answer just now. Try again in a moment.'),
 };
 export function checkoutProblem(err: unknown, otherwise: string, t: (s: string) => string = s => s): string {
   const words = err instanceof ApiError && err.code ? PROBLEMS[err.code] : undefined;
   return words ? t(words) : otherwise;
 }
+
+/** What trying a failed payment again came to, in the plan card's words. */
+export type Retried = 'paid' | 'declined' | 'nothing';
+export const RETRIED: Record<Retried, string> = {
+  paid: msg('The payment went through. Your plan goes on.'),
+  declined: msg('The payment was refused again. Update your payment method, then try again.'),
+  nothing: msg('Nothing is owed, so nothing was charged.'),
+};
+/** A refusal that is an outcome and no problem: nothing is owed any more (paid meanwhile, in another tab or by the provider's own next try). */
+export const retriedAs = (err: unknown): Retried | null => (err instanceof ApiError && err.code === 'nothing_owed' ? 'nothing' : null);
 
 /**
  * Buying: this tab goes to the billing service's payment page, where the details for the invoice, a code, the consent and the card are asked for, and comes back to `/checkout/done`

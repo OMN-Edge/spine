@@ -1,3 +1,4 @@
+import { onoratApi } from '@omn-edge/onorat-client';
 import { describe, expect, it } from 'vitest';
 import { checkBillingSettings, retiredSettings, settingsNow } from '../billing/settings.js';
 import { STAND_IN, STAND_IN_ENV } from './helpers/billing.js';
@@ -14,11 +15,13 @@ describe('billing’s settings', () => {
     expect(() => settingsNow({})).toThrow(/SPINE_BILLING is off/);
   });
 
-  it('take an https address alone (http to this machine), with or without its last slash', () => {
+  it('take an https address alone (http to this machine, by the names the client itself takes), with or without its last slash', () => {
     const at = (url: string) => check({ ...STAND_IN_ENV, SPINE_BILLING_URL: url }).problems;
     for (const good of ['https://billing.example.com', 'https://billing.example.com/', 'http://localhost:4100', 'http://127.0.0.1:4100']) expect(at(good), good).toEqual([]);
-    for (const bad of ['http://billing.example.com', 'http://localhost.example.com', 'billing.example.com', 'https://user:word@billing.example.com', 'https://billing.example.com/v1', 'https://billing.example.com/?a=1', 'ftp://billing.example.com']) expect(at(bad).length, bad).toBeGreaterThan(0);
+    for (const bad of ['http://billing.example.com', 'http://localhost.example.com', 'billing.example.com', 'https://user:word@billing.example.com', 'https://billing.example.com/v1', 'https://billing.example.com/?a=1', 'ftp://billing.example.com', 'http://[::1]:4100']) expect(at(bad).length, bad).toBeGreaterThan(0);
     expect(settingsNow({ ...STAND_IN_ENV, SPINE_BILLING_URL: `${STAND_IN.url}/` }).url).toBe(STAND_IN.url);
+    // An address that passes here is one the client makes calls to: it checks its own, on every call.
+    for (const url of ['https://billing.example.com', 'http://localhost:4100', 'http://127.0.0.1:4100']) expect(() => onoratApi({ url: settingsNow({ ...STAND_IN_ENV, SPINE_BILLING_URL: url }).url, key: 'k' }), url).not.toThrow();
   });
 
   it('do not go with a private instance, and never repeat a secret in a problem', () => {
