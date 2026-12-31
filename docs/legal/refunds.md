@@ -4,11 +4,11 @@ This page says how refunds work for the paid plans and the page top-up of this S
 
 ## Who sells, and who pays you back
 
-{{operator}} sells the plans and the top-up, through Stripe: we pay a refund back to the way you paid, and the invoice is reversed with a credit invoice (a storno), which is sent to you in the same way.
+{{operator}} sells the plans and the top-up, and takes the payment through a separate billing service, Onorat, and the payment provider connected to it: we pay a refund back to the way you paid, and the invoice is reversed with a credit invoice (a storno), which you find in your account.
 
 ## The fourteen days
 
-For a digital service you have fourteen days to withdraw from a purchase, counted from the day you buy. You do not have to give a reason, and a withdrawal made within the fourteen days is not refused. On the order page you ask for the service to start at once and accept that you lose the right once the service has been fully provided, and that if you withdraw after it has started you pay for what has been provided until then.
+For a digital service you have fourteen days to withdraw from a purchase, counted from the day you buy. You do not have to give a reason, and a withdrawal made within the fourteen days is not refused. On the payment page you ask for the service to start at once and accept that you lose the right once the service has been fully provided, and that if you withdraw after it has started you pay for what has been provided until then.
 
 **A plan.** Withdraw from your account page: within the fourteen days press "Withdraw from this purchase". We confirm by email at once. Your plan ends, and within fourteen days of your request we pay back what you paid less the days of the period that have passed until you asked (a day begun counts), to the way you paid. For example, a yearly plan bought for 39,00 € and withdrawn from on its second day is paid back 38,79 €. A plan is provided over the whole of the period you paid for, so using it for a few days does not end your right to withdraw, and what you used does not change the amount: only the days do. We never look at your records.
 
@@ -18,7 +18,7 @@ These rules are those of Directive 2011/83/EU on consumer rights (articles 9, 13
 
 ## After the fourteen days
 
-You can cancel at any time from your account, on the payment provider's page. Cancelling stops the next renewal, and you keep the plan until the end of what you paid for. What you have already paid for a period that has begun is not paid back, unless the law gives you a right to it or we charged you by mistake.
+You can cancel at any time from your account. Cancelling stops the next renewal, and you keep the plan until the end of what you paid for. What you have already paid for a period that has begun is not paid back, unless the law gives you a right to it or we charged you by mistake.
 
 ## A charge that is wrong
 

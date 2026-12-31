@@ -17,12 +17,12 @@ const STATE: PlanStateInput = { plan: 'premium', status: 'active', interval: 'ye
 
 async function seeded(store: AccountsStore): Promise<void> {
   await store.users.create({ id: 'kept', email: 'kept@spine.test', passwordHash: 'x', createdAt: AT, verifiedAt: AT, consent: undefined });
-  await store.billing.put({ user_id: 'kept', provider: 'operator', customer_id: null, subscription_id: null, interval: 'year', plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: AT });
+  await store.billingEvents.record('evt_kept', AT);
 }
 
 async function holdsTheCopy(store: AccountsStore): Promise<void> {
   expect((await store.users.findById('kept'))?.email).toBe('kept@spine.test');
-  expect((await store.billing.get('kept'))?.plan).toBe('premium');
+  expect(await store.billingEvents.seen('evt_kept')).toBe(true);
   expect(await store.plans.get('kept')).toBeNull();
   expect(await store.plans.put('kept', STATE, AT)).toBe(true);
   expect(await store.plans.get('kept')).toMatchObject({ plan: 'premium', kind: 'paid', updated_at: AT });
@@ -44,6 +44,23 @@ describe('the copy of the plans in a database from before it', () => {
     const again = createAccountsStore({ adapter: 'sqlite', location: file });
     await holdsTheCopy(again);
     await again.close();
+  });
+
+  it('opens a SQLite file from when Spine ran its own billing, and leaves that billing\u2019s rows where they are', async () => {
+    dir = mkdtempSync(path.join(tmpdir(), 'spine-old-billing-'));
+    const file = path.join(dir, 'accounts.db');
+    const first = createAccountsStore({ adapter: 'sqlite', location: file });
+    await seeded(first);
+    await first.close();
+    const raw = new Database(file);
+    raw.exec("CREATE TABLE invoice_queue (ref TEXT PRIMARY KEY, user_id TEXT, state TEXT NOT NULL); INSERT INTO invoice_queue VALUES ('ref-1', 'kept', 'done')");
+    raw.close();
+    const again = createAccountsStore({ adapter: 'sqlite', location: file });
+    expect((await again.users.findById('kept'))?.email).toBe('kept@spine.test');
+    await again.close();
+    const after = new Database(file);
+    expect(after.prepare('SELECT state FROM invoice_queue').get()).toEqual({ state: 'done' });
+    after.close();
   });
 
   it('is made in place in a Postgres database, everything else kept', async () => {

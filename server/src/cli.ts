@@ -8,9 +8,10 @@ import { objects } from './objects/index.js';
 import { openPool } from 'spine-core/store/postgres/pool.js';
 import { setRelayLogin } from 'spine-core/store/postgres/relay-role.js';
 import { subscriptionOpen } from 'spine-core/billing/plans.js';
-import { BillingError } from 'billing-client/index.js';
-import { billing } from './billing/client.js';
-import { subscriptionOf } from './billing/subscription.js';
+import { billing, BillingError, forgetCustomer } from './billing/client.js';
+import { customerInStep, endGrantedCopy, subscriptionOf } from './billing/subscription.js';
+import { BillingHolds } from './billing/leave.js';
+import { billingOn } from './billing/settings.js';
 import { ALLOWANCE_CEILING, ALLOWANCE_DAYS, ALLOWANCE_MAX_DAYS, RESET_TTL_MS, accountDeletedMail, approvedMail, deleteAccount, describeAccount, issueUserToken, resetLink, signInLink } from './identity/index.js';
 import { getMailer } from './mail/index.js';
 import { adminEmails, loadRegistrationMode } from './config.js';
@@ -53,7 +54,6 @@ import { giveApp } from './apps/give.js';
  *   npm run cli -- open-app <app-id>   opens a clinic app that waits for review, as the support job would (docs/integrations.md)
  *   npm run cli -- give-app <app-id> <email>   gives a clinic app whose developer's account was deleted to another account, as the support job would
  *   npm run cli -- sandbox-people   on a test copy only: invented people to try a clinic app with, their passwords printed once
- *   npm run cli -- invoices [retry|settle <reference>]   the invoices that stopped for the operator, the EU consumer sales so far, and what to do about one
  *   npm run cli -- usage [--month=YYYY-MM] [--top=N]   what each account really used, and how near the hidden ceilings (estimates, numbers only)
  *   npm run cli -- receipt-key   a new key for the relay's receipts of translations: the line for relay.env and the line for .env (SECURITY.md M-56)
  *   npm run cli -- relay-login   the relay's own login to a Postgres database, its password read from standard input (SECURITY.md S-143)
@@ -91,7 +91,6 @@ const USAGE = `usage:
   open-app <app-id>
   give-app <app-id> <email>
   sandbox-people
-  invoices [retry|settle <reference>]
   usage [--month=YYYY-MM] [--top=N]
   receipt-key
   relay-login
@@ -257,12 +256,15 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       // As for an owner deleting it: a subscription that renews would go on charging a person who has no account to cancel it from.
       const sub = await subscriptionOf(store, user.id);
       if (sub && sub.kind !== 'granted' && !sub.cancel_scheduled && subscriptionOpen(sub, new Date())) {
-        io.err(`${email} has a paid plan that renews: cancel it at the payment provider first`);
+        io.err(`${email} has a paid plan that renews: stop it on the billing service's dashboard first`);
         return 1;
       }
 
       const farewell = accountDeletedMail(user, new Date().toISOString());
-      await deleteAccount(user.id);
+      try { await deleteAccount(user.id); } catch (err) {
+        if (err instanceof BillingHolds) { io.err(err.message); return 1; }
+        throw err;
+      }
       io.out(`deleted ${email}: ${held.objects} sealed object(s)`);
       const mailer = getMailer();
       if (mailer.enabled) io.out(await mailer.send(farewell).then(() => 'the address was told by mail', () => 'the mail to the address could not be sent'));
@@ -334,13 +336,17 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       if (!Number.isInteger(days) || days < 1 || days > 3650) { io.err('--days must be a whole number from 1 to 3650'); return 2; }
       const planFlag = flags.find(flag => flag.startsWith('--plan='))?.split('=')[1] ?? 'premium';
       if (planFlag !== 'essential' && planFlag !== 'premium' && planFlag !== 'family') { io.err('--plan must be essential, premium or family'); return 2; }
+      if (!billingOn()) { io.err('plans are off here (SPINE_BILLING): every account has everything already'); return 1; }
+      const until = new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
       try {
-        await billing().grant(user.id, { plan: planFlag, until: new Date(Date.now() + days * 86_400_000).toISOString() });
+        await billing().grant(user.id, { plan: planFlag, until });
       } catch (err) {
-        if (err instanceof BillingError) { io.err(`${email} pays for a plan; change it in the payment provider's dashboard`); return 1; }
+        if (err instanceof BillingError) { io.err(`billing did not give it: ${err.body.error}`); return 1; }
         throw err;
       }
-      io.out(`${email} has the ${planFlag} plan for ${days} day${days === 1 ? '' : 's'} (shown to them as granted); it takes effect only where SPINE_BILLING=on`);
+      // Billing tells of it by an event too; read here as well, so it holds at once.
+      await customerInStep(store, user.id);
+      io.out(`${email} has the ${planFlag} plan until ${until} (shown to them as granted)`);
       return 0;
     }
 
@@ -348,11 +354,15 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       const email = normaliseEmail(positional[0] ?? '');
       const user = await store.users.findByEmail(email);
       if (!user) { io.err(`no account for ${email}`); return 1; }
+      if (!billingOn()) { io.err('plans are off here (SPINE_BILLING)'); return 1; }
       try {
         await billing().revokeGrant(user.id);
+        forgetCustomer(user.id);
+        await customerInStep(store, user.id);
       } catch (err) {
-        if (err instanceof BillingError) { io.err(`${email} has no granted plan`); return 1; }
-        throw err;
+        if (!(err instanceof BillingError)) throw err;
+        // One given before the billing service was there is known only here.
+        if (!(await endGrantedCopy(store, user.id))) { io.err(`${email} has no granted plan`); return 1; }
       }
       io.out(`the granted plan of ${email} has ended`);
       return 0;
@@ -390,26 +400,6 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       if (!/^\d{4}-\d{2}$/.test(month)) { io.err('--month must be YYYY-MM'); return 2; }
       const top = Number(flags.find(f => f.startsWith('--top='))?.slice('--top='.length) ?? 20);
       for (const line of formatReport(await usageReport(store, month), month, Number.isInteger(top) && top > 0 ? top : 20)) io.out(line);
-      return 0;
-    }
-    // The invoices the operator owes for payments the provider is not the seller of (docs/billing.md): what stopped and why, and the EU consumer sales so far this year.
-    // `retry` puts one that stopped back where it had got to; `settle` marks it done because it was made or mended by hand. References and the service's words, never a buyer.
-    case 'invoices': {
-      const [action, ref] = positional;
-      if (action === 'retry' || action === 'settle') {
-        if (!ref) { io.err(`${action} needs the invoice's reference (the first column of the list)`); return 2; }
-        const done = await billing().admin.invoiceAction(ref, action);
-        if (done.status !== 200) { io.err((done.body as { error: string }).error); return 1; }
-        io.out(action === 'retry' ? `${ref} will be tried again within the hour (or at once, by the next pass)` : `${ref} is marked done`);
-        return 0;
-      }
-      if (action !== undefined) { io.err('invoices [retry|settle <reference>]'); return 2; }
-      const { counts, stopped } = (await billing().admin.invoices({ limit: 50, offset: 0 })).body as { counts: Record<string, number>; stopped: Array<{ ref: string; state: string; attempts: number; invoice: string | null; reason: string | null }> };
-      io.out(Object.entries(counts).map(([state, n]) => `${state} ${n}`).join('\t'));
-      for (const r of stopped) io.out(`${r.ref}\t${r.state}\ttried ${r.attempts}\t${r.invoice ? `${r.invoice}\t` : ''}${r.reason ?? ''}`);
-      if (stopped.length === 0) io.out('nothing is waiting for the operator');
-      const eu = await billing().admin.euSales();
-      io.out(`EU consumer sales outside Romania: ${(eu.this_year_minor / 100).toFixed(2)} EUR in ${eu.year}, ${(eu.last_year_minor / 100).toFixed(2)} EUR in ${eu.year - 1}, against ${(eu.limit_minor / 100).toFixed(0)} EUR`);
       return 0;
     }
     case 'list-users': {

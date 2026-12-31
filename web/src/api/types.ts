@@ -582,10 +582,14 @@ export interface EnrolmentOffer { id: string; state: 'offered' | 'requested' | '
 /** What every list the server pages says beside its rows: how many there are in all, and the page and the page size it used (the server's `routes/paging.ts`). */
 export interface Paged { total: number; page: number; limit: number }
 
-/** What each plan costs, as Stripe says; a plan the operator does not sell is absent. Nothing here is written in the app. */
+/** Premium by the year is sold at the founding price: how many places are left of how many, or null where their number is not limited. Absent or null once it is not sold. */
+export interface FoundingOffer { places: { left: number; total: number } | null }
+/** What each plan costs, as the billing service says; a plan the operator does not sell is absent. Nothing here is written in the app. */
 export interface Prices { currency: string; essential?: { year: number; month: number }; premium: { year: number; month: number }; founding: { year: number }; family?: { year: number; month: number }; /** What the things bought once cost, for the ones sold here. */ addons?: { page_topup?: number } }
-/** `prices` is null while Stripe cannot say what they are: the screens then show no amount and offer no purchase. */
-export interface Pricing { enabled: boolean; /** The catalog has plans on sale (no prices with it means the provider could not be read just now). */ on_sale?: boolean; prices?: Prices | null; founding_left?: number; /** Essential is sold here. */ essential?: boolean; /** The family plan is sold here. */ family?: boolean; /** Who sells: the operator, and the operator's name. */ seller?: 'operator'; seller_name?: string | null }
+/** `prices` is null while the billing service cannot say what they are: the screens then show no amount and offer no purchase. */
+export interface Pricing { enabled: boolean; /** Plans are on sale (no prices with it means the billing service could not be read just now). */ on_sale?: boolean; prices?: Prices | null; founding?: FoundingOffer | null; /** Essential is sold here. */ essential?: boolean; /** The family plan is sold here. */ family?: boolean; /** Who sells: the operator, and the operator's name. */ seller?: 'operator'; seller_name?: string | null }
+/** What is bought: a plan for a period (`founding` where the founding price was the one shown), or the pages bought once. */
+export type Purchase = { plan: 'essential' | 'premium' | 'family'; interval: 'month' | 'year'; founding?: boolean } | { addon: 'page_topup' };
 /** One meter of the plan: pages for reading, messages for chat, pages for translation. `own_*` only on a plan whose seats are shared. */
 export interface MeterView { used: number; /** What each month adds where unused pages carry over (the plan allowance is then what can be added by the end of this month). */ monthly?: number; /** Null where only adding is limited and using is only counted. */ allowance: number | null; own_used?: number; own_cap?: number }
 /** What the account page shows of the plan (the server's `GET /api/billing`). */
@@ -593,8 +597,10 @@ export interface BillingView {
   enabled: boolean;
   plan?: 'trial' | 'free' | 'essential' | 'premium' | 'family';
   trial_ends_at?: string | null;
-  subscription?: { status: string; interval: 'month' | 'year' | null; founding: boolean; ends_at: string | null; renews_at: string | null; /** While a payment is failing: the day the plan stops unless it goes through. */ stops_at?: string | null; /** What the next payment will be, as the payment provider counts it; absent where it cannot say. */ renews_minor?: number | null; currency?: string | null; provider: 'stripe' | 'operator' } | null;
+  subscription?: { status: string; interval: 'month' | 'year' | null; founding: boolean; ends_at: string | null; renews_at: string | null; /** While a payment is failing: the day the plan stops unless it goes through. */ stops_at?: string | null; /** What the next payment will be, as the payment provider counts it; absent where it cannot say. */ renews_minor?: number | null; currency?: string | null; /** Who bills it, by the billing service's own name for it; `operator` for a plan the operator gave. */ provider: string | null } | null;
   can_manage?: boolean;
+  /** The plan is paid for and the person's to stop, or to set to renew again (`renewal`). */
+  can_renew?: boolean;
   /** What the AI has done, in three meters: each in its own unit, the plan's (a pool on a plan with seats), and an account's own against its cap there. */
   /** What the plan lets the share links send in a month: times opened, and bytes (with what the owner's own devices read). */
   links?: { views: { used: number; allowance: number | null }; bytes: { used: number; allowance: number | null } };
@@ -613,8 +619,6 @@ export interface BillingView {
   /** The payment provider paused the plan after its payment failed at every retry; paying the payment resumes it. */
   paused?: boolean;
   limits?: { pages: number | null; /** The pages of it that invitations added to the plan's own. */ pages_bonus?: number; /** Top-up pages left, which lift the limit until they are used. */ topup_left?: number };
-  /** A purchase asks for the billing details first (the operator issues the invoices). */
-  billing_details?: boolean;
   /** Whether to offer withdrawing from the purchase (the fourteen days), until when, and whether a request is open. */
   withdrawal?: { allowed: boolean; until: string | null; requested: boolean };
   /** `organizer` pays for a plan others hold seats in; `member` holds a seat in another's plan. */
@@ -623,45 +627,11 @@ export interface BillingView {
   essential?: boolean;
   family?: boolean;
   prices?: Prices | null;
-  founding_left?: number;
-}
-
-/** Whether the company is registered for VAT, from which day (`YYYY-MM-DD`), and whether it has joined the One Stop Shop (the server's `billing/invoicing/vat.ts`). */
-export interface InvoiceVat { registered: boolean; from: string | null; oss: boolean }
-
-/** Who the invoices are made out by (the server's `billing/invoicing/seller.ts`). */
-export interface InvoiceSeller {
-  name: string; cif: string; street: string; city: string; county: string; postalCode: string;
-  tradeName?: string; sector?: string; vatId?: string; registerNo?: string; email?: string; phone?: string;
-  accounts?: Array<{ iban: string; bank?: string; bic?: string; currency?: string }>;
+  founding?: FoundingOffer | null;
 }
 
 /** One setting the admin page changes (the server's `operator-settings.ts`); its words are the server's, in English. */
 export interface OperatorSetting { key: string; label: string; help: string; unit: 'count' | 'percent' | 'euros' | 'days'; min: number; max: number; fallback: number | null; env?: string; value: number | null; source: 'admin' | 'environment' | 'default'; updated_at: string | null }
-
-/** What the checkout page shows before the person pays (`GET /api/billing/checkout`). Amounts in the minor unit. */
-export interface CheckoutPreview {
-  plan: 'essential' | 'premium' | 'family' | null;
-  interval: 'month' | 'year' | null;
-  addon: 'page_topup' | null;
-  founding: boolean;
-  currency: string;
-  price_minor: number;
-  discount_minor: number;
-  today_minor: number;
-  /** The next payment; null for a thing bought once. */
-  renews_minor: number | null;
-  renews_on: string | null;
-  code: { code: string; percent_off: number; duration: 'once' | 'repeating' | 'forever'; months: number | null } | null;
-  code_problem: { code: string; error: string } | null;
-  details: import('spine-core/billing/billing-details').BillingDetails | null;
-}
-
-/** A discount code as the admin's Codes page shows it. */
-export interface AdminCode {
-  id: string; code: string; percentOff: number; duration: 'once' | 'repeating' | 'forever'; months: number | null;
-  products: Array<'essential' | 'premium' | 'family' | 'page_topup'> | null; firstTimeOnly: boolean; maxRedemptions: number | null; timesRedeemed: number; expiresAt: string | null; active: boolean;
-}
 
 /** What the AI page of the admin shows (`server/src/routes/admin-ai.ts`). */
 export interface AdminAiPage {
@@ -682,17 +652,10 @@ export interface AdminAiPage {
 /** The hidden fair-use ceilings as the admin page edits them: each value with the built-in one and where the value in force comes from. */
 export interface FairUseSection { title: string; rows: Array<{ path: string; label: string; unit: 'count' | 'bytes' | 'multiple' | 'fraction' | 'euros'; value: number; builtin: number; source: 'admin' | 'file or default'; none?: true; plan?: { n: number; per: 'month' | 'trial' } }> }
 
-/** One line of the operator's archive of invoices. `anaf` is null where a service sends them. */
-export interface ArchivedInvoice {
-  id: string; number: string; kind: 'invoice' | 'credit'; date: string; buyer: string | null; reverses: string | null; reversed_by: string[];
-  anaf: 'ok' | 'sent' | 'nok' | 'abroad' | 'waiting' | null; message: string | null; what: string | null; total_minor: number | null; currency: string | null; pdf: boolean;
-  /** ANAF's signed ZIP is kept and can be downloaded. */
-  signed: boolean;
-}
 /** The admin checklist: each setup step done or not, and the issues present now (`count` is a number, a percentage or days, as the issue says). */
 export interface AdminChecklist {
-  steps: Array<{ id: 'seller' | 'vat' | 'efactura' | 'catalog' | 'live_payments' | 'mail' | 'ai'; done: boolean; detail?: string | null; /** The service asked has not answered yet. */ checking?: boolean }>;
-  issues: Array<{ id: 'settings' | 'prices_differ' | 'model_prices' | 'invoices_stopped' | 'efactura_rejected' | 'efactura_expiring' | 'withdrawals' | 'approvals' | 'apps_waiting' | 'practices_waiting' | 'vat_ceiling' | 'eu_threshold' | 'ai_above_alert' | 'ai_budget' | 'check_failed'; count?: number; detail?: string | null }>;
+  steps: Array<{ id: 'billing' | 'mail' | 'ai'; done: boolean; detail?: string | null; /** The service asked has not answered yet. */ checking?: boolean }>;
+  issues: Array<{ id: 'model_prices' | 'approvals' | 'apps_waiting' | 'practices_waiting' | 'ai_above_alert' | 'ai_budget' | 'check_failed'; count?: number; detail?: string | null }>;
   can_act: boolean;
 }
 
@@ -701,7 +664,7 @@ export interface AdminDashboard {
   generated_at: string;
   windows: Record<'today' | 'days7' | 'days30', Record<string, number>>;
   sources: Record<string, number>;
-  accounts: { total: number; by_plan: Record<string, number>; founding: { held: number; limit: number } };
+  accounts: { total: number; by_plan: Record<string, number>; /** Null where no founding price is sold, or the billing service does not answer. */ founding: { held: number; limit: number } | null };
   funnel: { signups: number; read: number; imported: number; asked: number; translated: number };
   cohorts: Array<{ week: string; signups: number; read: number; asked: number; translated: number }>;
   costs: {
@@ -752,18 +715,6 @@ export interface EmergencyView {
 
 /** The language the sample records are named in: the screen's, where the sample has it, else English. */
 export type DemoLanguage = 'en' | 'ro' | 'fr' | 'de';
-
-export interface CatalogView {
-  enabled: boolean;
-  provider?: string;
-  environment?: 'sandbox' | 'production';
-  canPublish?: boolean;
-  currency?: string;
-  products?: Array<{
-    id: string; name: string; description: string | null; on_sale: boolean; in_step: boolean; periods: Array<'month' | 'year' | 'once'>;
-    prices: Array<{ period: 'month' | 'year' | 'once'; currency: string; amount_minor: number; version: number; sent: boolean; earlier: Array<{ version: number; amount_minor: number }> }>;
-  }>;
-}
 
 /** What became of one file of a zip, or of one of its documents (`spine-core` store/types/records.ts, ImportItem). */
 export interface ImportItem {

@@ -7,15 +7,11 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const core = path.resolve(here, '../core/src');
-const billingService = path.resolve(here, '../billing/service/src');
-const billingClient = path.resolve(here, '../billing/client/src');
 
 export default defineConfig({
   // The tests run against the core's source, so a change there needs no build; the built server reaches the same files as `spine-core`.
   resolve: {
     alias: [
-      { find: /^billing-service\/(.*)\.js$/, replacement: `${billingService}/$1.ts` },
-      { find: /^billing-client\/(.*)\.js$/, replacement: `${billingClient}/$1.ts` },
       { find: /^spine-core\/(.*)\.js$/, replacement: `${core}/$1.ts` },
       { find: /^spine-core\/(.*)$/, replacement: `${core}/$1` },
     ],
@@ -28,7 +24,7 @@ export default defineConfig({
     expect: { requireAssertions: true },
     environment: 'node',
     // The tests run the routes the device runs: the first store a test opens holds records. `test:accounts` runs the server's own instead.
-    setupFiles: ['./src/__tests__/helpers/own-data-dir.ts', '../core/src/testing/use-records-store.ts', './src/__tests__/helpers/use-providers.ts'],
+    setupFiles: ['./src/__tests__/helpers/own-data-dir.ts', '../core/src/testing/use-records-store.ts', './src/__tests__/helpers/use-providers.ts', './src/__tests__/helpers/use-billing.ts'],
     // Set here, not in test files: the store captures SPINE_DB_PATH at module load,
     // and ESM hoists imports above any top-level assignment a test makes. Tests
     // that set this themselves silently wrote to the real data/spine.db.

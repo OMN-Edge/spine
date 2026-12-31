@@ -8,8 +8,9 @@ import { PLANS, type Need, type PaidPlan } from 'spine-core/billing/plans';
  * What the signed-in account's plan is, for the screens that say so. `null` while it is being read, and `{ enabled: false }` on an instance
  * with no plans (self-hosted, private), where nothing here shows. A failed read shows nothing either: the plan is the server's to enforce,
  * so a screen that cannot tell simply does not nudge.
+ * `paid`: the page after paying, which asks for it as the payment provider has it.
  */
-export function useBilling(): BillingView | null {
+export function useBilling({ paid = false }: { paid?: boolean } = {}): BillingView | null {
   const [view, setView] = useState<BillingView | null>(null);
   const [version, setVersion] = useState(0);
   useEffect(() => {
@@ -19,20 +20,20 @@ export function useBilling(): BillingView | null {
   }, []);
   useEffect(() => {
     let live = true;
-    api.billing.get().then(v => live && setView(v)).catch(() => live && setView({ enabled: false }));
+    api.billing.get({ paid }).then(v => live && setView(v)).catch(() => live && setView({ enabled: false }));
     return () => { live = false; };
-  }, [version]);
+  }, [version, paid]);
   return view;
 }
 
 /**
- * Where an account stands with a paid plan, for the pages that sell one. `running`: it pays the provider and renews, so a higher plan is changed to at once.
+ * Where an account stands with a paid plan, for the pages that sell one. `running`: it is paid for and renews, so a higher plan is changed to at once.
  * `ending`: the plan is theirs until a day and then ends (cancelled, or granted by the operator); the server sells nothing over it, so no page offers to.
  */
 export function planStanding(billing: BillingView): 'none' | 'running' | 'ending' {
   const sub = billing.subscription;
   if (!sub || !(billing.plan === 'essential' || billing.plan === 'premium' || billing.plan === 'family')) return 'none';
-  return sub.provider === 'stripe' && !!sub.interval && !sub.ends_at ? 'running' : 'ending';
+  return sub.provider !== 'operator' && !!sub.interval && !sub.ends_at ? 'running' : 'ending';
 }
 
 /**
@@ -75,7 +76,7 @@ const PLAN_CHANGED = 'spine:plan-changed';
 export const planChanged = (): void => { window.dispatchEvent(new Event(PLAN_CHANGED)); };
 
 /**
- * The payment provider's own pages (the card, the invoices, cancelling) open in a tab of their own and come back to `/billing/returned` there, which says so on this
+ * The payment provider's page for the card opens in a tab of its own and comes back to `/billing/returned` there, which says so on this
  * channel: a tab Spine is open in reads the plan again and answers, and the returning tab closes itself (`pages/BillingReturned.tsx`).
  */
 export const BILLING_CHANNEL = 'spine-billing';
@@ -92,7 +93,7 @@ if (typeof BroadcastChannel !== 'undefined' && typeof window !== 'undefined') {
 export function afterReturn(answered: boolean): 'note' | 'account' { return answered ? 'note' : 'account'; }
 
 /**
- * Opens one of the provider's pages in a tab of its own, made in the click itself (a tab opened after a wait is blocked) and pointed at the page once its address is known.
+ * Opens the provider's page in a tab of its own, made in the click itself (a tab opened after a wait is blocked) and pointed at the page once its address is known.
  * The new tab is not given a way back to this one (`opener`). Where the browser opens no tab, this one goes there.
  */
 export async function openProviderPage(start: () => Promise<{ url: string }>): Promise<void> {

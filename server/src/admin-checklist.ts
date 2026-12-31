@@ -1,6 +1,7 @@
 import type { AccountsStore } from 'spine-core/store/types.js';
-import { billing } from './billing/client.js';
+import { pricesNow } from './billing/client.js';
 import { billingOn } from './billing/settings.js';
+import { offerOf, onSale } from './plans/products.js';
 import { syncFairUse } from './plans/fair-use.js';
 import { differing, lastFetch } from './plans/price-watch.js';
 import { askRelay } from './relay/ask.js';
@@ -9,17 +10,15 @@ import type { Dashboard } from './dashboard.js';
 import { reasonOf } from './failure.js';
 
 /**
- * The admin Overview's checklist (`GET /api/admin/checklist`, `web/src/components/AdminChecklist.tsx`): the setup steps left before Spine sells and invoices, and what needs the operator now.
+ * The admin Overview's checklist (`GET /api/admin/checklist`, `web/src/components/AdminChecklist.tsx`): the setup steps left before Spine sells, and what needs the operator now.
  * Each item is worked out from what its own admin page reads, so a fact has one source; only ids and numbers go out, and the page holds the words. A check that fails becomes an item
- * of its own (`check_failed`), never an empty list. Billing's part (the seller, the VAT, the link to the tax authority, the catalog, live payments, and what waits: stopped invoices,
- * the VAT ceiling, the EU threshold, withdrawals) is billing's own (`billing().admin.checklist()`), which keeps its slow checks itself; the relay's call to the model is kept here
+ * of its own (`check_failed`), never an empty list. What waits of the invoices and the withdrawals is on the billing service's dashboard, and not here. The relay's call to the model is kept
  * for ten minutes, and forgotten when a change on the admin page answers it (`forgetChecks`). An answer that something is not right is kept only for
  * seconds: each instance keeps its own, so a change made through another one would otherwise stay unseen here. The model may take half a minute to answer, and the rest of the list does not
  * wait for it: its step is `checking` meanwhile, and the page asks again.
  */
-/** Spine's own steps and issues; billing's (the seller, the VAT, the tax authority's link, the catalog, live payments, and what waits of them) are its own ids, passed on. */
-export type StepId = 'mail' | 'ai' | (string & {});
-export type IssueId = 'settings' | 'model_prices' | 'approvals' | 'apps_waiting' | 'practices_waiting' | 'ai_above_alert' | 'ai_budget' | 'check_failed' | (string & {});
+export type StepId = 'billing' | 'mail' | 'ai';
+export type IssueId = 'model_prices' | 'approvals' | 'apps_waiting' | 'practices_waiting' | 'ai_above_alert' | 'ai_budget' | 'check_failed';
 export interface Step { id: StepId; done: boolean; /** Why it is not done, in a service's or the settings' own words, where there is more to say than the step's name. */ detail?: string | null; /** Not known yet: the service asked has not answered. */ checking?: boolean }
 export interface Issue { id: IssueId; /** How many, or the percentage, or the days left: what the page puts in its sentence. */ count?: number; detail?: string | null }
 export interface Checklist { steps: Step[]; issues: Issue[] }
@@ -59,13 +58,11 @@ export async function checklistOf(store: AccountsStore, dashboard: () => Promise
     try { await work(); } catch (err) { issues.push({ id: 'check_failed', detail: `${name}: ${message(err)}` }); }
   };
 
-  // Billing's part: its setup steps first, and what waits for the operator, placed with Spine's own below.
-  let part: Awaited<ReturnType<ReturnType<typeof billing>['admin']['checklist']>> = { steps: [], setup: [], waiting: [] };
+  // Whether anything can be bought: the billing service answers with this app's key, and Premium has its prices there.
   if (billingOn()) {
-    try { part = await billing().admin.checklist(now); } catch (err) { issues.push({ id: 'settings', detail: message(err) }); }
+    const { done, detail } = await pricesNow().then(list => ({ done: onSale(offerOf(list)), detail: null }), err => ({ done: false, detail: message(err) }));
+    steps.push({ id: 'billing', done, detail });
   }
-  steps.push(...part.steps);
-  issues.push(...part.setup);
   steps.push({ id: 'mail', done: getMailer().enabled });
   await check('the model', async () => {
     const running = await within(remembered('ai', async () => {
@@ -85,7 +82,6 @@ export async function checklistOf(store: AccountsStore, dashboard: () => Promise
     const waiting = differing((await lastFetch(store))?.proposals ?? []).length;
     if (waiting > 0) issues.push({ id: 'model_prices', count: waiting });
   });
-  issues.push(...part.waiting);
   await check('the accounts', async () => {
     const waiting = await store.users.countWaiting();
     if (waiting > 0) issues.push({ id: 'approvals', count: waiting });

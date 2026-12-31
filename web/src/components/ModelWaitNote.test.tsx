@@ -31,7 +31,7 @@ describe('what a file that waits on a limit says', () => {
   it('on a monthly plan: the month’s pages, the day they start again, and pages to add', () => {
     const html = draw('plan', monthly(true));
     expect(text(html)).toMatch(/^You have used this month’s 10 pages\. This file is kept and is read on .+, or now if you add pages\. Add pages$/);
-    expect(html).toContain('href="/checkout?addon=page_topup"');
+    expect(html).toContain('href="/plans"');
     // Where no top-up is sold, the way to more pages is a bigger plan.
     expect(draw('plan', monthly(false))).toContain('<button');
   });

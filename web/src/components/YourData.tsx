@@ -76,7 +76,11 @@ export default function YourData() {
     setBusy(true);
     try { await api.account.remove(confirm); setAuthenticated(false); } catch (err) {
       // A plan that renews is cancelled first (the server refuses, so nobody is charged after leaving): said in the screen's language, not the server's words.
-      setError(err instanceof ApiError && err.code === 'subscription_active' ? t('This account has a paid plan that renews. Cancel it first (on the plan card, “Manage”), then delete the account: otherwise you would go on being charged.') : err instanceof Error ? err.message : t('Something went wrong. Try again.'));
+      const code = err instanceof ApiError ? err.code : null;
+      setError(code === 'subscription_active' ? t('This account has a paid plan that renews. Cancel it first (on the plan card), then delete the account: otherwise you would go on being charged.')
+        : code === 'withdrawal_open' ? t('You have withdrawn from a purchase that has not been paid back yet. The account can be deleted once it has been.')
+        : code === 'billing_unreachable' ? t('The payment service does not answer just now, so the account was not deleted. Try again in a moment.')
+        : err instanceof Error ? err.message : t('Something went wrong. Try again.'));
     } finally { setBusy(false); }
   };
 

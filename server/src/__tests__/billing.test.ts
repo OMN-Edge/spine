@@ -1,5 +1,5 @@
+import { monthOfKey } from 'spine-core/store/months.js';
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
-import { createHmac } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { PAGE, PLANS, TRIAL_MONTHS } from 'spine-core/billing/plans.js';
 import { INSTANCE, costKey, euroKey, instanceCostKey, readersEuroKey, tokenKey } from '../plans/cost.js';
@@ -8,204 +8,98 @@ import { euroCeiling } from '../plans/ceiling.js';
 import { standingOf } from '../plans/seat.js';
 import { buildTestApp, loginAs, loginSession } from './helpers/app.js';
 import { createTestUser, OWNER_ID, TEST_PASSWORD } from './helpers/seed.js';
-import { billingOn, settingsNow } from '../billing/settings.js';
-import { billing, billingContext } from '../billing/client.js';
-import { confirmWaiting, resetConfirmations } from 'billing-service/domain/confirm.js';
+import { forgetCustomer, forgetPrices } from '../billing/client.js';
 import { createRelayGate, FAIR_USE_MESSAGE } from '../plans/gate.js';
 import { accountEntitlements, liveSharesFor, vaultBytesFor } from '../plans/entitlements.js';
-import { loadPrices, resetPrices as resetCatalog } from 'billing-service/domain/prices.js';
-import { resetRenewals } from 'billing-service/domain/renewal.js';
-import { changeSeller } from 'billing-service/domain/invoices/seller.js';
 import { TOPUP_PAGES, topupLeft } from '../plans/addons.js';
-import { REWARD_PAGES, rewardDue } from '../plans/invitations.js';
-import { loadConfig } from '../config.js';
-import { resetMailer, type MailMessage } from '../mail/index.js';
-import { offerOf, pricesOf } from '../plans/products.js';
-import { setSale, PREMIUM_SALE, ESSENTIAL_SALE, FAMILY_SALE, TOPUP_SALE } from './helpers/catalog.js';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
-import { logger } from 'spine-core/logger.js';
 import { putSubscription } from './helpers/plans.js';
-import { foundingHeld } from '../billing/subscription.js';
+import { standInBilling, tell } from './helpers/billing.js';
 
-const SECRET = 'whsec_test_secret_for_the_webhook';
-// Built from parts: a Stripe-shaped key written out is what a secret scanner exists to find, and this one is made up (the adapter reads the mode from the prefix, so it must have one).
-const KEY = ['sk', 'test', 'billing'].join('_');
-const BILLING = {
-  SPINE_BILLING: 'on', STRIPE_SECRET_KEY: KEY, STRIPE_WEBHOOK_SECRET: SECRET,
-};
 const LONG_AGO = '2020-01-01T00:00:00.000Z';
-/** What Stripe says about each price (in the lowest unit); the tests write no price into the code under test, so these are all there is. */
-const CATALOG: Record<string, { amount: string; interval: 'year' | 'month' | null; currency?: string }> = {
-  pri_year: { amount: '4900', interval: 'year' }, pri_month: { amount: '499', interval: 'month' }, pri_founding: { amount: '3900', interval: 'year' },
-  pri_essential_year: { amount: '2490', interval: 'year' }, pri_essential_month: { amount: '249', interval: 'month' },
-  pri_family_year: { amount: '8900', interval: 'year' }, pri_family_month: { amount: '899', interval: 'month' },
-  pri_topup: { amount: '1999', interval: null },
-};
-/** One request to Stripe's API, as the adapter makes it. */
-interface StripeCall { url: string; method: string; form: URLSearchParams }
-/** The line items of each checkout session the tests complete: Stripe's message does not carry them, so the adapter asks for them. */
-const lineItems = new Map<string, string[]>();
-const reply = (json: unknown, status = 200) => new Response(JSON.stringify(json), { status });
-/**
- * Stripe's API as far as the app asks it: a price from `catalog`, a session's line items, a checkout session and a portal session. `answer` may take a request first; every
- * request is recorded in `calls`.
- */
-const stripe = (catalog = CATALOG, answer?: (call: StripeCall) => { status?: number; json: unknown } | undefined) => {
-  const calls: StripeCall[] = [];
-  const mock = vi.fn(async (url: string, init: { method?: string; body?: string } = {}) => {
-    const call = { url: String(url), method: init.method ?? 'GET', form: new URLSearchParams(init.body ?? '') };
-    calls.push(call);
-    const given = answer?.(call);
-    if (given) return reply(given.json, given.status);
-    const path = new URL(call.url).pathname;
-    const price = /^\/v1\/prices\/(.+)$/.exec(path);
-    if (price) {
-      const p = catalog[decodeURIComponent(price[1]!)];
-      return p ? reply({ id: price[1], active: true, unit_amount: Number(p.amount), currency: (p.currency ?? 'EUR').toLowerCase(), recurring: p.interval ? { interval: p.interval } : null }) : reply({ error: { code: 'resource_missing' } }, 404);
-    }
-    const items = /^\/v1\/checkout\/sessions\/(.+)\/line_items$/.exec(path);
-    if (items) return reply({ data: (lineItems.get(decodeURIComponent(items[1]!)) ?? []).map(id => ({ price: { id } })) });
-    if (path === '/v1/checkout/sessions') return reply({ url: 'https://checkout.stripe.com/c/pay/cs_test_1' });
-    if (path === '/v1/billing_portal/sessions') return reply({ url: 'https://billing.stripe.com/p/session/test_1' });
-    return reply({ error: { code: 'resource_missing' } }, 404);
-  });
-  vi.stubGlobal('fetch', mock);
-  return { calls, mock, checkouts: () => calls.filter(c => c.method === 'POST' && c.url.endsWith('/v1/checkout/sessions')).map(c => c.form) };
-};
+const DAY = 86_400_000;
 
-const unix = (iso: string) => Math.floor(Date.parse(iso) / 1000);
-const sign = (body: string, ts = Math.floor(Date.now() / 1000), secret = SECRET) => `t=${ts},v1=${createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex')}`;
-const EVENT_TYPES: Record<string, string> = { 'subscription.created': 'customer.subscription.created', 'subscription.updated': 'customer.subscription.updated', 'subscription.canceled': 'customer.subscription.deleted' };
-/**
- * A message as Stripe sends it. The tests describe a subscription or a purchase in plain terms (`subscription()`, a `transaction.completed` with its price): this puts them in
- * Stripe's shape, the subscription's end on its items and the purchase as a completed checkout session.
- */
-const eventBody = (type: string, data: Record<string, any>, extra: Record<string, unknown> = {}) => {
-  const base = { id: `evt_${Math.random().toString(36).slice(2)}`, object: 'event', created: unix(String(extra.occurred_at ?? new Date().toISOString())) };
-  if (type === 'transaction.completed') {
-    lineItems.set(data.id, (data.items ?? []).map((i: { price: { id: string } }) => i.price.id));
-    const object = { id: data.id, mode: data.subscription_id ? 'subscription' : 'payment', payment_status: 'paid', client_reference_id: data.custom_data?.user_id ?? null, customer: data.customer_id ?? null, subscription: data.subscription_id ?? null };
-    return JSON.stringify({ ...base, type: 'checkout.session.completed', data: { object } });
-  }
-  if (!EVENT_TYPES[type]) return JSON.stringify({ ...base, type, data: { object: data } });
-  const end = data.current_billing_period?.ends_at;
-  const start = data.current_billing_period?.starts_at;
-  const object = {
-    id: data.id, status: data.status, customer: data.customer_id, metadata: data.custom_data?.user_id ? { user_id: data.custom_data.user_id } : {},
-    cancel_at_period_end: data.scheduled_change?.action === 'cancel',
-    items: { data: (data.items ?? []).map((i: { price: { id: string } }) => ({ price: { id: i.price.id, recurring: { interval: data.billing_cycle?.interval ?? 'year' } }, ...(start ? { current_period_start: unix(start) } : {}), ...(end ? { current_period_end: unix(end) } : {}) })) },
-  };
-  return JSON.stringify({ ...base, type: EVENT_TYPES[type], data: { object } });
-};
-/** A subscription as the tests mean it (a user, a price, an interval, where it ends); `eventBody` makes the message of it. */
-const subscription = (user: string | null, extra: Record<string, unknown> = {}) => ({
-  id: 'sub_1', customer_id: 'ctm_1', status: 'active', custom_data: user ? { user_id: user } : null, items: [{ price: { id: 'pri_year' } }],
-  billing_cycle: { interval: 'year' }, current_billing_period: { ends_at: new Date(Date.now() + 300 * 24 * 3600e3).toISOString() }, ...extra,
-});
-
-/** The default owner has given its billing details. */
-async function ownerGivesDetails() {
-  await getAccountsStore().billing.setCustomer(OWNER_ID, 'cus_owner', new Date().toISOString());
-}
-
-/** An account that has given its billing details, as a purchase needs wherever there are plans: the customer the provider holds them as. */
-async function buyer(email: string) {
-  const user = await createTestUser(email);
-  await getAccountsStore().billing.setCustomer(user.id, `cus_${user.id}`, new Date().toISOString());
-  return user;
-}
-
+/** What an account's plan gives and what it is shown of it, what may be bought and how a purchase starts, what the relay asks, and the things bought once. */
 describe('plans and payment', () => {
   let app: Awaited<ReturnType<typeof buildTestApp>>;
   let cookie: string;
+  let service: ReturnType<typeof standInBilling>;
   const saved = { ...process.env };
-  const on = () => Object.assign(process.env, BILLING);
+  const on = () => { service = standInBilling(); };
 
   beforeAll(async () => {
     app = await buildTestApp();
     cookie = await loginSession(app);
-    await setSale();
   });
-  // what is on sale is the catalog's, which outlives a test: Premium is the baseline and a test that sells more says so
-  afterEach(async () => { process.env = { ...saved }; vi.unstubAllGlobals(); resetCatalog(); resetRenewals(); await setSale(); });
-  /** What is on sale by Spine's plans (billing's prices, without asking the provider their amounts), and the prices as a page shows them (the context reads the environment `on()` set). */
-  const priced = async () => offerOf(await billing().prices({ amounts: false }));
-  const shown = async (now?: number) => pricesOf(await loadPrices(billingContext(), now));
+  afterEach(() => { process.env = { ...saved }; });
 
   const get = (url: string, headers: Record<string, string> = { cookie }) => app.inject({ method: 'GET', url, headers });
-  const hook = (body: string, signature = sign(body)) => app.inject({ method: 'POST', url: '/api/billing/webhook', headers: { 'content-type': 'application/json', 'stripe-signature': signature }, payload: body });
-
-  describe('settings', () => {
-    it('are not all needed by the relay, which applies the plans and never talks to the payment provider', () => {
-      expect(billingOn({})).toBe(false);
-      expect(billingOn({ SPINE_BILLING: 'on' })).toBe(true);
-      expect(billingOn({ SPINE_BILLING: 'ON' })).toBe(true);
-      expect(billingOn({ SPINE_BILLING: 'yes' })).toBe(false);
-    });
-
-    it('are off unless said, and then say what is missing', () => {
-      expect(settingsNow({})).toEqual({ enabled: false });
-      expect(() => settingsNow({ SPINE_BILLING: 'on' })).toThrow(/STRIPE_SECRET_KEY/);
-      expect(() => settingsNow({ ...BILLING, STRIPE_SECRET_KEY: 'not-a-key' })).toThrow(/STRIPE_SECRET_KEY must be/);
-      expect(settingsNow(BILLING)).toMatchObject({ enabled: true, payment: { environment: 'sandbox' } });
-    });
-
-    it('name no price: what is in the environment sells nothing, and an empty catalog has nothing on sale', async () => {
-      Object.assign(process.env, BILLING, { SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding' });
-      await setSale({});
-      expect((await priced()).prices).toEqual({ year: null, month: null, founding: null });
-      expect((await get('/api/pricing', {})).json()).toMatchObject({ enabled: true, on_sale: false, prices: null });
-    });
-
-    it('do not go with a private instance, which has no plans to buy', () => {
-      const base = { SESSION_SECRET: 'x'.repeat(40), ...BILLING, SPINE_INVOICING_PROVIDER: 'billyou', BILLYOU_API_KEY: 'k', BILLYOU_SERIES_ID: 's1' };
-      expect(() => loadConfig({ ...base, SPINE_INSTANCE: 'private' })).toThrow(/does not go with SPINE_INSTANCE=private/);
-      expect(loadConfig(base).billing.enabled).toBe(true);
-    });
-  });
+  let asks = 0;
+  /** From an address of its own each time: buying is limited by address, and these tests ask more than a person does. */
+  const post = (url: string, payload: Record<string, unknown>, who = cookie) => app.inject({ method: 'POST', url, headers: { cookie: who }, payload, remoteAddress: `10.77.${asks >> 8}.${asks++ & 255}` });
+  /** An account past its trial, signed in. */
+  const account = async (name: string, plan?: 'essential' | 'premium' | 'family') => {
+    const user = await createTestUser(`${name}@spine.test`, { createdAt: LONG_AGO });
+    if (plan) await putSubscription(getAccountsStore(), { user_id: user.id, provider: 'operator', interval: 'year', plan, status: 'active', current_period_end: null });
+    return { ...user, cookie: await loginAs(app, user.email, user.password) };
+  };
 
   describe('the account’s view', () => {
     it('says there are no plans when billing is off, and limits nothing', async () => {
       expect((await get('/api/billing')).json()).toEqual({ enabled: false });
       expect((await get('/api/pricing', {})).json()).toEqual({ enabled: false });
       expect(await accountEntitlements(OWNER_ID)).toBeNull();
-      expect((await app.inject({ method: 'POST', url: '/api/billing/checkout', headers: { cookie }, payload: { interval: 'year' } })).statusCode).toBe(404);
+      for (const url of ['/api/billing/checkout', '/api/billing/withdraw', '/api/billing/retry', '/api/billing/portal']) expect((await post(url, { interval: 'year' })).statusCode, url).toBe(404);
+      expect((await app.inject({ method: 'PUT', url: '/api/billing/renewal', headers: { cookie }, payload: { renews: true } })).statusCode).toBe(404);
+      expect((await app.inject({ method: 'POST', url: '/api/billing/events', headers: { 'content-type': 'application/json' }, payload: '{}' })).statusCode).toBe(404);
     });
 
     it('is for the signed-in only, and starts a new account on the trial', async () => {
       on();
-      stripe();
       expect((await get('/api/billing', {})).statusCode).toBe(401);
       const body = (await get('/api/billing')).json();
-      expect(body).toMatchObject({ enabled: true, plan: 'trial', subscription: null, can_manage: false, ai: { period: 'trial', reading: { used: 0, allowance: 100 }, chat: { used: 0, allowance: 50 }, translation: { used: 0, allowance: 30 } }, links: { views: { used: 0, allowance: null }, bytes: { used: 0, allowance: null } }, founding_left: 500 });
+      expect(body).toMatchObject({ enabled: true, plan: 'trial', subscription: null, can_manage: false, can_renew: false, ai: { period: 'trial', reading: { used: 0, allowance: 100 }, chat: { used: 0, allowance: 50 }, translation: { used: 0, allowance: 30 } }, links: { views: { used: 0, allowance: null }, bytes: { used: 0, allowance: null } }, founding: { places: { left: 500, total: 500 } } });
       expect(body.trial_ends_at).toBeTruthy();
-      stripe();
-      expect((await get('/api/pricing', {})).json()).toMatchObject({ enabled: true, founding_left: 500, essential: false, prices: { currency: 'EUR', premium: { year: 49, month: 4.99 }, founding: { year: 39 } } });
     });
 
-    it('says the operator sells, under the name of the saved seller, the footer\u2019s name', async () => {
+    it('is drawn from Spine’s own copy where billing does not answer, with nothing to change and no amount', async () => {
       on();
-      stripe();
-      expect((await get('/api/pricing', {})).json()).toMatchObject({ seller: 'operator' });
-      expect((await get('/api/pricing', {})).json().seller_name ?? null).toBeNull();
-      expect(await changeSeller(getAccountsStore(), { name: 'Exemplu Software SRL', cif: '12345678', street: 'Strada Exemplului 1', city: 'București', county: 'B', sector: '1', postalCode: '010101' }, new Date().toISOString())).toBeNull();
-      resetCatalog();
-      stripe();
-      expect((await get('/api/pricing', {})).json()).toMatchObject({ enabled: true, seller: 'operator', seller_name: 'Exemplu Software SRL' });
+      const user = await account('view-down');
+      await putSubscription(getAccountsStore(), { user_id: user.id, interval: 'year', plan: 'family', status: 'active', current_period_end: '2099-01-01T00:00:00.000Z' });
+      service.first = () => 'down';
+      const view = await get('/api/billing', { cookie: user.cookie });
+      expect(view.statusCode).toBe(200);
+      expect(view.json()).toMatchObject({ plan: 'family', people: { limit: 6 }, subscription: { status: 'active', renews_at: '2099-01-01T00:00:00.000Z', renews_minor: null }, can_manage: false, can_renew: false, prices: null, withdrawal: { allowed: false, requested: false } });
+      service.first = null;
     });
 
-    it('shows no price at all when Stripe cannot say what it is, and never a price of its own', async () => {
+    it('brings the copy up to billing when the page is opened, so an event that never came is made up for', async () => {
       on();
-      vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
-      const body = (await get('/api/pricing', {})).json();
-      expect(body).toMatchObject({ enabled: true, prices: null });
-      expect(JSON.stringify(body)).not.toMatch(/\d+\.\d\d/);
-      expect(await shown()).toBeNull();
+      const user = await account('view-behind');
+      service.hold(user.id, { plan: 'essential', interval: 'month' });
+      expect((await get('/api/billing', { cookie: user.cookie })).json()).toMatchObject({ plan: 'essential', can_manage: true, can_renew: true, subscription: { interval: 'month', renews_minor: 249, currency: 'EUR', provider: 'standin' }, withdrawal: { allowed: true } });
+      expect((await getAccountsStore().plans.get(user.id))?.plan).toBe('essential');
+    });
+
+    it('names no renewal day while billing awaits the provider’s word of it', async () => {
+      on();
+      const user = await account('view-awaiting');
+      service.hold(user.id, { awaiting: true });
+      expect((await get('/api/billing', { cookie: user.cookie })).json().subscription).toMatchObject({ status: 'active', renews_at: null });
+    });
+
+    it('asks billing once for many screens, and again, at the payment provider, for a buyer just back from paying', async () => {
+      on();
+      const user = await account('view-asks');
+      const asked = () => service.calls.filter(c => c.path === `/v1/customers/${user.id}` && c.method === 'GET').map(c => c.query.get('refresh'));
+      for (let i = 0; i < 3; i++) await get('/api/billing', { cookie: user.cookie });
+      expect(asked()).toEqual([null]);
+      for (let i = 0; i < 3; i++) await get('/api/billing?paid=1', { cookie: user.cookie });
+      expect(asked()).toEqual([null, 'true']);
     });
 
     it('counts the three months of an account that waited for approval from the day it was approved', async () => {
       on();
-      stripe();
       const DAY = 86_400_000;
       const asked = new Date(Date.now() - 100 * DAY).toISOString();
       const approvedOn = new Date(Date.now() - 20 * DAY).toISOString();
@@ -237,6 +131,60 @@ describe('plans and payment', () => {
     });
   });
 
+  describe('the pricing page', () => {
+    it('shows the amounts billing gives, the founding places it wants shown, and who sells', async () => {
+      on();
+      service.seller = { name: 'Exemplu Software SRL', cif: '12345678' } as never;
+      const shown = (await get('/api/pricing', {})).json();
+      expect(shown).toEqual({
+        enabled: true, on_sale: true, essential: true, family: true, founding: { places: { left: 500, total: 500 } }, seller: 'operator', seller_name: 'Exemplu Software SRL',
+        prices: { currency: 'EUR', premium: { year: 49, month: 4.99 }, founding: { year: 39 }, essential: { year: 24, month: 2.49 }, family: { year: 89, month: 8.99 }, addons: { page_topup: 19.99 } },
+      });
+      service.founding!.shown = false;
+      forgetPrices();
+      expect((await get('/api/pricing', {})).json().founding).toEqual({ places: null });
+    });
+
+    it('has no founding price once its places are gone, and offers a plan only with both its prices', async () => {
+      on();
+      service.founding!.left = 0;
+      service.onSale.delete('essential');
+      const shown = (await get('/api/pricing', {})).json();
+      expect(shown).toMatchObject({ founding: null, essential: false, family: true });
+      expect(shown.prices.founding).toBeUndefined();
+      expect(shown.prices.essential).toBeUndefined();
+    });
+
+    it('says nothing is on sale without Premium, and shows no amount', async () => {
+      on();
+      service.onSale.delete('premium');
+      expect((await get('/api/pricing', {})).json()).toMatchObject({ enabled: true, on_sale: false, prices: null });
+    });
+
+    it('shows no price at all when billing does not answer, never one of its own, and is not kept by the browser', async () => {
+      on();
+      service.first = () => 'down';
+      const res = await get('/api/pricing', {});
+      expect(res.json()).toMatchObject({ enabled: true, on_sale: true, prices: null });
+      expect(res.body).not.toMatch(/\d+\.\d\d/);
+      expect(res.headers['cache-control']).toBe('no-store');
+    });
+
+    it('asks billing once for all who arrive at once, and keeps the last prices while it is out', async () => {
+      on();
+      await Promise.all(Array.from({ length: 5 }, () => get('/api/pricing', {})));
+      expect(service.calls.filter(c => c.path === '/v1/prices')).toHaveLength(1);
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        service.first = () => 'down';
+        vi.setSystemTime(Date.now() + 5 * 60_000);
+        expect((await get('/api/pricing', {})).json().prices.premium.year).toBe(49);
+        vi.setSystemTime(Date.now() + 2 * 3600_000);
+        expect((await get('/api/pricing', {})).json().prices).toBeNull();
+      } finally { vi.useRealTimers(); }
+    });
+  });
+
   describe('pages of a top-up left on the free plan', () => {
     it('lift the limit on pages kept while any are left, are read once the month’s are used, and the limit holds again once they are used up', async () => {
       on();
@@ -257,449 +205,147 @@ describe('plans and payment', () => {
     });
   });
 
-  describe('the payment provider’s messages', () => {
-    it('are refused unless signed with the secret, in time, over the exact body', async () => {
+  describe('buying', () => {
+    it('opens billing’s payment page for the plan, naming the account by its id, with its address and language, and gives nothing yet', async () => {
       on();
-      const body = eventBody('subscription.created', subscription(OWNER_ID));
-      expect((await hook(body, 't=1,v1=00')).statusCode).toBe(401);
-      expect((await hook(body, sign(body, Math.floor(Date.now() / 1000), 'another secret'))).statusCode).toBe(401);
-      expect((await hook(body, sign(body, Math.floor(Date.now() / 1000) - 3600))).statusCode).toBe(401);
-      expect((await hook(`${body} `, sign(body))).statusCode).toBe(401);
-      expect((await app.inject({ method: 'POST', url: '/api/billing/webhook', payload: {} })).statusCode).toBe(401);
-      expect(await getAccountsStore().billing.get(OWNER_ID)).toBeNull();
-    });
-
-    it('reward whoever invited an account two weeks after it first has a plan, if it still has it, once, and not for a payment that is only a top-up', async () => {
-      on();
-      const store = getAccountsStore();
-      const inviter = await createTestUser('reward-inviter@spine.test', { createdAt: LONG_AGO });
-      const buyer = await createTestUser('reward-buyer@spine.test', { createdAt: LONG_AGO });
-      await store.invitations.record(buyer.id, inviter.id, new Date().toISOString());
-      expect(await topupLeft(store, inviter.id)).toBe(0);
-      await hook(eventBody('subscription.created', subscription(buyer.id, { id: 'sub_reward' })));
-      // Not at once: a purchase can be withdrawn in its fourteen days (S-79).
-      expect(await topupLeft(store, inviter.id)).toBe(0);
-      // What the inviter is told meanwhile: the day it arrives, two weeks on, and nothing of who bought. The buyer, and anyone else, is told of none.
-      const waiting = async (u: { email: string; password: string }) => (await get('/api/billing', { cookie: await loginAs(app, u.email, u.password) })).json().invite;
-      const told = await waiting(inviter);
-      expect(told).toMatchObject({ rewarded: 0, reward_pages: REWARD_PAGES });
-      expect(told.on_the_way).toHaveLength(1);
-      expect(Math.abs(new Date(told.on_the_way[0]).getTime() - (Date.now() + 14 * 86_400_000))).toBeLessThan(60_000);
-      expect(JSON.stringify(told)).not.toContain(buyer.id);
-      expect((await waiting(buyer)).on_the_way).toEqual([]);
-      expect(await rewardDue(store, new Date(Date.now() + 13 * 86_400_000))).toBe(0);
-      expect(await rewardDue(store, new Date(Date.now() + 15 * 86_400_000))).toBe(1);
-      expect(await topupLeft(store, inviter.id)).toBe(REWARD_PAGES);
-      // Arrived: nothing is on the way any more, and the count is one.
-      expect(await waiting(inviter)).toMatchObject({ rewarded: 1, on_the_way: [] });
-      // Told again, or renewed, there is nothing left to reward.
-      await hook(eventBody('subscription.updated', subscription(buyer.id, { id: 'sub_reward' })));
-      expect(await rewardDue(store, new Date(Date.now() + 30 * 86_400_000))).toBe(0);
-      expect(await topupLeft(store, inviter.id)).toBe(REWARD_PAGES);
-
-      // A purchase withdrawn in its fourteen days rewards nobody, and the link is gone.
-      const other = await createTestUser('reward-inviter-2@spine.test', { createdAt: LONG_AGO });
-      const withdrawn = await createTestUser('reward-withdrawn@spine.test', { createdAt: LONG_AGO });
-      await store.invitations.record(withdrawn.id, other.id, new Date().toISOString());
-      await hook(eventBody('subscription.created', subscription(withdrawn.id, { id: 'sub_reward_withdrawn' })));
-      expect((await waiting(other)).on_the_way).toHaveLength(1);
-      await hook(eventBody('subscription.canceled', subscription(null, { id: 'sub_reward_withdrawn', status: 'canceled', current_billing_period: null, scheduled_change: null })));
-      // A reward that will not come is not said to be on its way.
-      expect((await waiting(other)).on_the_way).toEqual([]);
-      expect(await rewardDue(store, new Date(Date.now() + 15 * 86_400_000))).toBe(0);
-      expect(await topupLeft(store, other.id)).toBe(0);
-      expect(await store.invitations.take(withdrawn.id, '1970-01-01T00:00:00.000Z')).toBeNull();
-    });
-
-    it('give the account the paid plan, and take the trial’s clock out of it', async () => {
-      on();
-      const user = await createTestUser('payer@spine.test', { createdAt: LONG_AGO });
-      const res = await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_payer', items: [{ price: { id: 'pri_founding' } }] })));
-      expect(res.statusCode).toBe(200);
-      expect(await getAccountsStore().billing.get(user.id)).toMatchObject({ provider: 'stripe', customer_id: 'ctm_1', subscription_id: 'sub_payer', interval: 'year', founding: true, cancel_scheduled: false });
-      expect(await accountEntitlements(user.id)).toMatchObject({ plan: 'premium', translation: true });
-      const cookiePayer = await loginAs(app, user.email, user.password);
-      expect((await get('/api/billing', { cookie: cookiePayer })).json()).toMatchObject({ plan: 'premium', can_manage: true, subscription: { interval: 'year', founding: true }, founding_left: 499 });
-    });
-
-    it('end the plan at once when the subscription is cancelled at once, and keep it to the date when the end is only set for one', async () => {
-      on();
-      const planned = await createTestUser('planned@spine.test', { createdAt: LONG_AGO });
-      await hook(eventBody('subscription.created', subscription(planned.id, { id: 'sub_planned' })));
-      await hook(eventBody('subscription.updated', subscription(null, { id: 'sub_planned', scheduled_change: { action: 'cancel' } })));
-      expect(await accountEntitlements(planned.id)).toMatchObject({ plan: 'premium' });
-
-      const withdrawn = await createTestUser('withdrawn@spine.test', { createdAt: LONG_AGO });
-      await hook(eventBody('subscription.created', subscription(withdrawn.id, { id: 'sub_withdrawn' })));
-      expect(await accountEntitlements(withdrawn.id)).toMatchObject({ plan: 'premium' });
-      // Cancelled at once (a withdrawal): Stripe's message names the status and no period; the end the account had does not buy more days.
-      await hook(eventBody('subscription.canceled', subscription(null, { id: 'sub_withdrawn', status: 'canceled', current_billing_period: null, scheduled_change: null })));
-      expect(await getAccountsStore().billing.get(withdrawn.id)).toMatchObject({ status: 'canceled' });
-      expect(await accountEntitlements(withdrawn.id)).toMatchObject({ plan: 'free' });
-      expect((await get('/api/billing', { cookie: await loginAs(app, withdrawn.email, withdrawn.password) })).json()).toMatchObject({ plan: 'free', subscription: null });
-    });
-
-    it('do not let the end of an earlier subscription take the plan of the one the account has now', async () => {
-      on();
-      const user = await createTestUser('moved@spine.test', { createdAt: LONG_AGO });
-      await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_old' })));
-      await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_new' })));
-      expect(await getAccountsStore().billing.get(user.id)).toMatchObject({ subscription_id: 'sub_new' });
-      // The operator cancels the one that was billing for nothing; its message names the account, but the account has moved on.
-      const res = await hook(eventBody('subscription.canceled', subscription(user.id, { id: 'sub_old', status: 'canceled', current_billing_period: null })));
-      expect(res.statusCode).toBe(200);
-      expect(await getAccountsStore().billing.get(user.id)).toMatchObject({ subscription_id: 'sub_new', status: 'active' });
-      expect(await accountEntitlements(user.id)).toMatchObject({ plan: 'premium' });
-      // The current subscription's own cancellation does end it.
-      await hook(eventBody('subscription.canceled', subscription(user.id, { id: 'sub_new', status: 'canceled', current_billing_period: null })));
-      expect(await accountEntitlements(user.id)).toMatchObject({ plan: 'free' });
-    });
-
-    it('stop being founding when the subscription moves to another price or a new one is made at the usual price, and keep it when a message names no price', async () => {
-      on();
-      const user = await createTestUser('founder@spine.test', { createdAt: LONG_AGO });
-      await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_f', items: [{ price: { id: 'pri_founding' } }] })));
-      expect((await getAccountsStore().billing.get(user.id))!.founding).toBe(true);
-      // A message about the same subscription that lists no price says nothing about it.
-      await hook(eventBody('subscription.updated', subscription(null, { id: 'sub_f', items: [] })));
-      expect((await getAccountsStore().billing.get(user.id))!.founding).toBe(true);
-      // The subscription moves to the usual monthly price: it is not the founding price any more.
-      await hook(eventBody('subscription.updated', subscription(null, { id: 'sub_f', items: [{ price: { id: 'pri_month' } }], billing_cycle: { interval: 'month' } })));
-      expect(await getAccountsStore().billing.get(user.id)).toMatchObject({ founding: false, interval: 'month' });
-      expect((await get('/api/billing', { cookie: await loginAs(app, user.email, user.password) })).json().subscription).toMatchObject({ founding: false });
-    });
-
-    it('keeps the plan an account pays for when an earlier, paused subscription is set to end (S-133)', async () => {
-      on();
-      const user = await createTestUser('pausedfirst@spine.test', { createdAt: LONG_AGO });
-      const day = (n: number) => new Date(Date.now() + n * 24 * 3600e3).toISOString();
-      const unpaid = { id: 'sub_paused', status: 'paused', current_billing_period: { starts_at: day(-20), ends_at: day(345) } };
-      await hook(eventBody('subscription.updated', subscription(user.id, unpaid)));
-      expect(await getAccountsStore().billing.get(user.id)).toMatchObject({ subscription_id: 'sub_paused', status: 'paused' });
-      await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_current' })));
-      const paid = await getAccountsStore().billing.get(user.id);
-      expect(paid).toMatchObject({ subscription_id: 'sub_current', status: 'active' });
-      // Cancelled on Stripe's page, for the period's end: told as paused, not as cancelled.
-      await hook(eventBody('subscription.updated', subscription(user.id, { ...unpaid, scheduled_change: { action: 'cancel' } })));
-      expect(await getAccountsStore().billing.get(user.id)).toEqual(paid);
-    });
-
-    it('notes an account that has a plan being given a second subscription, once, and still applies it', async () => {
-      on();
-      const warn = vi.spyOn(logger, 'warn');
-      const user = await createTestUser('doublebilled@spine.test', { createdAt: LONG_AGO });
-      const count = async () => (await getAccountsStore().metrics.totals('2000-01-01')).find(t => t.name === 'second_subscription')?.total ?? 0;
-      const before = await count();
-      await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_first' })));
-      expect(await count()).toBe(before);
-      // The same subscription told of again is not a second one.
-      await hook(eventBody('subscription.updated', subscription(null, { id: 'sub_first' })));
-      expect(await count()).toBe(before);
-      // A different subscription for the account (two checkouts paid): the row follows the new one, and the operator is told.
-      await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_second' })));
-      expect(await getAccountsStore().billing.get(user.id)).toMatchObject({ subscription_id: 'sub_second' });
-      expect(await count()).toBe(before + 1);
-      expect(warn).toHaveBeenCalledWith('a customer that has a plan was given a second subscription', { provider: 'stripe', first: 'sub_first', second: 'sub_second' });
-      // Its later messages do not say it again.
-      await hook(eventBody('subscription.updated', subscription(null, { id: 'sub_second' })));
-      expect(await count()).toBe(before + 1);
-      warn.mockRestore();
-    });
-
-    it('keep what was paid for after a cancellation, until the end of it', async () => {
-      on();
-      const user = await createTestUser('leaver@spine.test', { createdAt: LONG_AGO });
-      await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_leaver' })));
-      await hook(eventBody('subscription.updated', subscription(null, { id: 'sub_leaver', scheduled_change: { action: 'cancel' } })));
-      expect(await getAccountsStore().billing.get(user.id)).toMatchObject({ cancel_scheduled: true });
-      expect((await accountEntitlements(user.id))?.plan).toBe('premium');
-      await hook(eventBody('subscription.canceled', subscription(null, { id: 'sub_leaver', status: 'canceled', current_billing_period: { ends_at: '2021-01-01T00:00:00Z' } })));
+      const user = await account('buys');
+      const started = await post('/api/billing/checkout', { plan: 'family', interval: 'month' }, user.cookie);
+      expect(started.statusCode).toBe(200);
+      expect(started.json().url).toMatch(/^https:\/\/billing\.test\/pay\//);
+      expect(service.checkouts).toEqual([expect.objectContaining({ ref: user.id, price: 'price_family_month', addon: null, email: user.email, language: 'en', top: true })]);
       expect((await accountEntitlements(user.id))?.plan).toBe('free');
+      for (const event of service.pay(user.id)) expect((await tell(app, service, event)).statusCode).toBe(200);
+      expect(await accountEntitlements(user.id)).toMatchObject({ plan: 'family', profiles: 6 });
+      expect((await get('/api/billing', { cookie: user.cookie })).json()).toMatchObject({ plan: 'family', people: { limit: 6 }, features: { delegation: true } });
+      // A second plan is not sold beside the first.
+      expect((await post('/api/billing/checkout', { plan: 'premium', interval: 'year' }, user.cookie)).json()).toMatchObject({ code: 'already_subscribed' });
+      expect(service.checkouts).toHaveLength(1);
     });
 
-    it('are asked again when they come before the purchase they belong to, and applied once they can be placed', async () => {
+    it('sells the yearly Premium at the founding price while there are places, and the monthly one as it is', async () => {
       on();
-      const user = await createTestUser('early@spine.test', { createdAt: LONG_AGO });
-      stripe();
-      const early = eventBody('subscription.created', subscription(null, { id: 'sub_early', customer_id: 'ctm_early' }));
-      expect((await hook(early)).statusCode).toBe(409);
-      expect(await getAccountsStore().billing.get(user.id)).toBeNull();
-      expect((await hook(eventBody('transaction.completed', { id: 'txn_1', subscription_id: 'sub_early', customer_id: 'ctm_early', custom_data: { user_id: user.id }, items: [{ price: { id: 'pri_month' } }] }))).statusCode).toBe(200);
-      expect((await accountEntitlements(user.id))?.plan).toBe('premium'); // the placeholder, until the subscription message
-      expect((await hook(early)).statusCode).toBe(200);
-      expect(await getAccountsStore().billing.get(user.id)).toMatchObject({ subscription_id: 'sub_early', interval: 'year' });
+      const user = await account('founder');
+      await post('/api/billing/checkout', { interval: 'month' }, user.cookie);
+      await post('/api/billing/checkout', { interval: 'year', founding: true }, user.cookie);
+      expect(service.checkouts.map(c => c.price)).toEqual(['price_premium_month', 'price_founding_year']);
+      for (const event of service.pay(user.id)) await tell(app, service, event);
+      expect(await getAccountsStore().plans.get(user.id)).toMatchObject({ plan: 'premium', founding: true });
+      expect((await get('/api/pricing', {})).json().founding.places).toEqual({ left: 499, total: 500 });
     });
 
-    it('do not undo what a newer one said', async () => {
+    it('tells a person who was shown the founding price and is too late, and opens no dearer page; one shown the usual price buys at it', async () => {
       on();
-      const user = await createTestUser('order@spine.test', { createdAt: LONG_AGO });
-      const newer = eventBody('subscription.updated', subscription(user.id, { id: 'sub_order', status: 'past_due' }), { occurred_at: '2026-02-02T00:00:00Z' });
-      const older = eventBody('subscription.created', subscription(user.id, { id: 'sub_order', status: 'active' }), { occurred_at: '2026-02-01T00:00:00Z' });
-      await hook(newer);
-      await hook(older);
-      expect((await getAccountsStore().billing.get(user.id))?.status).toBe('past_due');
+      const user = await account('late');
+      await get('/api/pricing', {});
+      // The last place goes after the prices were shown: billing refuses, and the prices are asked for again.
+      service.founding!.left = 0;
+      const late = await post('/api/billing/checkout', { interval: 'year', founding: true }, user.cookie);
+      expect([late.statusCode, late.json().code]).toEqual([409, 'founding_gone']);
+      expect((await get('/api/pricing', {})).json().founding).toBeNull();
+      expect((await post('/api/billing/checkout', { interval: 'year', founding: true }, user.cookie)).json().code).toBe('founding_gone');
+      expect(service.checkouts).toEqual([]);
+      expect((await post('/api/billing/checkout', { interval: 'year' }, user.cookie)).statusCode).toBe(200);
+      expect(service.checkouts.at(-1)!.price).toBe('price_premium_year');
     });
 
-    it('mail the account when its payment fails, when its plan is paused, and when it is back, once each', async () => {
+    it('refuses what is not sold, a nonsense interval, a plan owed for and one being paid back', async () => {
       on();
-      const sent: MailMessage[] = [];
-      resetMailer({ enabled: true, async send(m) { sent.push(m); } });
-      try {
-        const user = await createTestUser('payment-mail@spine.test', { createdAt: LONG_AGO, language: 'ro' });
-        const at = (n: number) => ({ occurred_at: `2026-03-0${n}T00:00:00Z` });
-        await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_mail', status: 'active' }), at(1)));
-        await hook(eventBody('subscription.updated', subscription(user.id, { id: 'sub_mail', status: 'past_due' }), at(2)));
-        await hook(eventBody('subscription.updated', subscription(user.id, { id: 'sub_mail', status: 'past_due' }), at(3)));
-        await hook(eventBody('subscription.updated', subscription(user.id, { id: 'sub_mail', status: 'paused' }), at(4)));
-        await hook(eventBody('subscription.updated', subscription(user.id, { id: 'sub_mail', status: 'active' }), at(5)));
-        expect(sent.filter(m => m.to === user.email).map(m => m.subject)).toEqual(['Plata ta nu a trecut', 'Planul tău este în pauză', 'Planul tău a revenit']);
-      } finally { resetMailer(null); }
+      service.onSale = new Set(['premium']);
+      const user = await account('refused');
+      const ask = (body: Record<string, unknown>) => post('/api/billing/checkout', body, user.cookie);
+      expect((await ask({ interval: 'week' })).statusCode).toBe(400);
+      expect((await ask({ plan: 'family', interval: 'year' })).json().code).toBe('plan_not_offered');
+      expect((await ask({ plan: 'essential', interval: 'year' })).json().code).toBe('plan_not_offered');
+      await putSubscription(getAccountsStore(), { user_id: user.id, interval: 'year', plan: 'premium', status: 'past_due', current_period_end: LONG_AGO });
+      expect((await ask({ interval: 'year' })).json().code).toBe('payment_owed');
+      await putSubscription(getAccountsStore(), { user_id: user.id, interval: 'year', plan: 'premium', status: 'canceled', current_period_end: LONG_AGO });
+      await getAccountsStore().plans.setWithdrawal(user.id, new Date().toISOString());
+      service.of(user.id).withdrawal = true;
+      expect((await ask({ interval: 'year' })).json().code).toBe('withdrawal_open');
+      expect(service.checkouts).toEqual([]);
+      // Billing says it is decided, though its event never came: the account may buy again.
+      service.of(user.id).withdrawal = false;
+      expect((await ask({ interval: 'year' })).statusCode).toBe(200);
     });
 
-    it('ignore what Spine does not use, and an account that is gone', async () => {
+    it('passes on why billing refuses, and says so when it does not answer or does not know the key', async () => {
       on();
-      expect((await hook(eventBody('customer.updated', { id: 'ctm_9' }))).statusCode).toBe(200);
-      expect((await hook(eventBody('subscription.created', subscription('nobody-here', { id: 'sub_gone' })))).statusCode).toBe(200);
-      expect(await getAccountsStore().billing.findBySubscription('sub_gone')).toBeNull();
-    });
-
-    it('tell the operator of a disputed payment, once, and of a subscription that goes on for an account that is gone (S-135, S-137)', async () => {
-      Object.assign(process.env, BILLING, { SPINE_ALERT_EMAIL: 'alerts@spine.test' });
-      const sent: MailMessage[] = [];
-      resetMailer({ enabled: true, async send(m) { sent.push(m); } });
-      const told = (what: string) => sent.filter(m => `${m.subject} ${m.text}`.includes(what)).length;
-      try {
-        const dispute = eventBody('charge.dispute.created', { id: 'dp_1', charge: 'ch_disputed' });
-        expect((await hook(dispute)).statusCode).toBe(200);
-        expect((await hook(dispute)).statusCode).toBe(200);
-        expect(told('dp_1')).toBe(1);
-        await hook(eventBody('subscription.updated', subscription('gone-account', { id: 'sub_ending', scheduled_change: { action: 'cancel' } })));
-        await hook(eventBody('subscription.canceled', subscription('gone-account', { id: 'sub_ended', status: 'canceled' })));
-        await hook(eventBody('subscription.updated', subscription('gone-account', { id: 'sub_charging' })));
-        expect([told('sub_ending'), told('sub_ended'), told('sub_charging')]).toEqual([0, 0, 1]);
-      } finally { resetMailer(null); }
-    });
-
-    it('answer 404 when there are no plans', async () => {
-      expect((await hook(eventBody('subscription.created', subscription(OWNER_ID)))).statusCode).toBe(404);
+      const user = await account('told-why');
+      const ask = async () => { const r = await post('/api/billing/checkout', { interval: 'month' }, user.cookie); return [r.statusCode, r.json().code, r.body] as const; };
+      const refusing = (answer: { status: number; json?: unknown } | 'down') => { service.first = c => (c.path.endsWith('/checkout') ? answer : undefined); };
+      refusing({ status: 409, json: { error: 'just bought', code: 'plan_just_paid' } });
+      expect((await ask()).slice(0, 2)).toEqual([409, 'plan_just_paid']);
+      for (const answer of ['down', { status: 401, json: { error: 'no such key' } }, { status: 503, json: { error: 'busy' } }] as const) {
+        refusing(answer);
+        const [status, code, body] = await ask();
+        expect([status, code]).toEqual([502, 'billing_unreachable']);
+        expect(body).not.toContain('key');
+      }
     });
   });
 
-  describe('buying', () => {
-    const checkout = (interval: unknown, headers = { cookie }) => app.inject({ method: 'POST', url: '/api/billing/checkout', headers, payload: { interval } });
+  describe('the plan that runs', () => {
+    const renew = (renews: unknown, who: string) => app.inject({ method: 'PUT', url: '/api/billing/renewal', headers: { cookie: who }, payload: { renews } });
 
-    it('opens a checkout at the provider for the yearly founding price while places are left, naming the account', async () => {
+    it('is stopped and set to renew again by the person, and Spine knows at once', async () => {
       on();
-      const api = stripe();
-      const user = await buyer('buyer@spine.test');
-      const res = await checkout('year', { cookie: await loginAs(app, user.email, user.password) });
-      expect(res.json()).toEqual({ url: 'https://checkout.stripe.com/c/pay/cs_test_1' });
-      const [form] = api.checkouts();
-      expect(form!.get('line_items[0][price]')).toBe('pri_founding');
-      expect(form!.get('client_reference_id')).toBe(user.id);
-      expect(api.calls.find(c => c.url.endsWith('/v1/checkout/sessions'))!.url).toBe('https://api.stripe.com/v1/checkout/sessions');
+      const user = await account('stops');
+      service.hold(user.id);
+      await get('/api/billing', { cookie: user.cookie });
+      const stopped = await renew(false, user.cookie);
+      const end = service.of(user.id).subscription!.current_period_end;
+      expect(stopped.json()).toEqual({ renews: false, ends_at: end });
+      expect((await getAccountsStore().plans.get(user.id))?.cancel_scheduled).toBe(true);
+      expect((await get('/api/billing', { cookie: user.cookie })).json()).toMatchObject({ plan: 'premium', can_renew: true, subscription: { ends_at: end, renews_at: null } });
+      expect((await renew(true, user.cookie)).json()).toEqual({ renews: true, ends_at: null });
+      expect((await getAccountsStore().plans.get(user.id))?.cancel_scheduled).toBe(false);
+      expect((await renew('yes', user.cookie)).statusCode).toBe(400);
+      const other = await account('stops-nothing');
+      expect((await renew(false, other.cookie)).json().code).toBe('no_subscription');
     });
 
-    it('charges the monthly price as it is, and refuses a nonsense interval', async () => {
+    it('opens the page where the card is changed, and nothing for an account that pays nothing', async () => {
       on();
-      await ownerGivesDetails();
-      const api = stripe();
-      expect((await checkout('month')).statusCode).toBe(200);
-      expect(api.checkouts()[0]!.get('line_items[0][price]')).toBe('pri_month');
-      expect((await checkout('week')).statusCode).toBe(400);
+      const user = await account('card');
+      expect((await post('/api/billing/portal', {}, user.cookie)).statusCode).toBe(404);
+      service.hold(user.id);
+      expect((await post('/api/billing/portal', {}, user.cookie)).json().url).toBe(`https://billing.test/card/${user.id}`);
+      expect(service.calls.at(-1)!.body).toEqual({ action: 'payment_method' });
     });
 
-    it('keeps a founding place taken after the subscription has ended and after the account is deleted', async () => {
+    it('charges a failing payment again when the person asks, says the day the plan stops, and refuses when nothing is owed', async () => {
       on();
-      const store = getAccountsStore();
-      const before = await foundingHeld(store);
-      const user = await createTestUser('founder-gone@spine.test', { createdAt: LONG_AGO });
-      expect((await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_gone', items: [{ price: { id: 'pri_founding' } }] })))).statusCode).toBe(200);
-      // Told twice, it is one place.
-      await hook(eventBody('subscription.updated', subscription(user.id, { id: 'sub_gone', items: [{ price: { id: 'pri_founding' } }] })));
-      expect(await foundingHeld(store)).toBe(before + 1);
-      await hook(eventBody('subscription.canceled', subscription(user.id, { id: 'sub_gone', status: 'canceled', items: [{ price: { id: 'pri_founding' } }], current_billing_period: { ends_at: LONG_AGO } })));
-      expect(await foundingHeld(store)).toBe(before + 1);
-      // The account goes, with its subscription, and the place stays taken.
-      await store.users.delete(user.id);
-      expect(await store.billing.get(user.id)).toBeNull();
-      expect(await foundingHeld(store)).toBe(before + 1);
+      const user = await account('owes');
+      const ended = new Date(Date.now() - DAY).toISOString();
+      service.hold(user.id, { status: 'past_due', current_period_end: ended });
+      const view = (await get('/api/billing', { cookie: user.cookie })).json();
+      expect(view.subscription).toMatchObject({ status: 'past_due', renews_at: null });
+      expect(Date.parse(view.subscription.stops_at)).toBeGreaterThan(Date.now());
+      expect((await post('/api/billing/retry', {}, user.cookie)).json()).toEqual({ status: 'paid' });
+      expect((await getAccountsStore().plans.get(user.id))?.status).toBe('active');
+      expect((await post('/api/billing/retry', {}, user.cookie)).json().code).toBe('nothing_owed');
     });
+  });
 
-    it('offers the regular yearly price once the founding places are gone', async () => {
+  describe('invoices', () => {
+    it('are listed, and the PDF of one is given to the account it is of, signed in, at a link its own request made', async () => {
       on();
-      await ownerGivesDetails();
-      const store = getAccountsStore();
-      for (let n = 0; n < 500; n++) {
-        const id = `founder-${n}`;
-        await store.users.create({ id, email: `f${n}@spine.test`, passwordHash: 'x', createdAt: LONG_AGO, verifiedAt: LONG_AGO, consent: undefined });
-        await putSubscription(store, { user_id: id, provider: 'stripe', customer_id: null, subscription_id: `sub_f${n}`, interval: 'year', plan: 'premium', status: 'active', founding: true, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
-      }
-      expect((await get('/api/pricing', {})).json().founding_left).toBe(0);
-      const api = stripe();
-      await checkout('year');
-      expect(api.checkouts()[0]!.get('line_items[0][price]')).toBe('pri_year');
-    });
-
-    it('does not sell a second plan to an account that has one, and says so when the provider is down', async () => {
-      on();
-      stripe(CATALOG, () => ({ status: 500, json: {} }));
-      expect((await checkout('month')).statusCode).toBe(502);
-      const user = await buyer('twice@spine.test');
-      await putSubscription(getAccountsStore(), { user_id: user.id, provider: 'stripe', customer_id: 'ctm_t', subscription_id: 'sub_t', interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
-      const res = await checkout('month', { cookie: await loginAs(app, user.email, user.password) });
-      expect(res.statusCode).toBe(409);
-      expect(res.json().code).toBe('already_subscribed');
-    });
-
-    it('says what the next payment will be as the provider counts it, never the price list’s amount, and nothing for a plan that is ending', async () => {
-      on();
-      const user = await createTestUser('renews@spine.test');
-      const row = { user_id: user.id, provider: 'stripe' as const, customer_id: 'ctm_r', subscription_id: 'sub_r', interval: 'year' as const, plan: 'premium' as const, status: 'active', founding: true, current_period_end: new Date(Date.now() + 200 * 86400e3).toISOString(), cancel_scheduled: false, updated_at: '2026-01-01T00:00:00.000Z' };
-      await putSubscription(getAccountsStore(), row);
-      const headers = { cookie: await loginAs(app, user.email, user.password) };
-      // The subscription was bought at a price no longer on the list (2490, where the list says 2900 for the founding year).
-      const api = stripe(CATALOG, call => (call.url.endsWith('/v1/invoices/create_preview') ? { json: { amount_due: 2490, currency: 'eur' } } : undefined));
-      const previews = () => api.calls.filter(c => c.url.endsWith('/v1/invoices/create_preview'));
-      expect((await get('/api/billing', headers)).json().subscription).toMatchObject({ renews_at: row.current_period_end, renews_minor: 2490, currency: 'EUR' });
-      expect(previews()[0]!.form.get('subscription')).toBe('sub_r');
-      // Asked once for a subscription as it stands, and again when it changes.
-      await get('/api/billing', headers);
-      expect(previews()).toHaveLength(1);
-      await putSubscription(getAccountsStore(), { ...row, cancel_scheduled: true, updated_at: '2026-02-01T00:00:00.000Z' });
-      expect((await get('/api/billing', headers)).json().subscription).toMatchObject({ ends_at: row.current_period_end, renews_at: null, renews_minor: null, currency: null });
-      expect(previews()).toHaveLength(1);
-    });
-
-    it('names no sum where the provider cannot say what the next payment is', async () => {
-      on();
-      const user = await createTestUser('renews-unknown@spine.test');
-      await putSubscription(getAccountsStore(), { user_id: user.id, provider: 'stripe', customer_id: 'ctm_u', subscription_id: 'sub_u', interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86400e3).toISOString(), cancel_scheduled: false, updated_at: '2026-01-01T00:00:00.000Z' });
-      stripe(CATALOG, call => (call.url.endsWith('/v1/invoices/create_preview') ? { status: 500, json: { error: { code: 'api_error' } } } : undefined));
-      const body = (await get('/api/billing', { cookie: await loginAs(app, user.email, user.password) })).json();
-      expect(body.subscription).toMatchObject({ renews_minor: null, currency: null });
-      expect(body.subscription.renews_at).toBeTruthy();
-    });
-
-    it('names no renewal day between a purchase and the provider’s word of the subscription: the end written for the meantime is not one, and the day said afterwards is the provider’s', async () => {
-      on();
-      const user = await createTestUser('just-paid@spine.test', { createdAt: LONG_AGO });
-      const headers = { cookie: await loginAs(app, user.email, user.password) };
-      stripe(CATALOG, call => (call.url.endsWith('/v1/invoices/create_preview') ? { json: { amount_due: 499, currency: 'eur' } } : undefined));
-      await hook(eventBody('transaction.completed', { id: 'txn_paid', subscription_id: 'sub_paid', customer_id: 'ctm_paid', custom_data: { user_id: user.id }, items: [{ price: { id: 'pri_month' } }] }));
-      const before = (await get('/api/billing', headers)).json();
-      // The plan is the account's at once; the row's end is three days ahead, which is no day a payment is due.
-      expect(before.plan).toBe('premium');
-      expect((await getAccountsStore().billing.get(user.id))?.current_period_end).toBeTruthy();
-      expect(before.subscription).toMatchObject({ status: 'active', renews_at: null, ends_at: null });
-      const ends = new Date(Date.now() + 30 * 86400e3).toISOString().slice(0, 19) + '.000Z';
-      await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_paid', customer_id: 'ctm_paid', items: [{ price: { id: 'pri_month' } }], billing_cycle: { interval: 'month' }, current_billing_period: { ends_at: ends } })));
-      expect((await get('/api/billing', headers)).json().subscription).toMatchObject({ renews_at: ends, ends_at: null });
-    });
-
-    describe('when the provider’s message does not come', () => {
-      afterEach(() => resetConfirmations());
-      /** The subscription as Stripe's API answers for it. */
-      const held = (user: string, id: string, end: string, status = 'active') => ({ id, object: 'subscription', status, customer: 'ctm_w', metadata: { user_id: user }, cancel_at_period_end: false, items: { data: [{ price: { id: 'pri_month', recurring: { interval: 'month' } }, current_period_end: unix(end) }] } });
-      /** A row a purchase left `ago` milliseconds since, which no subscription message has replaced. */
-      const waiting = async (email: string, id: string, ago: number) => {
-        const user = await createTestUser(email, { createdAt: LONG_AGO });
-        await putSubscription(getAccountsStore(), { user_id: user.id, provider: 'stripe', customer_id: 'ctm_w', subscription_id: id, interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() - ago + 3 * 86400e3).toISOString(), cancel_scheduled: false, updated_at: '1970-01-01T00:00:00.000Z' });
-        return user;
-      };
-      const asks = (api: ReturnType<typeof stripe>, id: string) => api.calls.filter(c => c.method === 'GET' && c.url.includes(`/v1/subscriptions/${id}`)).length;
-      const ctx = () => billingContext();
-      const config = () => { const settings = ctx().settings; if (!settings.enabled) throw new Error('billing is off'); return settings; };
-
-      it('asks the provider for the subscription when the plan is looked at half a minute after paying, and names the provider’s day', async () => {
-        on();
-        const ends = new Date(Date.now() + 31 * 86400e3).toISOString().slice(0, 19) + '.000Z';
-        let user = await waiting('waits-fresh@spine.test', 'sub_fresh', 5_000);
-        const api = stripe(CATALOG, call => (call.url.includes('/v1/subscriptions/') ? { json: held(user.id, call.url.includes('sub_fresh') ? 'sub_fresh' : 'sub_late', ends) } : undefined));
-        // A few seconds on, the message is on its way: nothing is asked.
-        expect((await get('/api/billing', { cookie: await loginAs(app, user.email, user.password) })).json().subscription.renews_at).toBeNull();
-        expect(asks(api, 'sub_fresh')).toBe(0);
-        // A minute on, it is asked for, once however often the page looks, and the day is the provider's.
-        user = await waiting('waits-late@spine.test', 'sub_late', 60_000);
-        const headers = { cookie: await loginAs(app, user.email, user.password) };
-        expect((await get('/api/billing', headers)).json().subscription).toMatchObject({ renews_at: ends, ends_at: null, status: 'active' });
-        await get('/api/billing', headers);
-        expect(asks(api, 'sub_late')).toBe(1);
-        // A message older than what was read, sent again by the provider, changes nothing.
-        await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_late', customer_id: 'ctm_w', items: [{ price: { id: 'pri_month' } }], billing_cycle: { interval: 'month' }, current_billing_period: { ends_at: new Date(Date.now() + 3 * 86400e3).toISOString() } }), { occurred_at: new Date(Date.now() - 50_000).toISOString() }));
-        expect((await getAccountsStore().billing.get(user.id))?.current_period_end).toBe(ends);
-      });
-
-      it('asks every hour for a purchase still waiting and a renewal not told of, and tells the operator once of a purchase unconfirmed after a day', async () => {
-        on();
-        const store = getAccountsStore();
-        const ends = new Date(Date.now() + 29 * 86400e3).toISOString().slice(0, 19) + '.000Z';
-        const bought = await waiting('hourly-bought@spine.test', 'sub_hb', 10 * 60_000);
-        const renewed = await createTestUser('hourly-renewed@spine.test', { createdAt: LONG_AGO });
-        await putSubscription(store, { user_id: renewed.id, provider: 'stripe', customer_id: 'ctm_w', subscription_id: 'sub_hr', interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() - 2 * 3600e3).toISOString(), cancel_scheduled: false, updated_at: new Date(Date.now() - 30 * 86400e3).toISOString() });
-        const lost = await waiting('hourly-lost@spine.test', 'sub_hl', 25 * 3600e3);
-        // One that is in order is not asked about.
-        const fine = await createTestUser('hourly-fine@spine.test', { createdAt: LONG_AGO });
-        await putSubscription(store, { user_id: fine.id, provider: 'stripe', customer_id: 'ctm_w', subscription_id: 'sub_hf', interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: ends, cancel_scheduled: false, updated_at: new Date().toISOString() });
-        const api = stripe(CATALOG, call => {
-          const id = /\/v1\/subscriptions\/([a-z_]+)/.exec(call.url)?.[1];
-          if (id === 'sub_hl') return { status: 500, json: { error: { code: 'api_error' } } };
-          return id ? { json: held(id === 'sub_hb' ? bought.id : renewed.id, id, ends) } : undefined;
-        });
-        expect(await confirmWaiting(ctx(), config())).toBe(2);
-        expect((await store.billing.get(bought.id))?.current_period_end).toBe(ends);
-        expect((await store.billing.get(renewed.id))?.current_period_end).toBe(ends);
-        expect(asks(api, 'sub_hf')).toBe(0);
-        // The operator is told (`alertOperator`), and the mark says it was.
-        expect(await store.usage.aiUsed(lost.id, 'alerted:unconfirmed:sub_hl')).toBe(1);
-        // An hour later the lost one is asked again and not told of again.
-        resetConfirmations();
-        await confirmWaiting(ctx(), config(), Date.now() + 3600e3);
-        expect(asks(api, 'sub_hl')).toBe(2);
-        expect(await store.usage.aiUsed(lost.id, 'alerted:unconfirmed:sub_hl')).toBe(1);
-      });
-    });
-
-    it('opens the provider’s page for managing it, for an account that has paid', async () => {
-      on();
-      expect((await app.inject({ method: 'POST', url: '/api/billing/portal', headers: { cookie } })).statusCode).toBe(404);
-      const api = stripe();
-      const user = await createTestUser('manager@spine.test');
-      await putSubscription(getAccountsStore(), { user_id: user.id, provider: 'stripe', customer_id: 'ctm_m', subscription_id: 'sub_m', interval: 'year', plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
-      const res = await app.inject({ method: 'POST', url: '/api/billing/portal', headers: { cookie: await loginAs(app, user.email, user.password) } });
-      expect(res.json()).toEqual({ url: 'https://billing.stripe.com/p/session/test_1' });
-      expect(api.calls[0]!.url).toBe('https://api.stripe.com/v1/billing_portal/sessions');
-      expect(api.calls[0]!.form.get('customer')).toBe('ctm_m');
-    });
-
-    it('opens the page for one action: the subscription’s own cancellation form or card form, the overview otherwise', async () => {
-      on();
-      const user = await createTestUser('actions@spine.test');
-      await putSubscription(getAccountsStore(), { user_id: user.id, provider: 'stripe', customer_id: 'ctm_a', subscription_id: 'sub_a', interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86400e3).toISOString(), cancel_scheduled: false, updated_at: new Date().toISOString() });
-      const headers = { cookie: await loginAs(app, user.email, user.password) };
-      const api = stripe();
-      const ask = async (payload?: unknown) => (await app.inject({ method: 'POST', url: '/api/billing/portal', headers, payload: payload as never })).json();
-      expect(await ask({ action: 'cancel' })).toEqual({ url: 'https://billing.stripe.com/p/session/test_1' });
-      expect(api.calls[0]!.form.get('flow_data[type]')).toBe('subscription_cancel');
-      expect(api.calls[0]!.form.get('flow_data[subscription_cancel][subscription]')).toBe('sub_a');
-      await ask({ action: 'payment_method' });
-      expect(api.calls[1]!.form.get('flow_data[type]')).toBe('payment_method_update');
-      await ask({ action: 'overview' });
-      await ask();
-      expect(api.calls[2]!.form.has('flow_data[type]')).toBe(false);
-      expect(api.calls[3]!.form.has('flow_data[type]')).toBe(false);
-      // A link is made at each request and none is kept.
-      expect(api.mock).toHaveBeenCalledTimes(4);
-    });
-
-    it('refuses an action it does not know, before asking the provider anything', async () => {
-      on();
-      const user = await createTestUser('badaction@spine.test');
-      await putSubscription(getAccountsStore(), { user_id: user.id, provider: 'stripe', customer_id: 'ctm_b', subscription_id: 'sub_b', interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86400e3).toISOString(), cancel_scheduled: false, updated_at: new Date().toISOString() });
-      const api = stripe();
-      const res = await app.inject({ method: 'POST', url: '/api/billing/portal', headers: { cookie: await loginAs(app, user.email, user.password) }, payload: { action: 'refund_everything' } });
-      expect(res.statusCode).toBe(400);
-      expect(api.mock).not.toHaveBeenCalled();
+      const user = await account('invoiced');
+      const other = await account('not-invoiced');
+      service.checkouts.push({ id: 'i1', ref: user.id, price: 'price_premium_year', addon: null, email: user.email, language: null, top: false });
+      service.pay(user.id);
+      const listed = (await get('/api/billing/invoices', { cookie: user.cookie })).json();
+      expect(listed).toMatchObject({ total: 1, invoices: [{ ref: 'inv_i1', number: 'TST-0001', total_minor: 4900 }] });
+      expect((await get('/api/billing/invoices', { cookie: other.cookie })).json()).toMatchObject({ total: 0, invoices: [] });
+      expect((await post('/api/billing/invoices/pdf', { ref: 'inv_i1' }, other.cookie)).statusCode).toBe(404);
+      const { url } = (await post('/api/billing/invoices/pdf', { ref: 'inv_i1' }, user.cookie)).json();
+      const pdf = await get(url, { cookie: user.cookie });
+      expect([pdf.statusCode, pdf.headers['content-type'], pdf.body.slice(0, 5)]).toEqual([200, 'application/pdf', '%PDF-']);
+      expect((await get(url, { cookie: other.cookie })).statusCode).toBe(404);
+      expect((await get(url, {})).statusCode).toBe(401);
+      expect((await get(url.replace(/t=.*/, 't=0.bad'), { cookie: user.cookie })).statusCode).toBe(404);
+      service.first = () => 'down';
+      expect((await get('/api/billing/invoices', { cookie: user.cookie })).json().code).toBe('billing_unreachable');
     });
   });
 
@@ -710,7 +356,7 @@ describe('plans and payment', () => {
     const ceilingOf = async (id: string) => { const now = new Date(); const st = (await standingOf(getAccountsStore(), id, now))!; return (await euroCeiling(getAccountsStore(), st, id, fairUseOf(st.entitlements.plan), now)).account; };
     const paidAccount = async (email: string, plan: 'essential' | 'premium' | 'family' = 'premium') => {
       const user = await createTestUser(email, { createdAt: LONG_AGO });
-      await putSubscription(getAccountsStore(), { user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'year', plan, status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
+      await putSubscription(getAccountsStore(), { user_id: user.id, provider: 'operator', interval: 'year', plan, status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
       return user;
     };
 
@@ -981,7 +627,7 @@ describe('plans and payment', () => {
       const store = getAccountsStore();
       const month = new Date().toISOString().slice(0, 7);
       const paid = await createTestUser('gate-import@spine.test', { createdAt: LONG_AGO });
-      await putSubscription(store, { user_id: paid.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'year', plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
+      await putSubscription(store, { user_id: paid.id, provider: 'operator', interval: 'year', plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
       // The month's pages come first, and are not touched by the allowance.
       await gate().settle(paid.id, 'extraction', 10 * 1024, { pages: 3 });
       expect(await store.usage.aiUsed(paid.id, `${month}:pages`)).toBe(3);
@@ -1081,149 +727,38 @@ describe('plans and payment', () => {
     });
   });
 
-  describe('the Essential plan', () => {
-
-    it('is sold only when the catalog has both its prices on sale', async () => {
-      on();
-      expect(await priced()).toMatchObject({ essential: null });
-      await setSale({ ...PREMIUM_SALE, ...ESSENTIAL_SALE });
-      expect(await priced()).toMatchObject({ essential: { year: 'pri_essential_year', month: 'pri_essential_month' } });
-      await setSale();
-      expect(await priced()).toMatchObject({ essential: null });
-    });
-
-    it('is shown at the amounts Stripe gives, a yearly one and a monthly one', async () => {
-      on();
-      await setSale({ ...PREMIUM_SALE, ...ESSENTIAL_SALE });
-      stripe();
-      expect((await get('/api/pricing', {})).json()).toMatchObject({ essential: true, prices: { essential: { year: 24.9, month: 2.49 } } });
-    });
-
-    it('is refused a price that is not a yearly and a monthly one, or in another currency', async () => {
-      on();
-      await setSale({ ...PREMIUM_SALE, ...ESSENTIAL_SALE });
-      stripe({ ...CATALOG, pri_essential_month: { amount: '249', interval: 'year' } });
-      expect((await get('/api/pricing', {})).json().prices).toBeNull();
-      resetCatalog();
-      stripe({ ...CATALOG, pri_essential_month: { amount: '249', interval: 'month', currency: 'USD' } });
-      expect((await get('/api/pricing', {})).json().prices).toBeNull();
-    });
-
-    it('asks Stripe once for all the visitors who arrive while its answer is stale', async () => {
-      on();
-      const fetchMock = vi.fn(async (url: string) => {
-        await new Promise(r => setTimeout(r, 20));
-        const price = CATALOG[decodeURIComponent(String(url).split('/prices/')[1] ?? '')]!;
-        return reply({ active: true, unit_amount: Number(price.amount), currency: 'eur', recurring: price.interval ? { interval: price.interval } : null });
-      });
-      vi.stubGlobal('fetch', fetchMock);
-      const ctx = billingContext();
-      await Promise.all(Array.from({ length: 30 }, () => loadPrices(ctx)));
-      // The three prices of Premium and its founding place, once, not thirty times.
-      expect(fetchMock.mock.calls.length).toBe(3);
-    });
-
-    it('keeps the last prices it had while Stripe is out, and asks again after a while', async () => {
-      on();
-      stripe();
-      const first = await shown(1_000_000);
-      expect(first).toMatchObject({ premium: { year: 49 } });
-      vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
-      expect(await shown(1_000_000 + 11 * 60_000)).toEqual(first);
-      stripe({ ...CATALOG, pri_year: { amount: '5900', interval: 'year' } });
-      // Not asked again at once after a failure; asked after the pause.
-      expect(await shown(1_000_000 + 11 * 60_000 + 5_000)).toEqual(first);
-      expect(await shown(1_000_000 + 12 * 60_000)).toMatchObject({ premium: { year: 59 } });
-    });
-
-    it('opens a checkout at its own prices, with no founding price, and refuses it where it is not sold', async () => {
-      on();
-      const api = stripe();
-      const user = await buyer('essential-buyer@spine.test');
-      const who = await loginAs(app, user.email, user.password);
-      // From an address of its own: the checkout is limited to ten a minute for each, and the other tests of this file use up the test client's.
-      const ask = (interval: string) => app.inject({ method: 'POST', url: '/api/billing/checkout', headers: { cookie: who }, remoteAddress: '10.9.9.9', payload: { plan: 'essential', interval } });
-      expect((await ask('year')).statusCode).toBe(400);
-      await setSale({ ...PREMIUM_SALE, ...ESSENTIAL_SALE });
-      expect((await ask('month')).statusCode).toBe(200);
-      expect(api.checkouts().map(f => f.get('line_items[0][price]'))).toEqual(['pri_essential_month']);
-    });
-
-    it('is the plan a subscription to its prices gives', async () => {
-      on();
-      await setSale({ ...PREMIUM_SALE, ...ESSENTIAL_SALE });
-      const user = await createTestUser('essential-payer@spine.test', { createdAt: LONG_AGO });
-      const res = await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_ess', items: [{ price: { id: 'pri_essential_month' } }], billing_cycle: { interval: 'month' } })));
-      expect(res.statusCode).toBe(200);
-      expect(await getAccountsStore().billing.get(user.id)).toMatchObject({ plan: 'essential', interval: 'month', founding: false });
-      expect(await accountEntitlements(user.id)).toMatchObject({ plan: 'essential', chat: true, translation: false, vaultBytes: 2 * 1024 ** 3 });
-    });
-  });
-
   describe('what is bought once', () => {
-    // A completed checkout's line items are asked of Stripe.
-    beforeEach(() => { stripe(); });
+    beforeEach(() => { on(); });
     const gate = () => createRelayGate(() => getAccountsStore());
     const store = () => getAccountsStore();
-    const bought = (user: string, price: string, id: string) => hook(eventBody('transaction.completed', { id, status: 'completed', customer_id: 'ctm_x', custom_data: { user_id: user }, items: [{ price: { id: price } }] }));
-    const granted = async (email: string, plan: 'essential' | 'premium' | null) => {
-      const user = await createTestUser(email, { createdAt: LONG_AGO });
-      await store().billing.setCustomer(user.id, `cus_${user.id}`, LONG_AGO);
-      if (plan) await putSubscription(store(), { user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'year', plan, status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
-      return user;
-    };
+    const bought = (user: string, payment: string) => tell(app, service, service.event('payment.succeeded', { customer: user, payment, bought: { kind: 'addon', addon: 'page_topup', quantity: 1 } }));
 
-    it('is shown at the amounts Stripe gives, for the plans it is meant for, and only where it is sold', async () => {
-      on();
-      stripe();
-      const free = await granted('addon-view-free@spine.test', null);
-      const who = await loginAs(app, free.email, free.password);
-      expect((await get('/api/billing', { cookie: who })).json().addons).toMatchObject({ page_topup: { buyable: false } });
-      await setSale({ ...PREMIUM_SALE, ...TOPUP_SALE });
-      resetCatalog();
-      const view = (await get('/api/billing', { cookie: who })).json();
-      expect(view.addons).toMatchObject({ page_topup: { buyable: false, pages_left: 0 } });
-      expect(view.prices.addons).toEqual({ page_topup: 19.99 });
-      const premium = await granted('addon-view-premium@spine.test', 'premium');
-      const cookiePremium = await loginAs(app, premium.email, premium.password);
-      expect((await get('/api/billing', { cookie: cookiePremium })).json().addons).toMatchObject({ page_topup: { buyable: true } });
+    it('is shown and sold only for the plans that add by the month, and only where it is on sale', async () => {
+      const free = await account('addon-free');
+      const premium = await account('addon-premium', 'premium');
+      const buyable = async (who: string) => (await get('/api/billing', { cookie: who })).json().addons.page_topup.buyable;
+      expect([await buyable(free.cookie), await buyable(premium.cookie)]).toEqual([false, true]);
+      expect((await post('/api/billing/checkout', { addon: 'page_topup' }, free.cookie)).statusCode).toBe(409);
+      expect((await post('/api/billing/checkout', { addon: 'translation_pack' }, premium.cookie)).statusCode).toBe(400);
+      expect((await post('/api/billing/checkout', { addon: 'page_topup' }, premium.cookie)).statusCode).toBe(200);
+      expect(service.checkouts).toEqual([expect.objectContaining({ price: 'price_page_topup_once', addon: 'page_topup', top: false })]);
+      service.onSale.delete('page_topup');
+      forgetPrices();
+      forgetCustomer(premium.id);
+      expect(await buyable(premium.cookie)).toBe(false);
+      expect((await post('/api/billing/checkout', { addon: 'page_topup' }, premium.cookie)).statusCode).toBe(400);
     });
 
-    it('opens a checkout for the top-up only for the plans that add by the month, and only where it is sold', async () => {
-      on();
-      await setSale({ ...PREMIUM_SALE, ...TOPUP_SALE });
-      const api = stripe();
-      const free = await granted('addon-buy-free@spine.test', null);
-      const premium = await granted('addon-buy-premium@spine.test', 'premium');
-      const ask = async (u: { email: string; password: string }, addon: string, ip: string) => app.inject({ method: 'POST', url: '/api/billing/checkout', headers: { cookie: await loginAs(app, u.email, u.password) }, remoteAddress: ip, payload: { addon } });
-      expect((await ask(free, 'page_topup', '10.9.9.20')).statusCode).toBe(409);
-      expect((await ask(premium, 'page_topup', '10.9.9.21')).statusCode).toBe(200);
-      expect((await ask(premium, 'translation_pack', '10.9.9.21')).statusCode).toBe(400);
-      expect(api.checkouts().map(f => [f.get('line_items[0][price]'), f.get('metadata[addon]')])).toEqual([['pri_topup', 'page_topup']]);
-      await setSale();
-      expect((await ask(premium, 'page_topup', '10.9.9.22')).statusCode).toBe(400);
-    });
-
-    it('applies a purchase once even when Stripe tells of it twice at the same moment', async () => {
-      on();
-      await setSale({ ...PREMIUM_SALE, ...TOPUP_SALE });
-      const user = await granted('addon-race@spine.test', 'premium');
-      const answers = await Promise.all([bought(user.id, 'pri_topup', 'txn_race'), bought(user.id, 'pri_topup', 'txn_race'), bought(user.id, 'pri_topup', 'txn_race')]);
-      expect(answers.map(r => r.statusCode)).toEqual([200, 200, 200]);
-      expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
-    });
-
-    it('adds 100 pages once the month’s are used, and they last past the month', async () => {
-      on();
-      await setSale({ ...PREMIUM_SALE, ...TOPUP_SALE });
-      const user = await granted('addon-topup@spine.test', 'essential');
+    it('adds 100 pages once per payment, used once the month’s are, and they last past the month', async () => {
+      const user = await account('addon-topup', 'essential');
       const month = new Date().toISOString().slice(0, 7);
       await store().usage.aiAdd(user.id, `${month}:pages`, 15);
       // The yearly plan's one-off allowance is used first; this is about what is bought.
       await store().usage.aiAdd(user.id, 'once:import', PLANS.essential.allowance.import);
       expect(await gate().admit(user.id, 'extraction', { pages: 1 })).toMatchObject({ code: 'allowance_used' });
-      await bought(user.id, 'pri_topup', 'txn_topup_1');
-      await bought(user.id, 'pri_topup', 'txn_topup_1');
+      // The payment told of again, in an event of its own.
+      await bought(user.id, 'pay_1');
+      await bought(user.id, 'pay_1');
       expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
       expect(await gate().admit(user.id, 'extraction', { pages: 1 })).toBeNull();
       await gate().settle(user.id, 'extraction', 4096, { pages: 10 });
@@ -1231,111 +766,51 @@ describe('plans and payment', () => {
       expect(await store().usage.aiUsed(user.id, `${month}:pages`)).toBe(15);
       await gate().settle(user.id, 'extraction', 4096, { pages: TOPUP_PAGES - 10 });
       expect(await gate().admit(user.id, 'extraction', { pages: 1 })).toMatchObject({ code: 'allowance_used' });
-      // A new month has its own pages again, and what the top-up left is still there for after them.
-      await bought(user.id, 'pri_topup', 'txn_topup_2');
+      await bought(user.id, 'pay_2');
       expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
     });
 
     it('takes the pages back when it is paid back: the part refunded, once however often it is told, and never more than are left (S-135)', async () => {
-      on();
-      await setSale({ ...PREMIUM_SALE, ...TOPUP_SALE });
-      process.env.SPINE_DOMAIN = 'spine.example.org';
-      const user = await granted('addon-refund@spine.test', 'premium');
-      await bought(user.id, 'pri_topup', 'txn_back_1');
-      await bought(user.id, 'pri_topup', 'txn_back_2');
-      const refund = (session: string, minor: number) => {
-        stripe(CATALOG, c => (c.url.includes('/v1/checkout/sessions?payment_intent=') ? { json: { data: [{ id: session, client_reference_id: user.id }] } } : c.method === 'GET' ? { json: { data: [] } } : undefined));
-        return hook(JSON.stringify({ id: `evt_${Math.random()}`, type: 'charge.refunded', created: unix(new Date().toISOString()), data: { object: { id: 'ch_back', payment_intent: 'pi_back', amount: 1000, amount_refunded: minor, refunded: minor === 1000, currency: 'eur' } } }));
-      };
-      expect((await refund('txn_back_1', 400)).statusCode).toBe(200);
+      const user = await account('addon-refund', 'premium');
+      await bought(user.id, 'pay_a');
+      await bought(user.id, 'pay_b');
+      const refund = (payment: string, minor: number, id?: string) => tell(app, service, service.event('payment.refunded', { customer: user.id, payments: [payment], amount_minor: minor, paid_minor: 1000, currency: 'EUR' } as never, id ? { id } : {}));
+      expect((await refund('pay_a', 400, 'evt_part')).statusCode).toBe(200);
       expect(await topupLeft(store(), user.id)).toBe(160);
-      await Promise.all([refund('txn_back_1', 1000), refund('txn_back_1', 1000)]);
-      await refund('txn_back_1', 1000);
+      expect((await refund('pay_a', 400, 'evt_part')).json()).toEqual({ ok: true, repeated: true });
+      expect(await topupLeft(store(), user.id)).toBe(160);
+      // Each refund carries what was paid back that time: the rest, then more than there was.
+      await refund('pay_a', 600);
+      expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
+      await refund('pay_a', 600);
       expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
       // Used but for ten, and paid back whole all the same: the ten go, and the next one bought is whole.
       await store().usage.aiAdd(user.id, 'once:topup:used', 90);
-      await refund('txn_back_2', 1000);
+      await refund('pay_b', 1000);
       expect(await topupLeft(store(), user.id)).toBe(0);
-      stripe();
-      await bought(user.id, 'pri_topup', 'txn_back_3');
+      await bought(user.id, 'pay_c');
       expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
       // A payment that was no top-up takes nothing.
-      await refund('txn_a_plan', 1000);
+      await refund('pay_of_a_plan', 1000);
       expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
     });
 
-    it('is applied to the account the payment names, never to one that is gone or unnamed', async () => {
-      on();
-      await setSale({ ...PREMIUM_SALE, ...TOPUP_SALE });
-      expect((await bought('no-such-account', 'pri_topup', 'txn_nobody')).statusCode).toBe(200);
-      const body = eventBody('transaction.completed', { id: 'txn_unnamed', status: 'completed', items: [{ price: { id: 'pri_topup' } }] });
-      expect((await hook(body)).statusCode).toBe(200);
-    });
-  });
-
-  describe('the family plan', () => {
-
-    it('is sold only when the catalog has both its prices on sale', async () => {
-      on();
-      expect(await priced()).toMatchObject({ family: null });
-      await setSale({ ...PREMIUM_SALE, ...FAMILY_SALE });
-      expect(await priced()).toMatchObject({ family: { year: 'pri_family_year', month: 'pri_family_month' } });
-      await setSale();
-      expect(await priced()).toMatchObject({ family: null });
-    });
-
-    it('is offered on the pricing page and the account page only where it is sold', async () => {
-      on();
-      stripe();
-      expect((await get('/api/pricing', {})).json()).toMatchObject({ family: false });
-      expect((await get('/api/pricing', {})).json().prices.family).toBeUndefined();
-      await setSale({ ...PREMIUM_SALE, ...FAMILY_SALE });
-      resetCatalog();
-      expect((await get('/api/pricing', {})).json()).toMatchObject({ family: true, prices: { family: { year: 89, month: 8.99 } } });
-      expect((await get('/api/billing')).json()).toMatchObject({ family: true, people: { limit: 6 } });
-    });
-
-    it('opens a checkout at the family price, with no founding price, and refuses it where it is not sold', async () => {
-      on();
-      const api = stripe();
-      const user = await buyer('family-buyer@spine.test');
-      const who = await loginAs(app, user.email, user.password);
-      const ask = (plan: string, interval: string) => app.inject({ method: 'POST', url: '/api/billing/checkout', headers: { cookie: who }, payload: { plan, interval } });
-      const refused = await ask('family', 'year');
-      expect(refused.statusCode).toBe(400);
-      expect(refused.json().code).toBe('plan_not_offered');
-      await setSale({ ...PREMIUM_SALE, ...FAMILY_SALE });
-      expect((await ask('family', 'year')).statusCode).toBe(200);
-      expect((await ask('family', 'month')).statusCode).toBe(200);
-      expect(api.checkouts().map(f => f.get('line_items[0][price]'))).toEqual(['pri_family_year', 'pri_family_month']);
-    });
-
-    it('is the plan a subscription to its prices gives, with six people and others let in', async () => {
-      on();
-      await setSale({ ...PREMIUM_SALE, ...FAMILY_SALE });
-      const user = await createTestUser('family-payer@spine.test', { createdAt: LONG_AGO });
-      expect((await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_family', items: [{ price: { id: 'pri_family_year' } }] })))).statusCode).toBe(200);
-      expect(await getAccountsStore().billing.get(user.id)).toMatchObject({ plan: 'family', founding: false });
-      expect(await accountEntitlements(user.id)).toMatchObject({ plan: 'family', profiles: 6, delegation: true });
-      const who = await loginAs(app, user.email, user.password);
-      expect((await get('/api/billing', { cookie: who })).json()).toMatchObject({ plan: 'family', people: { limit: 6 }, features: { delegation: true } });
-      // A message that lists no price keeps the plan it had.
-      await hook(eventBody('subscription.updated', subscription(null, { id: 'sub_family', items: [], status: 'past_due' })));
-      expect(await getAccountsStore().billing.get(user.id)).toMatchObject({ plan: 'family', status: 'past_due' });
-    });
-
-    it('is granted by the operator for a time', async () => {
-      const { runCli } = await import('../cli.js');
-      const out: string[] = [];
-      const user = await createTestUser('family-guest@spine.test');
-      expect(await runCli(['grant-plan', 'family-guest@spine.test', '--plan=family', '--days=10'], { out: l => out.push(l), err: l => out.push(l), readPassword: async () => '' })).toBe(0);
-      expect(await getAccountsStore().billing.get(user.id)).toMatchObject({ provider: 'operator', plan: 'family' });
-      expect(await runCli(['grant-plan', 'family-guest@spine.test', '--plan=big'], { out: l => out.push(l), err: l => out.push(l), readPassword: async () => '' })).toBe(2);
+    it('takes the pages back whatever the ids look like: one that holds what reads as a month is no date, and forgets no count', async () => {
+      const user = await account('addon-refund-ids', 'premium');
+      expect(monthOfKey('addon:pay_7c1e-2460-42')).toBeNull();
+      expect(monthOfKey('addon-refund:evt_eaf7603f-2460-4268-8802-c17a74080c87:pay_a')).toBeNull();
+      expect(['2026-12:done:pages', 'pool:2026-12:cost:all', 'support:2026-12-31', 'w:job:2026-12-31'].map(monthOfKey)).toEqual(['2026-12', '2026-12', '2026-12', '2026-12']);
+      await bought(user.id, 'pay_7c1e-2460-42');
+      expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
+      await store().usage.aiAdd(user.id, '2026-12:done:pages', 7);
+      const refund = service.event('payment.refunded', { customer: user.id, payments: ['pay_7c1e-2460-42'], amount_minor: 1000, paid_minor: 1000, currency: 'EUR' } as never, { id: 'evt_eaf7603f-2460-4268-8802-c17a74080c87' });
+      expect((await tell(app, service, refund)).statusCode).toBe(200);
+      expect(await topupLeft(store(), user.id)).toBe(0);
+      expect(await store().usage.aiUsed(user.id, '2026-12:done:pages')).toBe(7);
     });
   });
 
   it('counts a trial of three months', () => {
     expect(TRIAL_MONTHS).toBe(3);
-    expect(TEST_PASSWORD).toBeTruthy();
   });
 });

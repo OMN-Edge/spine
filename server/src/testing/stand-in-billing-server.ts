@@ -1,0 +1,71 @@
+import http from 'node:http';
+import type { BillingEvent } from '@omn-edge/onorat-client';
+import { StandInBilling, type Call } from './stand-in-billing.js';
+
+/**
+ * The stand-in billing service over HTTP, for the browser checks (`web/browser-check/billing.mjs` starts it with tsx; it is in no build). It answers the app's calls, shows a page to pay
+ * on and one for the card, and posts its signed events to Spine (`SPINE_ORIGIN`). A payment is confirmed `CONFIRM_MS` after the buyer has gone back, as a real one is, so the page after
+ * paying is seen waiting. No provider is called and nothing is paid. `POST /stand-in` is the check's own hand on it: a plan held, a renewal that failed, a withdrawal paid back.
+ */
+const spine = process.env.SPINE_ORIGIN!;
+const eventsTo = process.env.SPINE_EVENTS_TO ?? spine;
+const confirmMs = Number(process.env.CONFIRM_MS ?? 2500);
+const port = Number(process.env.PORT);
+const service = new StandInBilling(`http://localhost:${port}`);
+service.seller = { name: 'Exemplu Software SRL', cif: '12345678', registerNo: 'J40/1234/2020', street: 'Strada Exemplului 1', city: 'București', county: 'B', sector: '1', postalCode: '010101', email: 'billing@example.com' };
+
+/** Posted until Spine takes it, as the service does; given up after half a minute. */
+async function send(events: BillingEvent[]): Promise<void> {
+  for (const event of events) {
+    for (let tries = 0; tries < 60; tries++) {
+      const { body, headers } = service.posted(event);
+      const taken = await fetch(`${eventsTo}/api/billing/events`, { method: 'POST', headers, body }).then(r => r.ok, () => false);
+      if (taken) break;
+      await new Promise(done => setTimeout(done, 500));
+    }
+  }
+}
+const escaped = (text: string) => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+const page = (body: string) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Payment (stand-in)</title><body style="font:16px system-ui;margin:3rem auto;max-width:28rem">${body}`;
+
+http.createServer((req, res) => {
+  const url = new URL(req.url ?? '/', service.origin);
+  const html = (body: string, status = 200) => { res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' }); res.end(page(body)); };
+  const to = (location: string) => { res.writeHead(303, { location }); res.end(); };
+  const chunks: Buffer[] = [];
+  req.on('data', (c: Buffer) => chunks.push(c));
+  req.on('end', () => {
+    const raw = Buffer.concat(chunks).toString('utf8');
+    const paying = /^\/pay\/([0-9a-f]+)(\/done)?$/.exec(url.pathname);
+    if (paying) {
+      const open = service.checkouts.find(c => c.id === paying[1]);
+      if (!open) return html('<h1>No such page</h1>', 404);
+      const price = service.prices().prices.find(p => p.id === open.price)!;
+      if (req.method !== 'POST') {
+        return html(`<h1>Pay ${escaped(String(price.amount))} EUR</h1><p>${escaped(price.product)}, for ${escaped(open.email)}. Nothing is paid here: this page stands in for the billing service’s.</p>
+          <form method="post" action="/pay/${open.id}/done"><button>Pay</button></form><p><a href="${escaped(spine)}/checkout/done?onorat=back">Leave</a></p>`);
+      }
+      setTimeout(() => void send(service.pay(open.ref)), confirmMs);
+      return to(`${spine}/checkout/done?onorat=done&bought=${encodeURIComponent(price.product)}`);
+    }
+    if (url.pathname.startsWith('/card/')) return html(`<h1>Your card</h1><p><a href="${escaped(spine)}/checkout/done?onorat=done">Return to Spine</a></p>`);
+    if (url.pathname === '/stand-in' && req.method === 'POST') {
+      const order = JSON.parse(raw) as { do: 'hold' | 'fail' | 'refund' | 'invoices' | 'state'; ref: string; over?: Record<string, unknown>; count?: number };
+      const held = service.of(order.ref);
+      let events: BillingEvent[] = [];
+      if (order.do === 'hold') { service.hold(order.ref, order.over); events = [service.changed(order.ref, ['started'])]; }
+      if (order.do === 'fail' && held.subscription) { service.hold(order.ref, { ...held.subscription, status: 'past_due', current_period_end: new Date().toISOString(), updated_at: new Date().toISOString() }); events = [service.changed(order.ref, ['payment_failed'])]; }
+      if (order.do === 'refund') { held.withdrawal = false; events = [service.event('withdrawal.decided', { customer: order.ref, refunded_minor: 100, currency: 'EUR' })]; }
+      if (order.do === 'invoices') {
+        for (let n = 1; n <= (order.count ?? 1); n++) held.invoices.unshift({ ref: `inv_seed_${n}`, number: `TST-${String(n).padStart(4, '0')}`, at: new Date(Date.UTC(2026, 0, 1) + n * 86_400_000).toISOString(), credit_note: n % 13 === 0, what: 'Spine Premium', total_minor: n % 13 === 0 ? -499 : 499, currency: 'EUR', pdf: Buffer.from('%PDF-1.4\n% an invented invoice\n%%EOF\n') });
+      }
+      return void send(events).then(() => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ checkouts: service.checkouts, calls: service.calls.length, subscription: service.of(order.ref).subscription })); });
+    }
+    if (!url.pathname.startsWith('/v1/')) return html('<h1>Stand-in billing</h1>', url.pathname === '/' ? 200 : 404);
+    const call: Call = { method: req.method ?? 'GET', path: url.pathname, query: url.searchParams, body: raw ? JSON.parse(raw) as Record<string, unknown> : {} };
+    const answer = service.handle(call, req.headers.authorization?.replace(/^Bearer /, '') ?? null);
+    if (answer === 'down') return void req.socket.destroy();
+    res.writeHead(answer.status, { 'content-type': answer.bytes ? 'application/pdf' : 'application/json' });
+    res.end(answer.bytes ? Buffer.from(answer.bytes) : JSON.stringify(answer.json ?? {}));
+  });
+}).listen(port, () => console.log('ready'));

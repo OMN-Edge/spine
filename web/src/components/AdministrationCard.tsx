@@ -15,7 +15,7 @@ export default function AdministrationCard() {
   return (
     <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
       <h3 className="font-medium text-gray-900 mb-1">{t('Administration')}</h3>
-      <p className="text-sm text-gray-500 mb-3">{role === 'admin' ? t('The accounts waiting for approval, the subscriptions, the invoices, the products and the settings of this Spine.') : t('The pages of the jobs you hold at this Spine.')}</p>
+      <p className="text-sm text-gray-500 mb-3">{role === 'admin' ? t('The accounts waiting for approval, the subscriptions and the settings of this Spine.') : t('The pages of the jobs you hold at this Spine.')}</p>
       <Link to="/admin" className="text-sm text-brand-600 hover:underline">{t('Open the operator’s page')}</Link>
     </section>
   );

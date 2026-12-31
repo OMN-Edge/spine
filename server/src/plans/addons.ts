@@ -27,15 +27,18 @@ export const useTopup = async (store: AccountsStore, user: string, pages: number
   withinLimit(await store.usage.aiUsed(user, TOPUP_GRANTED), await store.usage.aiAdd(user, TOPUP_USED, pages), pages);
 
 /**
- * Takes back the pages of a purchase that was paid back (SECURITY.md S-135): the share of them that `refundedMinor` is of what was paid, less what was taken for it before, so a
- * refund told again takes nothing more and several never take more than it gave. Pages already used are not owed: no more is taken than is left.
+ * Takes back the pages of a purchase that was paid back (SECURITY.md S-135): the share of them that what was paid back so far is of what was paid, less what was taken for it before,
+ * so several refunds of parts never take more than the purchase gave. `refund` names the refund (the event that told of it): one told again takes nothing more. Pages already used are
+ * not owed: no more is taken than is left.
  */
-export async function takeBack(store: AccountsStore, user: string, transactionId: string, refundedMinor: number, paidMinor: number): Promise<number> {
+export async function takeBack(store: AccountsStore, user: string, transactionId: string, refund: string, refundedMinor: number, paidMinor: number): Promise<number> {
   return store.transaction(async tx => {
-    if (paidMinor <= 0 || (await tx.usage.aiUsed(user, `addon:${transactionId}`)) === 0) return 0;
-    // Adding nothing reads the count and holds its row, so two messages of one refund are one after the other.
+    if (paidMinor <= 0 || refundedMinor <= 0 || (await tx.usage.aiUsed(user, `addon:${transactionId}`)) === 0) return 0;
+    if ((await tx.usage.aiAdd(user, `addon-refund:${refund}:${transactionId}`, 1)) !== 1) return 0;
+    // Adding to the count holds its row, so two refunds of one purchase are one after the other.
+    const refunded = await tx.usage.aiAdd(user, `addon:${transactionId}:refunded`, refundedMinor);
     const before = await tx.usage.aiAdd(user, `addon:${transactionId}:back`, 0);
-    const due = Math.round(TOPUP_PAGES * Math.min(1, refundedMinor / paidMinor)) - before;
+    const due = Math.round(TOPUP_PAGES * Math.min(1, refunded / paidMinor)) - before;
     if (due <= 0) return 0;
     await tx.usage.aiAdd(user, `addon:${transactionId}:back`, due);
     const taken = Math.min(due, await topupLeft(tx, user));

@@ -118,9 +118,6 @@ const IN_PLACE: InPlace[] = [
   ['profile_invites', 'owner_blob', 'TEXT'],
   ['profile_invites', 'note', 'TEXT'],
   ...textColumns('delegations', ['delegate_hello', 'owner_blob', 'delegate_pin', 'owner_pin', 'note']),
-  // A storno of part of a payment says the part (a withdrawal's refund), and an invoice who made it: queues from before have neither.
-  ['invoice_queue', 'refund_minor', 'BIGINT'],
-  ['invoice_queue', 'issuer', 'TEXT'],
   // When an invited account bought (S-79): links from before have none.
   ['invitations', 'bought_at', 'TEXT'],
   // Where a value was before two tests were joined, so a join can be taken back ("Separate"): values from before have none.
@@ -160,8 +157,6 @@ const IN_PLACE: InPlace[] = [
   ['subscriptions', 'plan', "TEXT NOT NULL DEFAULT 'premium'"],
   // When a subscription was bought (the fourteen days to withdraw start there): rows from before have none.
   ['subscriptions', 'started_at', 'TEXT'],
-  // What a withdrawal is from (S-137): one asked for before is the account's own subscription.
-  ['withdrawal_requests', 'subscription_id', 'TEXT'],
   // Which key of the records a link's key was made under: not known of an earlier one, which no longer follows the records (SECURITY.md S-88).
   ['share_link_keys', 'made_under', 'TEXT'],
   // Where a read came from and which document it opened, for the owner's view of who read a link (FR-SHR-04). Earlier rows have neither.

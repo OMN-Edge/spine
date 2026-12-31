@@ -57,12 +57,12 @@ export default function ModelWaitNote({ waiting, className = '' }: { waiting: Mo
   );
 }
 
-/** The one thing that gives more pages: on a trial, a plan (its pages do not start again); on a monthly plan, a top-up where one is sold, else a bigger plan. */
+/** The one thing that gives more pages: on a trial, a plan (its pages do not start again); on a monthly plan, the plans page, which sells the top-up, where it is sold, else a bigger plan. */
 export function MorePages({ billing, className }: { billing: BillingView | null; className?: string }) {
   const { t } = useI18n();
   // Where no plan can be bought here (no prices from the provider), there is nothing to lead to.
   if (billing?.enabled && billing.ai?.period === 'trial') return billing.prices ? <Link to="/plans" className={className}>{t('See the plans')}</Link> : null;
-  if (billing?.enabled && billing.addons?.page_topup.buyable) return <Link to="/checkout?addon=page_topup" className={className}>{t('Add pages')}</Link>;
+  if (billing?.enabled && billing.addons?.page_topup.buyable) return <Link to="/plans" className={className}>{t('Add pages')}</Link>;
   return <button type="button" onClick={() => requestUpgrade({ need: 'reading' })} className={className}>{t('Add pages')}</button>;
 }
 

@@ -4,10 +4,10 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
  * Where a request that changes something may come from (SECURITY.md S-50). The session cookie is SameSite strict, but a sibling subdomain counts
  * as the same site, so a script on a sibling subdomain (one that is not the app's own) could make a request the cookie goes with. A browser says where a request came from (`Sec-Fetch-Site`, and `Origin`), and a state-changing
  * request to the API that did not come from the app's own origin is refused. A client that is not a browser sends neither header and is not a
- * way to use someone's cookie, so it is not asked. The payment provider's notification is its own, checked by its signature.
+ * way to use someone's cookie, so it is not asked. The billing service's events are its own, checked by their signature.
  */
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
-const NOT_BROWSER_CALLS = new Set(['/api/billing/webhook', '/api/mcp']);
+const NOT_BROWSER_CALLS = new Set(['/api/billing/events', '/api/mcp']);
 /**
  * A mail program's one-click unsubscribe (RFC 8058): it carries its own token, and all it can do is stop two mails. A clinic's software writing to
  * an inbox a patient connected (docs/integrations.md): it carries the inbox's token, sends no cookie, and may run in a page of another origin. A

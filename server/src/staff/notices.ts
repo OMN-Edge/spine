@@ -11,12 +11,11 @@ import { DEFAULT_HOURS, localParts, within, type Hours } from './hours.js';
 import { jobsOf, may, type Job } from './jobs.js';
 import { supportEvents } from './events.js';
 import { reasonOf } from '../failure.js';
-import { billing } from '../billing/client.js';
 
 /**
  * The people who hold a job are told what waits (DESIGN-10 section 5, D14, D15): at the start of their own day, one mail if anything of their jobs waits;
  * during their day, a mail for each new request (at most one in fifteen minutes), one an hour while something waits, or nothing more, as each chose; outside
- * their hours, nothing. The older mails (an account near a ceiling, the AI budget's steps, an invoice that stopped) go to `SPINE_ALERT_EMAIL` and the people
+ * their hours, nothing. The older mails (an account near a ceiling, the AI budget's steps, a withdrawal to pay back) go to `SPINE_ALERT_EMAIL` and the people
  * of their job by the same rule: outside a person's hours they wait, since the morning mail says what is still true then. Counts and times, never a name,
  * an address or a word of a request (SECURITY.md P8).
  */
@@ -53,11 +52,6 @@ async function waitsFor(store: AccountsStore, p: Person, admins: Set<string>): P
     if (apps > 0) lines.push(tmn(lang, apps, '{n} clinic app waits for review.', '{n} clinic apps wait for review.'));
     const practices = (await store.practices.waiting()).length;
     if (practices > 0) lines.push(tmn(lang, practices, '{n} practice waits for review.', '{n} practices wait for review.'));
-  }
-  if (may(jobs, 'billing')) {
-    const { withdrawals_open: withdrawals, invoices } = await billing().admin.counts();
-    if (withdrawals > 0) lines.push(tmn(lang, withdrawals, '{n} request to withdraw waits for a decision.', '{n} requests to withdraw wait for a decision.'));
-    if (invoices.failed + invoices.check > 0) lines.push(tmn(lang, invoices.failed + invoices.check, '{n} invoice stopped and waits.', '{n} invoices stopped and wait.'));
   }
   return lines;
 }
@@ -162,12 +156,12 @@ export async function alertJob(job: Job, subject: string, lines: string[], path:
 }
 
 /**
- * Tells billing's people (and `SPINE_ALERT_EMAIL`) of something about payments or invoices that only a person can mend, within their hours: references and the service's words,
- * never a buyer. What billing gives the operator's alerts (`billing/client.ts`), and the model prices' watch. Never throws: an alert that cannot be sent is a log line.
+ * Tells billing's people (and `SPINE_ALERT_EMAIL`) of something only a person can do, within their hours: a withdrawal to pay back on the billing service's dashboard, and what
+ * the model prices' watch found. References, never a buyer. Never throws: an alert that cannot be sent is a log line.
  */
 export async function alertBilling(subject: string, lines: string[]): Promise<void> {
   try {
-    await alertJob('billing', subject, lines, '/admin/billing/invoices');
+    await alertJob('billing', subject, lines, '/admin/billing');
   } catch (err) {
     logger.warn('an alert to the operator could not be sent', { reason: reasonOf(err) });
   }

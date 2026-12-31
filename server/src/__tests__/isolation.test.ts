@@ -166,8 +166,6 @@ describe('P1 — deny by default', () => {
     'GET /api/share/:link/documents/:id',
     'GET /api/share/:link/pages/:pageId/image',
     'GET /api/share/:link/meta',
-    // Public on purpose, and carrying no session: ANAF's redirect back from the certificate sign-in (the cookie is SameSite=strict) is trusted by the one-time state someone with the billing job asked for (billing-efactura.test.ts).
-    'GET /api/admin/efactura/callback',
     // Public on purpose: a doctor's practice profile, which is written to be read by anyone with its address, and answers only an open one (practices.test.ts, SECURITY.md M-60).
     'GET /api/dr/:slug',
     // A clinic's software writing to an inbox a patient connected: no session, the inbox's token is the proof, and without it every route is one 404 (inboxes.test.ts, docs/integrations.md).
@@ -215,10 +213,10 @@ describe('P1 — deny by default', () => {
     'POST /api/mail/unsubscribe',
     // A mail program's one-click unsubscribe (RFC 8058): the token in the path is the authority, and it stops two mails, nothing else.
     'POST /api/mail/unsubscribe/:token',
-    // Public on purpose (billing.test.ts, growth.test.ts): the prices and the founding places left, read before an account exists; the payment
-    // provider's signed messages, refused unless the signature is right; and asking to be told when Spine opens, an address and nothing else.
+    // Public on purpose (billing.test.ts, billing-events.test.ts, growth.test.ts): the prices and the founding places left, read before an account exists; the billing
+    // service's signed events, refused unless the signature is right; and asking to be told when Spine opens, an address and nothing else.
     'GET /api/pricing',
-    'POST /api/billing/webhook',
+    'POST /api/billing/events',
     'POST /api/waitlist',
   ]);
 

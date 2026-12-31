@@ -12,15 +12,6 @@ import { ChecklistPanel, type JobId } from '../components/AdminChecklist';
 import AdminSettings from '../components/AdminSettings';
 import AdminFairUse from '../components/AdminFairUse';
 import AdminAi from '../components/AdminAi';
-import AdminCodes from '../components/AdminCodes';
-import AdminInvoices from '../components/AdminInvoices';
-import AdminSeller from '../components/AdminSeller';
-import AdminInvoiceArchive from '../components/AdminInvoiceArchive';
-import AdminInvoiceExport from '../components/AdminInvoiceExport';
-import AdminVat from '../components/AdminVat';
-import AdminCatalog from '../components/AdminCatalog';
-import AdminEfactura from '../components/AdminEfactura';
-import AdminWithdrawals from '../components/AdminWithdrawals';
 import AdminSubscriptions from '../components/AdminSubscriptions';
 import Today, { useToday, useWaits } from '../components/operator/Today';
 import AccountsPage from '../components/operator/AccountPage';
@@ -39,15 +30,14 @@ import { Loading } from '../components/ui';
 interface Job { id: JobId; label: string; base: string; pages: Array<[string, string]>; holds: (j: StaffJobs) => boolean }
 const JOBS: Job[] = [
   { id: 'support', label: 'Support', base: '/admin/support', pages: [['requests', 'Requests'], ['accounts', 'Accounts'], ['practices', 'Practices'], ['clinic-apps', 'Clinic apps']], holds: j => j.support },
-  { id: 'billing', label: 'Billing', base: '/admin/billing', pages: [['subscriptions', 'Subscriptions'], ['withdrawals', 'Withdrawals'], ['invoices', 'Invoices'], ['products', 'Products and prices'], ['company', 'Company']], holds: j => j.billing !== 'off' },
-  { id: 'marketing', label: 'Marketing', base: '/admin/marketing', pages: [['numbers', 'Numbers'], ['targets', 'Targets'], ['codes', 'Codes'], ['mail', 'Mail to people']], holds: j => j.marketing !== 'off' },
+  { id: 'billing', label: 'Billing', base: '/admin/billing', pages: [['subscriptions', 'Subscriptions']], holds: j => j.billing !== 'off' },
+  { id: 'marketing', label: 'Marketing', base: '/admin/marketing', pages: [['numbers', 'Numbers'], ['targets', 'Targets'], ['mail', 'Mail to people']], holds: j => j.marketing !== 'off' },
   { id: 'service', label: 'Service', base: '/admin/service', pages: [['setup', 'Before you sell'], ['ai', 'AI'], ['limits', 'Limits'], ['people', 'People']], holds: j => j.admin },
 ];
 
 /** Where the addresses of the page before the jobs lead now. */
 const MOVED: Array<[string, string]> = [
-  ['subscriptions', '/admin/billing/subscriptions'], ['products', '/admin/billing/products'], ['codes', '/admin/marketing/codes'], ['invoices', '/admin/billing/invoices'],
-  ['accounts', '/admin/support/accounts'], ['ai', '/admin/service/ai'], ['settings', '/admin/service/ai'],
+  ['subscriptions', '/admin/billing/subscriptions'], ['accounts', '/admin/support/accounts'], ['ai', '/admin/service/ai'], ['settings', '/admin/service/ai'],
 ];
 
 export default function Admin() {
@@ -68,8 +58,8 @@ export default function Admin() {
   if (!authenticated) return <Navigate to="/login" replace state={{ from: wherePersonWas(location) }} />;
   const WORDS: Record<string, string> = {
     Support: t('Support'), Billing: t('Billing'), Marketing: t('Marketing'), Service: t('The service'), Requests: t('Requests'), Accounts: t('Accounts'), Subscriptions: t('Subscriptions'),
-    Withdrawals: t('Withdrawals'), Invoices: t('Invoices'), 'Products and prices': t('Products and prices'), Company: t('Company'), Numbers: t('Numbers'), Targets: t('Targets'),
-    Codes: t('Codes'), 'Mail to people': t('Mail to people'), 'Before you sell': t('Before you sell'), AI: t('AI'), Limits: t('Limits'), People: t('People'),
+    Numbers: t('Numbers'), Targets: t('Targets'),
+    'Mail to people': t('Mail to people'), 'Before you sell': t('Before you sell'), AI: t('AI'), Limits: t('Limits'), People: t('People'),
   };
   const say = (w: string) => WORDS[w] ?? w;
   const held = jobs ? JOBS.filter(j => j.holds(jobs)) : [];
@@ -145,16 +135,12 @@ export default function Admin() {
             {jobs.billing !== 'off' && <>
               <Route path="billing" element={<Navigate to="/admin/billing/subscriptions" replace />} />
               <Route path="billing/subscriptions" element={<Wide><AdminSubscriptions /></Wide>} />
-              <Route path="billing/withdrawals" element={<Wide><AdminWithdrawals /></Wide>} />
-              <Route path="billing/invoices" element={<Wide><AdminInvoices /><div className="mt-14"><AdminInvoiceArchive /></div><div className="mt-14"><AdminInvoiceExport /></div></Wide>} />
-              <Route path="billing/products" element={<Wide><AdminCatalog /></Wide>} />
-              <Route path="billing/company" element={<Wide><AdminSeller /><div className="mt-14"><AdminVat /></div><div className="mt-14"><AdminEfactura /></div></Wide>} />
+              <Route path="billing/*" element={<Navigate to="/admin/billing/subscriptions" replace />} />
             </>}
             {jobs.marketing !== 'off' && <>
               <Route path="marketing" element={<Navigate to="/admin/marketing/numbers" replace />} />
               <Route path="marketing/numbers" element={<Wide>{today?.numbers ? <AdminDashboardView data={today.numbers} /> : <Loading className="text-gray-500" />}</Wide>} />
               <Route path="marketing/targets" element={<Wide><AdminSettings onChanged={() => undefined} prefixes={['target.']} title={t('Targets')} /></Wide>} />
-              <Route path="marketing/codes" element={<Wide><AdminCodes /></Wide>} />
               <Route path="marketing/mail" element={<Wide><AdminSettings onChanged={() => undefined} prefixes={['mail.']} title={t('Mail to people')} /></Wide>} />
             </>}
             {jobs.admin && <>
@@ -175,12 +161,11 @@ export default function Admin() {
 
 const Wide = ({ children }: { children: ReactNode }) => <div className="mx-auto max-w-6xl">{children}</div>;
 
-/** An address of the page before the jobs: the same page under its job, with what the address carried (ANAF's answer comes back to the invoices). */
+/** An address of the page before the jobs: the same page under its job, with what the address carried. */
 function Moved({ to }: { to: string }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const target = to === '/admin/billing/invoices' && location.search.includes('efactura=') ? '/admin/billing/company' : to;
-  useEffect(() => { navigate(`${target}${location.search}`, { replace: true }); }, [navigate, target, location.search]);
+  useEffect(() => { navigate(`${to}${location.search}`, { replace: true }); }, [navigate, to, location.search]);
   return null;
 }
 

@@ -1,6 +1,8 @@
 import type { AccountsStore } from 'spine-core/store/types.js';
-import { FOUNDING_LIMIT, type PlanId } from 'spine-core/billing/plans.js';
-import { foundingHeld } from './billing/subscription.js';
+import type { PlanId } from 'spine-core/billing/plans.js';
+import { pricesNow } from './billing/client.js';
+import { billingOn } from './billing/settings.js';
+import { foundingTaken } from './plans/products.js';
 import { standingOf } from './plans/seat.js';
 import { ACCOUNT_FAMILIES, FAMILIES, costKey, type Family } from './plans/cost.js';
 import { monthKey } from './plans/totals.js';
@@ -21,7 +23,7 @@ export interface Dashboard {
   generated_at: string;
   windows: Record<'today' | 'days7' | 'days30', Record<string, number>>;
   sources: Record<string, number>;
-  accounts: { total: number; by_plan: Record<string, number>; founding: { held: number; limit: number } };
+  accounts: { total: number; by_plan: Record<string, number>; /** Null where billing sells no founding price, or does not answer. */ founding: { held: number; limit: number } | null };
   funnel: { signups: number; read: number; imported: number; asked: number; translated: number };
   cohorts: Array<{ week: string; signups: number; read: number; asked: number; translated: number }>;
   costs: { month: string; euros: number; budget_euros: number | null; above_alert: number; by_plan: Record<string, number>; per_signup_trial: number | null; by_kind: KindCost[] };
@@ -113,7 +115,9 @@ export async function dashboardOf(store: AccountsStore, now: Date = new Date()):
       weeks.set(w, row);
     }
   }
-  const held = await foundingHeld(store);
+  // The founding places are counted by billing; where it does not answer they are not known, and the rest of the page is.
+  const places = billingOn() ? await pricesNow().then(foundingTaken, () => null) : null;
+  const held = places?.held ?? 0;
   const pct = (n: number) => (funnel.signups > 0 ? Math.round((n / funnel.signups) * 100) : null);
   const budget = settings['ai.budget'] ?? null;
   const monthTotal = await monthlyCost(store, month);
@@ -125,7 +129,7 @@ export async function dashboardOf(store: AccountsStore, now: Date = new Date()):
     { key: 'Sign-ups in the last 30 days', value: days30.signup ?? 0, target: T.accounts, unit: 'count', state: stateOf(days30.signup ?? 0, T.accounts, true, elapsedDays, true), note: 'a target you set on this page' },
     { key: 'Imported (5 or more pages read), share of sign-ups', value: pct(funnel.imported), target: T.imported, unit: 'percent', state: stateOf(pct(funnel.imported), T.imported, true, elapsedDays), note: 'stands for 5+ documents kept, which only the app can count' },
     { key: 'Asked a question, share of sign-ups', value: pct(funnel.asked), target: T.asked, unit: 'percent', state: stateOf(pct(funnel.asked), T.asked, true, elapsedDays), note: 'a target you set on this page' },
-    { key: 'Founding member places taken', value: held, target: T.founding, unit: 'count', state: stateOf(held, T.founding, true, elapsedDays), note: 'of 500' },
+    { key: 'Founding member places taken', value: held, target: T.founding, unit: 'count', state: stateOf(held, T.founding, true, elapsedDays), note: places ? `of ${places.limit}` : 'not known now' },
     { key: 'Accounts above the AI alert this month', value: above, target: 0, unit: 'count', state: above === 0 ? 'ok' : 'red', note: `an account's estimated AI cost of ${aiEurosPerMonth} EUR or more: look at each` },
     ...(budget !== null ? [{ key: 'Share of the monthly AI budget used', value: Math.round((monthTotal / budget) * 100), target: 80, unit: 'percent' as const, state: (monthTotal / budget >= 1 ? 'red' : monthTotal / budget >= 0.8 ? 'amber' : 'ok') as State, note: 'the monthly AI budget you set on this page' }] : []),
   ];
@@ -134,7 +138,7 @@ export async function dashboardOf(store: AccountsStore, now: Date = new Date()):
     generated_at: now.toISOString(),
     windows: { today, days7, days30 },
     sources,
-    accounts: { total: funnel.signups, by_plan: byPlan, founding: { held, limit: FOUNDING_LIMIT } },
+    accounts: { total: funnel.signups, by_plan: byPlan, founding: places },
     funnel,
     cohorts: [...weeks.values()].sort((a, b) => (a.week < b.week ? -1 : 1)),
     costs: { month, euros, budget_euros: budget, above_alert: above, by_plan: euroByPlan, per_signup_trial: trialSignups > 0 ? trialEuros / trialSignups : null,

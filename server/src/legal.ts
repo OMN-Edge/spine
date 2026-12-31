@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Company } from 'billing-client/index.js';
+import type { Company } from './billing/client.js';
 import { HEALTH_CONSENT_VERSION, TERMS_VERSION } from 'spine-core/consent.js';
 
 export { HEALTH_CONSENT_VERSION, TERMS_VERSION, consentCurrent, consentNeeded, type ConsentNeed } from 'spine-core/consent.js';
@@ -26,7 +26,7 @@ export interface OperatorInfo {
 }
 
 /**
- * The company as the seller saved on the admin page names it (billing's, `billing().seller()`): where plans are sold, the one company on the footer, the terms and the invoices.
+ * The company as the seller saved at the billing service names it (`sellerNow()`): where plans are sold, the one company on the footer, the terms and the invoices.
  * The contact is the settings' (`SPINE_OPERATOR_CONTACT`). Null where there is no seller, and an instance with billing off has none, so it shows nothing of who runs it.
  */
 export function operatorInfo(seller: Company | null | undefined, env: NodeJS.ProcessEnv = process.env): OperatorInfo | null {

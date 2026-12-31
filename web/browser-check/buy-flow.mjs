@@ -1,97 +1,83 @@
-// The buy flow in a browser against Stripe's sandbox: `npm run check:buy-flow` in web/ (needs `npm run build`, Google Chrome, and a Stripe test key in .env, `sk_test_` or `rk_test_`).
-// The catalog of a new database is pointed at the sandbox's own prices (SANDBOX_PRICES, as `stripe prices list` shows them), an administrator makes a real code on the Codes page,
-// and a buyer goes from the plans to the checkout: the billing details asked for and kept as a customer at Stripe, the code applied (and a wrong one refused), and "Continue to
-// payment" opening Stripe's page, whose session is then read from Stripe to see that the discount is on it. Nothing is paid. Afterwards the code is turned off on the page and the
-// customer and the coupon made here are deleted from the sandbox. Screenshots, desktop and phone, to <outdir> (default .workspace/ux/<today>/buy), which git does not track.
-// No record here is a real person's.
+// The buy flow in a browser against the stand-in billing service: `npm run check:buy-flow` in web/ (needs `npm run build` and Google Chrome). A buyer goes from the pricing page to the
+// plans, to the page to pay on in the same tab and back without paying; pays, and the plan is theirs once the service's signed event came; reads the invoice; stops the plan and keeps it;
+// moves up; buys a top-up; withdraws, and is told when it is paid back. The app is served with the production content security policy, so a step it would block fails here. No provider
+// is called and nothing is paid. Screenshots, desktop and phone, to <outdir> (default .workspace/ux/<today>/buy), which git does not track. No record here is a real person's.
 import { spawn, execFileSync } from 'node:child_process';
+import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import puppeteer from 'puppeteer-core';
+import { startBilling } from './billing.mjs';
+import { answerWhenServerGone } from './proxy-error.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const out = path.resolve(process.argv[2] ?? path.join(root, '.workspace', 'ux', new Date().toISOString().slice(0, 10), 'buy'));
 fs.mkdirSync(out, { recursive: true });
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'spine-buy-check-'));
-const UNSAFE = new Set([3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697]);
+const UNSAFE = new Set([3659, 4045, 4190]);
 let port;
-do { port = 3300 + Math.floor(Math.random() * 500); } while (UNSAFE.has(port));
-const ADMIN = 'buyer@example.com';
+do { port = 3300 + Math.floor(Math.random() * 500); } while ([port, port + 1000].some(n => UNSAFE.has(n)));
+const front = port + 1000;
+const base = `http://localhost:${front}`;
+const BUYER = 'buyer@example.com';
 const MASTER = 'quartz-meadow-5Rk-lantern-ferry-27';
-const dotenv = Object.fromEntries(fs.readFileSync(path.join(root, '.env'), 'utf8').split('\n').map(l => l.match(/^([A-Z0-9_]+)=(.*)$/)).filter(Boolean).map(m => [m[1], m[2].replace(/^"(.*)"$/, '$1')]));
-const KEY = dotenv.STRIPE_SECRET_KEY ?? '';
-if (!/^(rk|sk)_test_/.test(KEY)) throw new Error('this check needs a Stripe test key in .env');
-// The sandbox's prices, by what they are for in Spine's catalog (product:period), and their amounts in cents.
-const SANDBOX_PRICES = {
-  'premium:year': ['price_1Uc8gEFMVsdHvrD5AjN1GbjV', 4900], 'premium:month': ['price_1Uc8gFFMVsdHvrD5bIDdTjJi', 499], 'founding:year': ['price_1Uc8gGFMVsdHvrD5qBOUHZtJ', 3900],
-  'essential:year': ['price_1Uc8gHFMVsdHvrD5nw1UUExc', 2490], 'essential:month': ['price_1Uc8gIFMVsdHvrD517DjA5lm', 249],
-  'family:year': ['price_1Uc8gIFMVsdHvrD5zfMT5vZm', 8900], 'family:month': ['price_1Uc8gJFMVsdHvrD5mS4mJLkV', 899], 'page_topup:once': ['price_1Uc8gNFMVsdHvrD5aCq547Tq', 1999],
-};
-const stripe = async (method, p, body) => {
-  const res = await fetch(`https://api.stripe.com${p}`, { method, headers: { authorization: `Bearer ${KEY}`, ...(body ? { 'content-type': 'application/x-www-form-urlencoded' } : {}) }, body: body ? new URLSearchParams(body).toString() : undefined });
-  return { status: res.status, json: await res.json() };
-};
 
+const billing = await startBilling({ origin: base, eventsTo: `http://127.0.0.1:${port}` });
 const env = {
-  PATH: process.env.PATH, HOME: process.env.HOME, DATA_DIR: data, SESSION_SECRET: 'buy-flow-check-secret-buy-flow-check-1234', PORT: String(port), SPINE_DOMAIN: `localhost:${port}`, SPINE_PARSER: 'text',
-  SPINE_BILLING: 'on', SPINE_PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: KEY, STRIPE_WEBHOOK_SECRET: ['whsec', 'buy', 'flow'].join('_'), SPINE_ADMIN_EMAILS: ADMIN,
+  PATH: process.env.PATH, HOME: process.env.HOME, DATA_DIR: data, SESSION_SECRET: 'buy-flow-check-secret-buy-flow-check-1234', PORT: String(port), SPINE_DOMAIN: `localhost:${front}`, SPINE_PARSER: 'text', ...billing.env,
 };
-const password = execFileSync('node', ['dist/cli.js', 'create-user', ADMIN], { cwd: path.join(root, 'server'), env, encoding: 'utf8' }).match(/password \(shown once\): (\S+)/)[1];
-// The catalog points at the sandbox's prices, as a catalog that has sent them would.
-execFileSync('node', ['--input-type=module', '-e', `
-  const { useAccountsStore } = await import('./dist/store.js');
-  const { getAccountsStore } = await import('spine-core/store/index.js');
-  const { SPINE_PRODUCTS } = await import('./dist/plans/products.js');
-  useAccountsStore();
-  const catalog = getAccountsStore().catalog;
-  const at = new Date().toISOString();
-  const sale = ${JSON.stringify(SANDBOX_PRICES)};
-  for (const t of SPINE_PRODUCTS) await catalog.saveProduct({ id: t.id, name: t.name, description: null, on_sale: 1 }, at);
-  for (const [key, [price, amount]] of Object.entries(sale)) {
-    const [product, period] = key.split(':');
-    const version = await catalog.addPrice({ product_id: product, period, currency: 'EUR', amount_minor: amount }, at);
-    await catalog.saveLink({ price_id: version.id, provider: 'stripe', provider_product_id: 'from-sandbox', provider_price_id: price, synced_at: at });
-  }
-`], { cwd: path.join(root, 'server'), env, encoding: 'utf8' });
+const password = execFileSync('node', ['dist/cli.js', 'create-user', BUYER], { cwd: path.join(root, 'server'), env, encoding: 'utf8' }).match(/password \(shown once\): (\S+)/)[1];
+const CSP = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', '');
+const proxy = http.createServer((req, res) => {
+  const up = http.request({ host: '127.0.0.1', port, path: req.url, method: req.method, headers: req.headers }, r => { res.writeHead(r.statusCode, { ...r.headers, 'content-security-policy': CSP }); r.pipe(res); });
+  answerWhenServerGone(up, res);
+  req.pipe(up);
+}).listen(front);
 const server = spawn('node', ['dist/index.js'], { cwd: path.join(root, 'server'), env, stdio: ['ignore', 'ignore', 'inherit'] });
-for (let w = 0; ; w += 250) { if (w > 30000) throw new Error('the server did not start'); try { await fetch(`http://localhost:${port}/`); break; } catch { await new Promise(r => setTimeout(r, 250)); } }
+for (let w = 0; ; w += 250) { if (w > 30000) throw new Error('the server did not start'); try { await fetch(`http://127.0.0.1:${port}/`); break; } catch { await new Promise(r => setTimeout(r, 250)); } }
 
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: (process.env.CHROME_FLAGS ?? '').split(/\s+/).filter(Boolean), defaultViewport: { width: 1280, height: 900 } });
 const p = await browser.newPage();
+const blocked = [];
+p.on('console', m => { if (/Content.Security.Policy/i.test(m.text())) blocked.push(m.text().slice(0, 200)); });
 await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: process.env.THEME ?? 'light' }]);
 const wait = ms => new Promise(r => setTimeout(r, ms));
-const text = () => p.evaluate(() => document.body.innerText);
+// A page that is being left has no text yet: the next look finds it.
+const text = () => p.evaluate(() => document.body?.innerText ?? '').catch(() => '');
 const waitFor = async (s, ms = 20000) => { for (let t = 0; t < ms; t += 250) { if ((await text()).includes(s)) return true; await wait(250); } return false; };
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
-const shot = async name => { await p.screenshot({ path: path.join(out, `${name}.png`), fullPage: true }); };
+const shot = async (name, fullPage = true) => { await p.screenshot({ path: path.join(out, `${name}.png`), fullPage }); };
 const phone = async name => { await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 }); await wait(400); const over = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth); if (over > 0) console.log(`     ${name}: ${over}px too wide, past the edge:`, JSON.stringify(await p.evaluate(() => [...document.querySelectorAll('body *')].map(e => [e, e.getBoundingClientRect()]).filter(([, r]) => r.right > window.innerWidth + 1 && r.width > 0).map(([e, r]) => `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 60)} ${Math.round(r.left)}-${Math.round(r.right)}`).slice(0, 8)))); await shot(name); await p.setViewport({ width: 1280, height: 900 }); return over; };
 const clickText = async (label, within = 'button, a') => {
   const el = (await p.evaluateHandle((label, within) => [...document.querySelectorAll(within)].find(b => b.textContent.trim() === label && !b.disabled), label, within)).asElement();
   if (!el) throw new Error(`nothing enabled says "${label}"`);
   await el.click();
 };
-const typeInto = async (sel, value) => { await p.waitForSelector(sel, { visible: true }); await p.focus(sel); await p.$eval(sel, el => { if ('select' in el) el.select(); }); await p.keyboard.press('Backspace'); await p.type(sel, value); };
-const CODE = `CHECK${Date.now().toString(36).toUpperCase().slice(-5)}`;
-const made = { customer: null, coupon: null };
-/** Goes to a page of the app by its address. A page loaded afresh opens with the records locked (the key is not kept across a load), so the password is typed again. */
-const go = async route => {
-  await p.goto(`http://localhost:${port}${route}`, { waitUntil: 'networkidle0' });
-  // The unlock screen, where the page has one: the page after paying is drawn locked on purpose (it shows only the plan and the invoice), and
-  // its "Open your records" is a link into the app, not a password to type.
-  if ((await text()).includes('Open your records') && (await p.$('input[type=password]'))) {
-    await p.type('input[type=password]', MASTER);
-    await clickText('Open');
-    for (let t = 0; t < 30000 && (await text()).includes('Open your records'); t += 250) await wait(250);
-    await wait(500);
-  }
+/** Types the password where the page asks for it: a page loaded afresh opens with the records locked, since the key is not kept across a load. */
+const unlock = async () => {
+  if (!(await text()).includes('Open your records') || !(await p.$('input[type=password]'))) return;
+  await p.type('input[type=password]', MASTER);
+  await clickText('Open');
+  for (let t = 0; t < 30000 && (await text()).includes('Open your records'); t += 250) await wait(250);
+  await wait(500);
 };
+const go = async route => { await p.goto(`${base}${route}`, { waitUntil: 'networkidle0' }); await unlock(); };
+/** Waits for the tab to be at an address that holds `part`. */
+const arrivesAt = async (part, ms = 20000) => { for (let t = 0; t < ms; t += 100) { if (p.url().includes(part)) return true; await wait(100); } return false; };
+const billingNow = () => p.evaluate(async () => (await fetch('/api/billing')).json());
 
 try {
+  // Signed out, the prices are the service's.
+  await p.goto(`${base}/pricing`, { waitUntil: 'networkidle0' });
+  check(await waitFor('€49') && (await text()).includes('Sold by Exemplu Software SRL'), 'the pricing page has the service’s prices and names the seller');
+  await shot('pricing-d');
+  check((await phone('pricing-m')) <= 0, 'the pricing page has no sideways scroll on a phone');
+
   // Sign in, agree, make the vault: the account's pages need the records open.
-  await p.goto(`http://localhost:${port}/login`, { waitUntil: 'networkidle0' });
-  await p.type('input[type=email]', ADMIN); await p.type('input[type=password]', password); await clickText('Sign in');
+  await p.goto(`${base}/login`, { waitUntil: 'networkidle0' });
+  await p.type('input[type=email]', BUYER); await p.type('input[type=password]', password); await clickText('Sign in');
   check(await waitFor('Before you start'), 'signed in');
   for (const c of await p.$$('input[type=checkbox]')) await c.click();
   await clickText('Agree and continue');
@@ -101,107 +87,110 @@ try {
   await (await p.$('input[type=checkbox]')).click(); await clickText('Continue');
   check(await waitFor('Timeline', 30000), 'the records are open');
 
-  // The administrator makes a code at Stripe from the Codes page.
-  await go('/admin/codes');
-  check(await waitFor('New code'), 'the Codes page opens');
-  await typeInto('#code-text', CODE);
-  await typeInto('#code-pct', '30');
-  await typeInto('#code-max', '5');
-  await clickText('Make the code');
-  const madeCode = await waitFor(`Made: ${CODE}.`, 30000);
-  check(madeCode, `a code is made at Stripe from the page (${madeCode ? CODE : (await text()).split('\n').find(l => /could not|denied|permission|provider/.test(l)) ?? 'no answer'})`);
-  check((await text()).includes(`${CODE}\n`) || (await text()).includes(CODE), 'and is listed with its limits');
-  await shot('codes-d');
-  check((await phone('codes-m')) <= 0, 'the Codes page has no sideways scroll on a phone');
-
-  // The plans: Premium, yearly.
+  // The plans, and to the payment page and back without paying.
+  await go('/plans?interval=month');
+  check(await waitFor('Choose Premium') && (await text()).includes('€4.99'), 'the plans page opens on the period in its address');
   await go('/plans');
-  check(await waitFor('Choose Premium'), 'the plans page offers each plan');
-  check((await text()).includes('€39') || (await text()).includes('39,00'), 'with the founding price of the sandbox');
+  check(await waitFor('Choose Premium') && (await text()).includes('€39'), 'the plans page offers Premium at the founding price');
   await shot('plans-d');
   check((await phone('plans-m')) <= 0, 'the plans page has no sideways scroll on a phone');
+  const tabs = (await browser.pages()).length;
   await clickText('Choose Premium');
-  check(await waitFor('Check out'), 'a plan goes to the checkout');
+  check(await arrivesAt('/pay/') && (await browser.pages()).length === tabs, '“Choose” goes to the payment page in the same tab');
+  check((await text()).includes('Pay 39 EUR') && (await text()).includes(BUYER), 'which charges the founding price that was shown');
+  await clickText('Leave');
+  check(await waitFor('You left the payment page. Nothing was charged.'), 'left unpaid, the password box says nothing was charged');
+  await shot('left-d');
+  await unlock();
+  check(await waitFor('Choose Premium') && p.url().includes('/plans'), 'and the person is back at the plans');
+  check((await billingNow()).plan === 'trial', 'with no plan bought');
 
-  // Billing details: asked for, kept as a customer at Stripe, then shown.
-  check(await waitFor('Your invoice is made out to this name and address', 20000), 'the checkout asks for the billing details the invoice needs');
-  await shot('checkout-d-1-details');
-  const fill = (id, value) => p.evaluate((id, value) => {
-    const el = document.getElementById(id);
-    if (!el) return false;
-    const proto = el.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
-    el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
-    return true;
-  }, id, value);
-  const filled = [await fill('bd-name', 'Ana Exemplu'), await fill('bd-country', 'RO')];
-  await wait(300);
-  filled.push(await fill('bd-county', 'CJ'), await fill('bd-city', 'Cluj-Napoca'), await fill('bd-address', 'Strada Exemplului 4'));
-  check(filled.every(Boolean), `the form's fields are found (${filled.join(',')})`);
-  await clickText('Save and continue');
-  check(await waitFor('Strada Exemplului 4, Cluj-Napoca, Cluj', 30000), 'the details are kept and shown as the invoice writes them');
-  await shot('checkout-d-2-filled');
+  // The address alone gives nothing.
+  await p.goto(`${base}/checkout/done?onorat=done&bought=premium`, { waitUntil: 'networkidle0' });
+  check(await waitFor('Confirming your payment…') && (await billingNow()).plan === 'trial', 'the address a buyer returns to gives no plan by itself');
 
-  // A wrong code, then the one made.
-  await typeInto('#checkout-code', 'NOPE-NOT-A-CODE');
-  await clickText('Apply');
-  check(await waitFor('there is no such code', 20000), 'a wrong code is refused, and says why');
-  await typeInto('#checkout-code', CODE.toLowerCase());
-  await clickText('Apply');
-  check(await waitFor(`${CODE}: 30% off the first payment.`, 20000), 'the code made is applied, typed in small letters');
-  const sheet = await text();
-  check(/−€?11[.,]70/.test(sheet) && /27[.,]30/.test(sheet), `the sheet takes 30% off the founding 39,00: 11,70 off, 27,30 today (${sheet.split('\n').filter(l => /Today|off|€/.test(l)).slice(0, 6).join(' | ')})`);
-  await shot('checkout-d-3-code');
-  check((await phone('checkout-m')) <= 0, 'the checkout has no sideways scroll on a phone');
+  // Paid.
+  await go('/plans');
+  await waitFor('Choose Premium');
+  await clickText('Choose Premium');
+  await arrivesAt('/pay/');
+  await clickText('Pay');
+  check(await arrivesAt('/checkout/done') && await waitFor('Confirming your payment…', 5000), 'after paying, the page waits for the payment to be confirmed, before the password is asked');
+  await shot('done-d-1-waiting');
+  check(await waitFor('Premium is active.', 20000), 'and says the plan is active once it is');
+  check(await waitFor('Invoice TST-0001 is on your account page.', 20000) && (await text()).includes('You paid €39 today.'), 'with what was paid and the invoice');
+  await shot('done-d-2-active');
+  check((await phone('done-m')) <= 0, 'the page after paying has no sideways scroll on a phone');
 
-  // Continue to Stripe's page; the session Stripe made carries the discount.
-  await clickText('Continue to payment');
-  for (let t = 0; t < 30000 && !p.url().includes('checkout.stripe.com'); t += 250) await wait(250);
-  check(p.url().includes('checkout.stripe.com'), 'Continue to payment opens Stripe’s page');
-  const sessions = await stripe('GET', `/v1/checkout/sessions?limit=5&created[gte]=${Math.floor(Date.now() / 1000) - 300}`);
-  const session = (sessions.json.data ?? []).find(s => s.client_reference_id);
-  made.customer = session?.customer ?? null;
-  check(!!session && session.amount_total === 2730 && session.total_details?.amount_discount === 1170, `the session at Stripe charges 27,30 with 11,70 off (${session ? `${session.amount_total}, ${session.total_details?.amount_discount}` : 'no session'})`);
-  check(session?.success_url?.includes('/checkout/done?bought=plan') && session?.cancel_url?.includes('/plans'), 'and comes back to the page that waits for the payment, or to the plans');
-
-  // The page after paying, before Stripe has said anything: it waits.
-  await go('/checkout/done?bought=plan');
-  check(await waitFor('Confirming your payment…'), 'the page after paying waits for Stripe to confirm');
-  await shot('done-d-waiting');
-
-  // The account: the plan card is simpler.
+  // The account: the plan, the invoice's PDF, stopping and keeping.
   await go('/account');
-  check(await waitFor('Choose a plan', 20000) && !(await text()).includes('Premium for'), 'the account’s plan card leads to the plans and sells nothing itself');
-  await shot('account-d');
+  check(await waitFor('Your plan: Premium') && (await text()).includes('TST-0001'), 'the account has the plan and its invoice');
+  await shot('account-d-1');
+  check((await phone('account-m')) <= 0, 'the account page has no sideways scroll on a phone');
+  const pdf = await p.evaluate(async () => {
+    const { invoices } = await (await fetch('/api/billing/invoices')).json();
+    const link = await (await fetch('/api/billing/invoices/pdf', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ref: invoices[0].ref }) })).json();
+    const file = await fetch(link.url);
+    return { status: file.status, type: file.headers.get('content-type'), start: (await file.text()).slice(0, 5) };
+  });
+  check(pdf.status === 200 && pdf.start === '%PDF-', `the invoice opens as a PDF (${pdf.status}, ${pdf.type})`);
+  await clickText('Cancel plan');
+  check(await waitFor('Your subscription ends on'), 'cancelling is one press, and says until when the plan stays');
+  await shot('account-d-2-ending', false);
+  await clickText('Keep Premium');
+  check(await waitFor('Renews on'), 'and so is keeping it');
 
-  // The code is turned off on the page.
-  await go('/admin/codes');
-  await waitFor(CODE);
-  await clickText('Turn off');
-  let off = false;
-  for (let t = 0; t < 20000 && !off; t += 500) { await wait(500); off = await p.evaluate(code => [...document.querySelectorAll('tr')].some(r => r.textContent.includes(code) && r.textContent.includes('Off')), CODE); }
-  check(off, 'the code is turned off from the page, and shown as off');
-  const promo = (await stripe('GET', `/v1/promotion_codes?code=${CODE}&expand[]=data.promotion.coupon`)).json.data?.[0];
-  made.coupon = promo?.promotion?.coupon?.id ?? null;
-  check(promo?.active === false, 'and is off at Stripe');
+  // A higher plan, with its price before it.
+  await go('/plans');
+  await waitFor('Change to Family');
+  await clickText('Change to Family');
+  check(await waitFor('today', 20000), 'a higher plan says what it costs today first');
+  await wait(800);
+  await shot('upgrade-d');
+  await clickText('Change to Family', '[role=dialog] button, dialog button');
+  check(await waitFor('You now have Family'), 'and is the account’s at once');
+
+  // A top-up, once.
+  await go('/plans');
+  await waitFor('100 more pages');
+  await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim().startsWith('Add 100 pages for'))?.click());
+  check(await arrivesAt('/pay/'), 'a top-up goes to the payment page too');
+  await clickText('Pay');
+  check(await waitFor('100 pages added.', 25000), 'and its pages are added once it is paid');
+
+  // The renewal fails: the service's word reaches the card. The service knows the account by its id, as the checkouts name it.
+  const { checkouts } = await billing.order({ do: 'state', ref: 'none' });
+  const ref = checkouts[0].ref;
+  await billing.order({ do: 'fail', ref });
+  await go('/account');
+  check(await waitFor('Try the payment again'), 'a renewal that failed is said on the plan card');
+  await shot('account-d-3-failed', false);
+  await clickText('Try the payment again');
+  check(await waitFor('The payment went through.'), 'and is paid again from there');
+
+  // Withdrawing.
+  await go('/account');
+  await waitFor('Withdraw from this purchase');
+  await clickText('Withdraw from this purchase');
+  await waitFor('Withdraw and end my plan');
+  await shot('account-d-4-withdraw', false);
+  await clickText('Withdraw and end my plan');
+  check(await waitFor('You have withdrawn from this purchase.'), 'a purchase is withdrawn from in the app');
+  check((await billingNow()).plan !== 'family', 'and the plan has ended');
+  await shot('account-d-5-withdrawn', false);
+  await billing.order({ do: 'refund', ref });
+  await go('/plans');
+  check(await waitFor('Choose Premium'), 'once it is paid back, a plan can be chosen again');
+  check(blocked.length === 0, `nothing on the way was blocked by the content security policy${blocked.length ? `: ${blocked[0]}` : ''}`);
 } catch (err) {
   failed = true;
   console.log(`FAIL ${err instanceof Error ? err.message : String(err)}`);
   await shot('failure').catch(() => undefined);
 } finally {
-  // What this run made in the sandbox: the customer of the billing details and the code's coupon (its promotion code is off, and Stripe keeps it).
-  // A run stopped half way may have left the code on: it is found by its words, turned off, and its coupon deleted.
-  if (!made.coupon) {
-    for (const promo of (await stripe('GET', `/v1/promotion_codes?code=${CODE}&expand[]=data.promotion.coupon`)).json.data ?? []) {
-      if (promo.active) await stripe('POST', `/v1/promotion_codes/${promo.id}`, { active: 'false' });
-      made.coupon = promo.promotion?.coupon?.id ?? null;
-    }
-  }
-  if (!made.customer) made.customer = (await stripe('GET', `/v1/customers?email=${encodeURIComponent(ADMIN)}&limit=1`)).json.data?.[0]?.id ?? null;
-  if (made.customer) console.log(`     customer ${made.customer} deleted: ${(await stripe('DELETE', `/v1/customers/${made.customer}`)).status}`);
-  if (made.coupon) console.log(`     coupon ${made.coupon} deleted: ${(await stripe('DELETE', `/v1/coupons/${made.coupon}`)).status}`);
   await browser.close();
   server.kill();
+  proxy.close();
+  billing.close();
   fs.rmSync(data, { recursive: true, force: true });
 }
 console.log(`screenshots in ${out}`);

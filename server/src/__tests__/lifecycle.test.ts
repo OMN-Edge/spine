@@ -9,8 +9,9 @@ import { JOBS } from '../jobs.js';
 import { settingOf } from '../operator-settings.js';
 import { mailDay } from '../mail/when.js';
 import { PLANS } from 'spine-core/billing/plans.js';
+import { STAND_IN_ENV } from './helpers/billing.js';
 
-const BILLING = { SPINE_BILLING: 'on', STRIPE_SECRET_KEY: ['sk', 'test', 'x'].join('_'), STRIPE_WEBHOOK_SECRET: 'whsec_test' };
+const BILLING = { ...STAND_IN_ENV };
 const DAY = 24 * 3600e3;
 
 /** The mail about using Spine: a welcome, a reminder now and then, and two weeks before a trial ends what was done and the plan that fits. No medical content, ever. */

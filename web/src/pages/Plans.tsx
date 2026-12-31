@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { isUpgrade, PLANS, type PaidPlan } from 'spine-core/billing/plans';
 import { api, type BillingView } from '../api';
-import { planStanding, requestUpgrade, useBilling } from '../billing';
+import { planChanged, planStanding, requestUpgrade, useBilling } from '../billing';
+import { checkoutProblem, useCheckout } from '../checkout';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { Notice } from '../components/AuthCard';
@@ -12,8 +13,8 @@ import { action as actionButton } from '../components/buttons';
 
 /**
  * The plans, inside the app: every way to a plan comes here (Buy on the pricing page after signing in, Change plan on the account, Compare in the dialog at a limit). The period is
- * chosen once, at the top. Without a subscription, a plan goes on to the checkout (`Checkout.tsx`); with one, a higher plan is changed to at once, in the dialog that says what it
- * costs now (`UpgradeDialog`), and a smaller one is chosen when this one ends, since the provider's page does not move a plan down here. A plan that is ending (cancelled, or
+ * chosen once, at the top (the pricing page's choice comes in the address). Without a subscription, a plan goes on to the billing service's payment page (`checkout.ts`); with one, a higher plan is changed to at once, in the dialog that says what it
+ * costs now (`UpgradeDialog`), and a smaller one is chosen when this one ends: a plan is stopped here, and set to renew again here until it has ended. A plan that is ending (cancelled, or
  * granted until a day) is still the person's: the page says until when, offers the way to keep it, and sells nothing over it. The page's body is drawn once the plan is known,
  * so it opens on the period the person pays by.
  */
@@ -31,8 +32,13 @@ export default function Plans() {
 export function PlansBody({ billing, prices }: { billing: BillingView; prices: NonNullable<BillingView['prices']> }) {
   const { t, tn } = useI18n();
   const format = useFormat();
-  const [period, setPeriod] = useState<Period>(billing.subscription?.interval ?? 'year');
-  const [error, setError] = useState('');
+  const asked = useSearchParams()[0].get('interval');
+  const [period, setPeriod] = useState<Period>(billing.subscription?.interval ?? (asked === 'month' ? 'month' : 'year'));
+  const [failed, setFailed] = useState('');
+  const [setting, setSetting] = useState(false);
+  const checkout = useCheckout();
+  const error = failed || checkout.error;
+  const busy = setting || checkout.busy;
 
   const money = (n: number) => format.amount(n, prices.currency);
   const current = billing.plan;
@@ -43,7 +49,7 @@ export function PlansBody({ billing, prices }: { billing: BillingView; prices: N
   const member = billing.seat === 'member';
   const sold = (p: PaidPlan) => (p === 'essential' ? !!billing.essential && !!prices.essential : p === 'family' ? !!billing.family && !!prices.family : true);
   /** Premium by the year is at the founding price while places are left: the list's price is then shown struck beside it. */
-  const founding = (p: PaidPlan) => p === 'premium' && period === 'year' && !!billing.founding_left;
+  const founding = (p: PaidPlan) => p === 'premium' && period === 'year' && !!billing.founding;
   const usual = (p: PaidPlan): number | null => (founding(p) && prices.premium.year !== prices.founding.year ? prices.premium.year : null);
   const amount = (p: PaidPlan): number | null => {
     if (p === 'premium') return founding(p) ? prices.founding.year : prices.premium[period];
@@ -73,9 +79,14 @@ export function PlansBody({ billing, prices }: { billing: BillingView; prices: N
   // Whether anything is above what is paid for: a higher plan, or the same one by the year.
   const higher = subscribed && ORDER.filter(sold).some(p => (['year', 'month'] as const).some(every => isUpgrade(current as PaidPlan, sub!.interval!, p, every)));
 
-  /** The provider's page: on its cancel step (as the plan's card does), or as it opens, where a plan that is ending is renewed. */
-  const portal = (step?: 'cancel') => { setError(''); api.billing.portal(step).then(r => window.location.assign(r.url)).catch(() => setError(t('Could not open the payment page'))); };
-  /** What a plan's row offers: its checkout, a change now, or a word on why not. */
+  /** Stops the plan at the end of what is paid, or sets it to renew again. */
+  const renew = async (renews: boolean) => {
+    setFailed('');
+    setSetting(true);
+    try { await api.billing.renewal(renews); planChanged(); } catch (err) { setFailed(checkoutProblem(err, t('Something went wrong. Try again.'), t)); }
+    setSetting(false);
+  };
+  /** What a plan's row offers: its payment page, a change now, or a word on why not. */
   const action = (p: PaidPlan) => {
     const primary = p === 'premium';
     const cls = primary
@@ -87,8 +98,9 @@ export function PlansBody({ billing, prices }: { billing: BillingView; prices: N
       if (isUpgrade(current as PaidPlan, sub!.interval!, p, period)) return <button type="button" onClick={() => requestUpgrade({ plan: p, interval: period })} className={cls}>{t('Change to {plan}', { plan: NAME[p] })}</button>;
       return (
         <span className="max-w-[14rem] text-right text-xs text-gray-500">
-          {t('Choose it when your plan ends: cancel, and pick it then.')}{' '}
-          <button type="button" onClick={() => portal('cancel')} className="text-brand-600 hover:underline">{t('Cancel plan')}</button>
+          {billing.can_renew
+            ? <>{t('Choose it when your plan ends: cancel, and pick it then.')}{' '}<button type="button" disabled={busy} onClick={() => void renew(false)} className="text-brand-600 hover:underline">{t('Cancel plan')}</button></>
+            : t('Choose it when your plan ends.')}
         </span>
       );
     }
@@ -96,7 +108,7 @@ export function PlansBody({ billing, prices }: { billing: BillingView; prices: N
       if (p !== current) return <span className="max-w-[14rem] text-right text-xs text-gray-500">{t('Choose it when your plan ends.')}</span>;
       return !sub!.interval || sub!.interval === period ? <span className="rounded-full bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700">{sub!.ends_at ? t('Your plan until {date}', { date: format.date(sub!.ends_at) }) : t('Your plan')}</span> : null;
     }
-    return <Link to={`/checkout?plan=${p}&interval=${period}`} className={cls}>{t('Choose {plan}', { plan: NAME[p] })}</Link>;
+    return <button type="button" disabled={busy} onClick={() => void checkout.buy({ plan: p, interval: period, ...(founding(p) ? { founding: true } : {}) })} className={cls}>{t('Choose {plan}', { plan: NAME[p] })}</button>;
   };
 
   return (
@@ -108,8 +120,8 @@ export function PlansBody({ billing, prices }: { billing: BillingView; prices: N
             : current === 'trial' && billing.trial_ends_at ? tn(trialDaysLeft(billing.trial_ends_at), 'You are on the free trial, {n} day left. Choose a plan now or later: what you added stays yours either way.', 'You are on the free trial, {n} days left. Choose a plan now or later: what you added stays yours either way.')
             : subscribed && higher ? t('A higher plan is changed to at once; you pay today only for the rest of this period.')
             : subscribed ? t('You have the largest plan. A smaller one can be chosen when it ends.')
-            : ending && sub!.provider !== 'stripe' ? `${t('Granted to your account until {when}.', { when: sub!.ends_at ? format.date(sub!.ends_at) : '' })} ${t('You can choose a plan when it ends.')}`
-            : ending ? <>{t('{plan} is yours until {date} and then ends.', { plan: NAME[current as PaidPlan], date: sub!.ends_at ? format.date(sub!.ends_at) : '' })}{' '}<button type="button" onClick={() => portal()} className="font-medium text-brand-600 hover:underline">{t('Keep {plan}', { plan: NAME[current as PaidPlan] })}</button></>
+            : ending && sub!.provider === 'operator' ? `${t('Granted to your account until {when}.', { when: sub!.ends_at ? format.date(sub!.ends_at) : '' })} ${t('You can choose a plan when it ends.')}`
+            : ending ? <>{t('{plan} is yours until {date} and then ends.', { plan: NAME[current as PaidPlan], date: sub!.ends_at ? format.date(sub!.ends_at) : '' })}{billing.can_renew && <>{' '}<button type="button" disabled={busy} onClick={() => void renew(true)} className="font-medium text-brand-600 hover:underline">{t('Keep {plan}', { plan: NAME[current as PaidPlan] })}</button></>}</>
             : t('Choose a plan. What you added stays yours whatever you choose.')}
         </p>
       </div>
@@ -163,11 +175,12 @@ export function PlansBody({ billing, prices }: { billing: BillingView; prices: N
             <p className="text-sm text-gray-600">{t('Once, on a plan. They do not run out at the end of the month.')}</p>
           </div>
           {billing.addons?.page_topup.buyable
-            ? <Link to="/checkout?addon=page_topup" className={`${actionButton({ kind: 'outlined' })} inline-flex`}>{t('Add 100 pages for {price}', { price: money(prices.addons.page_topup) })}</Link>
+            ? <button type="button" disabled={busy} onClick={() => void checkout.buy({ addon: 'page_topup' })} className={`${actionButton({ kind: 'outlined' })} inline-flex`}>{t('Add 100 pages for {price}', { price: money(prices.addons.page_topup) })}</button>
             : <span className="text-sm text-gray-500"><span className="tabular-nums">{money(prices.addons.page_topup)}</span> · {t('on a plan only')}</span>}
         </div>
       )}
 
+      <p className="text-xs text-gray-500">{t('You pay on the page of our billing service, which asks for the details of the invoice, a discount code if you have one, and your card. The card never reaches Spine.')}</p>
       <p className="text-xs text-gray-500">{t('Renews until you cancel, and you can cancel at any time. In the first 14 days you can withdraw and get your money back, less the days that have passed.')} <Link to="/refunds" className="underline">{t('Refund policy')}</Link></p>
     </div>
   );

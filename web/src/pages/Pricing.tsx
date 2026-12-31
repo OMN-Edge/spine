@@ -8,12 +8,12 @@ import { useFormat } from '../format';
 import { Closing, PublicPage, usePublicOptions, type PublicOptions } from '../components/PublicPage';
 import { FamilySpines } from '../components/PublicDrawings';
 import { PLANS, TRIAL_TOTALS } from 'spine-core/billing/plans';
-import { FOUNDING_PLACES, foundingStage } from '../founding';
+import { foundingStage } from '../founding';
 
 /**
  * What the plans are and cost, read before an account exists (CR-PAY-01: the price, the renewal and how to cancel are shown before any
  * purchase), in the public pages' look (`PublicPage`: paper and ink, Literata headings, the teal accent, the honey highlight). The amounts are
- * the payment provider's, read by the server from the prices the checkout charges, so the page and the checkout cannot disagree about what is on offer;
+ * the billing service's, read by the server from the prices it charges, so the page and the checkout cannot disagree about what is on offer;
  * where the provider cannot say, the page shows none. The operator sells. What each plan includes is read from `core/src/billing/plans.ts` (`PLANS`), the one place a limit is written;
  * the words around each number are the page's.
  */
@@ -44,7 +44,7 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
   const cta = authenticated ? null : { to: '/register', label: t('Start with three months free') };
   // The trial is the one way in, and says so once, above the plans. A plan's own button says what it is: where it goes with the plan named, to be found on the account page.
   // Signed in, a plan goes to the checkout for the period chosen here; signed out, to making an account, which says the plan chosen.
-  const toPlan = (plan: 'free' | 'essential' | 'premium' | 'family', label: string) => ({ to: authenticated ? (plan === 'free' ? '/account' : `/checkout?plan=${plan}&interval=${period}`) : `/register?plan=${plan}`, label });
+  const toPlan = (plan: 'free' | 'essential' | 'premium' | 'family', label: string) => ({ to: authenticated ? (plan === 'free' ? '/account' : `/plans?interval=${period}`) : `/register?plan=${plan}`, label });
 
   return (
     <PublicPage options={options}>
@@ -63,7 +63,7 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
 
       {pricing?.enabled && prices && (
         <>
-          <p className="mx-auto max-w-6xl px-4 pt-6 text-sm text-ink/60 sm:px-6">{t('Prices include VAT where it applies.')}</p>
+          <p className="mx-auto max-w-6xl px-4 py-6 text-sm text-ink/60 sm:px-6">{t('Prices include VAT where it applies.')}</p>
           <Trial cta={cta} />
 
           <section className="mx-auto max-w-6xl px-4 pt-14 sm:px-6">
@@ -112,7 +112,7 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
                 featured name={t('Premium')} tagline={t('For a doctor in another country')}
                 {...amounts(prices.premium, period, money, t)} cta={toPlan('premium', t('Choose Premium'))}
                 bonus={period === 'year' ? t('Includes {n} extra pages, once, to read your medical archive', { n: PLANS.premium.allowance.import }) : null}
-                note={period === 'year' && pricing.founding_left ? t('Founding members pay {price} a year', { price: money(prices.founding.year) }) : null}
+                note={period === 'year' && pricing.founding ? t('Founding members pay {price} a year', { price: money(prices.founding.year) }) : null}
                 features={[
                   [true, t('Translation of your documents and of what a doctor opens')],
                   [true, t('AI reading within fair use: about {n} pages a month, and what you do not use is kept for up to three months', { n: PLANS.premium.allowance.pages })],
@@ -129,7 +129,7 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
           </section>
 
           {/* Under the plans, so the price it lowers has been seen first. */}
-          {pricing.founding_left ? <Founding price={money(prices.founding.year)} regular={money(prices.premium.year)} left={pricing.founding_left} /> : null}
+          {pricing.founding ? <Founding price={money(prices.founding.year)} regular={money(prices.premium.year)} places={pricing.founding.places} /> : null}
 
           {pricing.family && prices.family && (
             <section id="family" className="mx-auto max-w-6xl scroll-mt-6 px-4 pt-14 sm:px-6">
@@ -165,9 +165,9 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
           <section className="mx-auto max-w-6xl px-4 pt-16 sm:px-6">
             <h2 className="max-w-3xl font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-tight">{t('How paying works')}</h2>
             <dl className="mt-8 grid gap-x-12 gap-y-8 border-t border-ink/10 pt-8 md:grid-cols-2">
-              <Point title={t('Cancel whenever you like')}>{t('A subscription renews every month or every year until you cancel. You cancel from your account, on the payment provider’s page, and keep your plan until the end of what you paid for.')}</Point>
+              <Point title={t('Cancel whenever you like')}>{t('A subscription renews every month or every year until you cancel. You cancel from your account, and keep your plan until the end of what you paid for.')}</Point>
               <Point title={t('Your money back')}>{t('In the first 14 days you can withdraw and have your money back: we refund what you paid, minus the days you already used.')}</Point>
-              <Point title={pricing?.seller_name ? t('Sold by {seller}', { seller: pricing.seller_name }) : t('Sold by the operator of this Spine')}>{t('Card payments are handled by Stripe. Spine never sees your card, only which plan you have. A price includes any VAT that is due on it.')}</Point>
+              <Point title={pricing?.seller_name ? t('Sold by {seller}', { seller: pricing.seller_name }) : t('Sold by the operator of this Spine')}>{t('You pay on the page of a separate billing service. Your card never reaches Spine, which keeps only the plan you have. A price includes any VAT that is due on it.')}</Point>
               <Point title={t('Or run your own')}>{t('Spine is open-source software. Running your own copy is free, and has no plans.')}</Point>
             </dl>
           </section>
@@ -274,10 +274,11 @@ function Check({ ok, inverted = false, children }: { ok: boolean; inverted?: boo
 }
 
 /** The founding offer, while places are left: the price kept for as long as the subscription runs, and what is said of the places by how many are taken (`founding.ts`). */
-function Founding({ price, regular, left }: { price: string; regular: string; left: number }) {
+function Founding({ price, regular, places }: { price: string; regular: string; places: { left: number; total: number } | null }) {
   const { t } = useI18n();
-  const taken = FOUNDING_PLACES - left;
-  const stage = foundingStage(left);
+  const taken = places ? places.total - places.left : 0;
+  // Where the places are not limited there is nothing to count.
+  const stage = places ? foundingStage(places) : 'quiet';
   return (
     <section className="mx-auto max-w-6xl px-4 pt-14 sm:px-6">
       <div className={`grid gap-8 rounded-lg border border-accent/30 bg-accent/5 p-6 sm:p-10 ${stage === 'quiet' ? '' : 'md:grid-cols-[1.3fr_1fr]'} md:items-center`}>
@@ -286,14 +287,16 @@ function Founding({ price, regular, left }: { price: string; regular: string; le
           <h2 className="mt-3 font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-tight">
             {t('Premium for {price} a year, for as long as you stay.', { price })}
           </h2>
-          <p className="mt-4 max-w-xl leading-relaxed text-ink/75">{t('For the first 500 people only, instead of {regular}. The price stays yours for as long as your subscription runs, and you can take it during your free trial.', { regular })}</p>
+          <p className="mt-4 max-w-xl leading-relaxed text-ink/75">{places
+            ? t('For the first {total} people only, instead of {regular}. The price stays yours for as long as your subscription runs, and you can take it during your free trial.', { total: places.total, regular })
+            : t('Instead of {regular}. The price stays yours for as long as your subscription runs, and you can take it during your free trial.', { regular })}</p>
         </div>
-        {/* While few are taken the paragraph above says it is for the first 500, and nothing is said twice; once they are counted, the count stands beside it. */}
-        {stage !== 'quiet' && <div>
-          {stage === 'count' && <p className="flex items-baseline justify-between text-sm text-ink/70"><span>{t('{taken} of 500 taken', { taken })}</span><span className="font-medium text-ink">{t('{left} left', { left })}</span></p>}
-          {stage === 'scarce' && <p className="text-sm font-medium text-ink">{t('Only {left} founding places left', { left })}</p>}
+        {/* While few are taken the paragraph above says for how many it is, and nothing is said twice; once they are counted, the count stands beside it. */}
+        {places && stage !== 'quiet' && <div>
+          {stage === 'count' && <p className="flex items-baseline justify-between text-sm text-ink/70"><span>{t('{taken} of {total} taken', { taken, total: places.total })}</span><span className="font-medium text-ink">{t('{left} left', { left: places.left })}</span></p>}
+          {stage === 'scarce' && <p className="text-sm font-medium text-ink">{t('Only {left} founding places left', { left: places.left })}</p>}
           <span className="mt-2 block h-3 overflow-hidden rounded-full bg-ink/10" role="presentation">
-            <span className="block h-3 rounded-full bg-accent" style={{ width: `${Math.max(2, Math.round((taken / FOUNDING_PLACES) * 100))}%` }} />
+            <span className="block h-3 rounded-full bg-accent" style={{ width: `${Math.max(2, Math.round((taken / places.total) * 100))}%` }} />
           </span>
         </div>}
       </div>

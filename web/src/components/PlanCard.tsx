@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import type { BillingDetails } from 'spine-core/billing/billing-details';
-import { api, ApiError } from '../api';
+import { api } from '../api';
 import { openProviderPage, planChanged, useBilling } from '../billing';
+import { checkoutProblem, useCheckout } from '../checkout';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { Notice } from './AuthCard';
 import { action, buttonClass } from './buttons';
 import ArchiveProgress from './ArchiveProgress';
-import BillingDetailsForm from './BillingDetailsForm';
 import InvoiceList, { type InvoiceRow } from './InvoiceList';
 import { offerPlans, trialDaysLeft, wantsToBuy } from '../plan-offer';
 import { extraPages, importLeft } from '../reading-estimate';
@@ -21,17 +20,18 @@ export default function PlanCard() {
   const { t, tn } = useI18n();
   const format = useFormat();
   const billing = useBilling();
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  // The billing details, asked for before a purchase where the operator issues the invoices (and the purchase to go on with once they are kept), or to change them.
-  // The account's invoices (where the operator issues them), and the confirmation of a withdrawal from the purchase.
+  const [failed, setError] = useState('');
+  const [working, setBusy] = useState(false);
+  const checkout = useCheckout();
+  const error = failed || checkout.error;
+  const busy = working || checkout.busy;
+  // The account's invoices, and the confirmation of a withdrawal from the purchase.
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
   const [invoiceTotal, setInvoiceTotal] = useState(0);
   const [withdrawing, setWithdrawing] = useState(false);
   const [retried, setRetried] = useState<'paid' | 'declined' | null>(null);
-  const [asking, setAsking] = useState<{ start: (() => Promise<{ url: string }>) | null; initial: BillingDetails | null } | null>(null);
-  // The card, the cancelling and the invoices are on the provider's page, in a tab of its own (`openProviderPage`): what the plan says is read again when this tab is
-  // shown again or the other tab says it is back, since it is the provider's message to this server (not the person's return) that changes it.
+  // The card is changed on the provider's page, in a tab of its own (`openProviderPage`): what the plan says is read again when this tab is shown again or the
+  // other tab says it is back, since it is the billing service's message to this server (not the person's return) that changes it.
   useEffect(() => {
     const back = () => { if (document.visibilityState === 'visible') planChanged(); };
     const shown = (e: PageTransitionEvent) => { if (e.persisted) planChanged(); };
@@ -39,7 +39,7 @@ export default function PlanCard() {
     window.addEventListener('pageshow', shown);
     return () => { document.removeEventListener('visibilitychange', back); window.removeEventListener('pageshow', shown); };
   }, []);
-  const hasInvoices = !!billing?.billing_details;
+  const hasInvoices = !!billing?.enabled;
   useEffect(() => { if (hasInvoices) api.billing.invoices(1, RECENT_INVOICES).then(r => { setInvoices(r.invoices); setInvoiceTotal(r.total); }).catch(() => undefined); }, [hasInvoices]);
   if (!billing?.enabled || !billing.plan) return null;
 
@@ -52,20 +52,21 @@ export default function PlanCard() {
       await openProviderPage(start);
       setBusy(false);
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'billing_details_required') {
-        const initial = await api.billing.details().then(r => r.details).catch(() => null);
-        setAsking({ start, initial });
-        setBusy(false);
-        return;
-      }
-      setError(err instanceof Error ? err.message : t('Could not open the payment page'));
+      setError(checkoutProblem(err, t('Could not open the payment page'), t));
       setBusy(false);
     }
+  };
+  /** Stops the plan at the end of what is paid, or sets it to renew again: one press each way, until it has ended. */
+  const renew = async (renews: boolean) => {
+    setError('');
+    setBusy(true);
+    try { await api.billing.renewal(renews); planChanged(); } catch (err) { setError(checkoutProblem(err, t('Something went wrong. Try again.'), t)); }
+    setBusy(false);
   };
   const withdraw = async () => {
     setError('');
     setBusy(true);
-    try { await api.billing.withdraw(); setWithdrawing(false); planChanged(); } catch (err) { setError(err instanceof Error ? err.message : t('Could not send the withdrawal request')); }
+    try { await api.billing.withdraw(); setWithdrawing(false); planChanged(); } catch (err) { setError(checkoutProblem(err, t('Could not send the withdrawal request'), t)); }
     setBusy(false);
   };
   // A payment that failed, charged again now: the provider's own retries come days apart, and someone who just changed the card should not wait for them.
@@ -76,24 +77,19 @@ export default function PlanCard() {
       const outcome = await api.billing.retry();
       if (outcome.status === 'confirm') { window.location.href = outcome.url; return; }
       setRetried(outcome.status === 'declined' ? 'declined' : 'paid');
-      // The provider tells the server by its own message, a few seconds later.
+      // The billing service tells the server by its own message, a few seconds later.
       if (outcome.status !== 'declined') window.setTimeout(planChanged, 4000);
-    } catch (err) { setError(err instanceof Error ? err.message : t('Could not try the payment again')); }
+    } catch (err) { setError(checkoutProblem(err, t('Could not try the payment again'), t)); }
     setBusy(false);
   };
-  const changeDetails = async () => {
-    setError('');
-    setAsking({ start: null, initial: await api.billing.details().then(r => r.details).catch(() => null) });
-  };
-
   const { plan, subscription, ai, vault, shares, prices } = billing;
   const sub = subscription;
   const name = plan === 'family' ? t('Family') : plan === 'premium' ? t('Premium') : plan === 'essential' ? t('Essential') : plan === 'trial' ? t('Free trial') : t('Free');
-  // The amounts are Stripe's, in the currency of its prices; where it cannot say what they are, nothing is offered for sale.
+  // The amounts are the billing service's, in the currency of its prices; where it cannot say what they are, nothing is offered for sale.
   const money = (n: number) => format.amount(n, prices?.currency ?? 'EUR');
   const paid = plan === 'essential' || plan === 'premium' || plan === 'family';
-  // A plan that runs and renews can be cancelled; one that is ending, was granted, or is a seat in someone else's has nothing to cancel.
-  const cancellable = paid && !!sub && !sub.ends_at && billing.seat !== 'member';
+  // A plan that runs and renews can be cancelled; one that is ending, was granted, or is a seat in someone else's has nothing to cancel, and neither has any while the billing service does not answer.
+  const cancellable = !!billing.can_renew && !!sub && !sub.ends_at && billing.seat !== 'member';
   const failing = sub?.status === 'past_due' && sub.provider !== 'operator' && !sub.ends_at;
   // The trial's questions and translated pages are totals for the whole trial, shown from the first day. They are the trial's only: a plan that gives none of a thing (the free one) has no total of it to show or to use up.
   const inTrial = plan === 'trial';
@@ -117,13 +113,6 @@ export default function PlanCard() {
   const renewalUnknown = !!sub && sub.provider !== 'operator' && !sub.ends_at && !sub.renews_at;
   // A withdrawal asked for ends the plan: nothing renews, and there is nothing to change, cancel or add to. What it means is said where the renewal was.
   const withdrawn = !!billing.withdrawal?.requested;
-  if (asking) {
-    return (
-      <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
-        <BillingDetailsForm initial={asking.initial} onCancel={() => setAsking(null)} onSaved={() => { const next = asking.start; setAsking(null); if (next) void go(next); }} />
-      </section>
-    );
-  }
   return (
     <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
       {/* The trial is named once, with its days beside it. */}
@@ -157,9 +146,9 @@ export default function PlanCard() {
         <div className="mb-3">
           <p className="text-sm text-amber-700 mb-3">{t('Your paid plan is paused: its payment did not go through. Your records are all here; the free plan’s limits apply until the payment is made, and then your plan resumes as it was.')}</p>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-            <button disabled={busy} onClick={() => go(() => api.billing.portal('payment_method'))} className={buttonClass}>{t('Update payment method')}</button>
+            <button disabled={busy} onClick={() => go(() => api.billing.portal())} className={buttonClass}>{t('Update payment method')}</button>
             <button disabled={busy} onClick={() => void retry()} className={action({ kind: 'outlined' })}>{t('Try the payment again')}</button>
-            <button disabled={busy} onClick={() => go(() => api.billing.portal('cancel'))} className="text-brand-600 hover:underline">{t('Cancel plan')}</button>
+            {billing.can_renew && <button disabled={busy} onClick={() => void renew(false)} className="text-brand-600 hover:underline">{t('Cancel plan')}</button>}
           </div>
         </div>
       )}
@@ -201,12 +190,12 @@ export default function PlanCard() {
       {!withdrawn && billing.addons?.page_topup.buyable && prices?.addons?.page_topup !== undefined && (reading.nearly || billing.addons.page_topup.pages_left > 0) && (
         <div className="space-y-1 mb-3">
           <p className="text-sm text-gray-700">{t('Running out of pages? A top-up adds 100 pages that do not expire with the month. A bigger plan gives more pages every month, for less each.')}</p>
-          <Link to="/checkout?addon=page_topup" className={`${buttonClass} inline-block text-center`}>{t('Add 100 pages for {price}', { price: money(prices.addons.page_topup) })}</Link>
+          <button type="button" disabled={busy} onClick={() => void checkout.buy({ addon: 'page_topup' })} className={buttonClass}>{t('Add 100 pages for {price}', { price: money(prices.addons.page_topup) })}</button>
         </div>
       )}
-      {trialUsedUp && <p className="text-sm text-amber-700 mb-3">{t('You have used up one of the trial’s totals. Your archive stays visible and you can export it; to add, ask or translate more, choose a plan.')}{!!billing.founding_left && ` ${t('Premium by the year is at the founding price while places are left.')}`}</p>}
-      {/* The plans, and buying one, are their own pages (`/plans`, then `/checkout`): here, a way there, made prominent when the trial nears its end or a total is used up. */}
-      {/* Not while a withdrawal is being paid back: the checkout refuses until it is. */}
+      {trialUsedUp && <p className="text-sm text-amber-700 mb-3">{t('You have used up one of the trial’s totals. Your archive stays visible and you can export it; to add, ask or translate more, choose a plan.')}{!!billing.founding && ` ${t('Premium by the year is at the founding price while places are left.')}`}</p>}
+      {/* The plans, and buying one, are on their own page (`/plans`): here, a way there, made prominent when the trial nears its end or a total is used up. */}
+      {/* Not while a withdrawal is being paid back: nothing is sold until it is. */}
       {!paid && !withdrawn && prices && (
         <p className="mb-3 text-sm">
           <Link to="/plans" className={offer ? `${action({ size: 'lg' })} inline-block text-center` : action({ kind: 'outlined' })}>{t('Choose a plan')}</Link>
@@ -216,17 +205,16 @@ export default function PlanCard() {
       {billing.can_manage && sub && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           {/* A payment that did not go through comes first: the card is changed on the provider's page. */}
-          {sub?.status === 'past_due' && <button disabled={busy} onClick={() => go(() => api.billing.portal('payment_method'))} className={buttonClass}>{t('Update payment method')}</button>}
+          {sub?.status === 'past_due' && <button disabled={busy} onClick={() => go(() => api.billing.portal())} className={buttonClass}>{t('Update payment method')}</button>}
           {sub?.status === 'past_due' && retried !== 'paid' && <button disabled={busy} onClick={() => void retry()} className={action({ kind: 'outlined' })}>{t('Try the payment again')}</button>}
           {paid && !withdrawn && billing.seat !== 'member' && !sub?.ends_at && <Link to="/plans" className={action({ kind: 'outlined' })}>{t('Change plan')}</Link>}
-          {/* A plan that was cancelled and has not ended yet is kept on the provider's page, where the renewal is put back. */}
-          {paid && !withdrawn && billing.seat !== 'member' && sub?.provider === 'stripe' && !!sub.ends_at && <button disabled={busy} onClick={() => go(() => api.billing.portal())} className={action({ kind: 'outlined' })}>{t('Keep {plan}', { plan: name })}</button>}
+          {/* A plan that was cancelled and has not ended yet is kept by setting it to renew again. */}
+          {billing.can_renew && !withdrawn && billing.seat !== 'member' && !!sub.ends_at && <button disabled={busy} onClick={() => void renew(true)} className={action({ kind: 'outlined' })}>{t('Keep {plan}', { plan: name })}</button>}
           {/* An ending plan is not changed; the plans are still there to read, and to choose from when it ends. */}
           {paid && !withdrawn && billing.seat !== 'member' && !!sub?.ends_at && <Link to="/plans" className="text-brand-600 hover:underline">{t('See all plans')}</Link>}
-          {/* Cancelling is done on the provider's page, opened on that step; its message to the server is what marks the plan as ending. */}
-          {cancellable && !withdrawn && <button disabled={busy} onClick={() => go(() => api.billing.portal('cancel'))} className="text-brand-600 hover:underline">{t('Cancel plan')}</button>}
-          {billing.billing_details && <button disabled={busy} onClick={() => void changeDetails()} className="text-brand-600 hover:underline">{t('Change billing details')}</button>}
-          <button disabled={busy} onClick={() => go(() => api.billing.portal())} className="text-brand-600 hover:underline">{t('Card and payments')}</button>
+          {cancellable && !withdrawn && <button disabled={busy} onClick={() => void renew(false)} className="text-brand-600 hover:underline">{t('Cancel plan')}</button>}
+          {/* The same page as "Update payment method", which stands first while a payment is owed: said once. */}
+          {sub.status !== 'past_due' && <button disabled={busy} onClick={() => go(() => api.billing.portal())} className="text-brand-600 hover:underline">{t('Change card')}</button>}
         </div>
       )}
       {billing.can_manage && cancellable && !withdrawn && sub?.renews_at && <p className="text-xs text-gray-500 mt-2">{t('Cancelling stops the renewal: you keep {plan} until {when}.', { plan: name, when: day(sub.renews_at) })}</p>}

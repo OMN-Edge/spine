@@ -17,7 +17,8 @@ import { changeFairUse, fairUseSections } from '../plans/fair-use-admin.js';
 import { syncFairUse } from '../plans/fair-use.js';
 import { pageInfo, pagingOf } from './paging.js';
 import { adminAiRoutes } from './admin-ai.js';
-import { adminBillingRoutes } from './admin-billing.js';
+import { billerOf } from '../billing/subscription.js';
+import { billingOn, settingsNow } from '../billing/settings.js';
 
 /**
  * The operator's side, by job (SECURITY.md M-57; `staff/jobs.ts`): every route names the job it belongs to and whether it looks or changes, and the
@@ -37,7 +38,6 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
   const doors = { admins, secondStep: opts.secondStep ?? true };
   const onlyAdmins = needs(doors, 'service');
   const door = (job: Parameters<typeof needs>[1], level: Parameters<typeof needs>[2] = 'look') => needs(doors, job, level);
-  const canChange = async (req: FastifyRequest, job: Parameters<typeof needs>[1]) => may(await requestJobs(req, doors), job, 'change');
 
   // What the signed-in account may do on the operator's side, so the account page offers a way there to those who hold a job, and the side shows each person their own jobs.
   app.get('/api/admin/role', { preHandler: [requireAuth] }, async (req, reply) => {
@@ -67,9 +67,18 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     return reply.header('Cache-Control', 'no-store').send({ ...(await checklistOf(getAccountsStore(), numbers)), can_act: (await requestJobs(req, doors)).admin });
   });
 
-  // Billing's pages (`admin-billing.ts`): the invoices, the link to the tax authority, the catalog, the codes, the withdrawals, the seller, the VAT and the subscriptions, each
-  // passed to billing's admin API through the client, with who may look or change decided here.
-  await adminBillingRoutes(app, { look: door('billing'), change: door('billing', 'change'), marketing: door('marketing'), admins: onlyAdmins, canChange: req => canChange(req, 'billing') });
+  // What each account pays for, from Spine's own copy of the plans, and where the rest is: the invoices, the codes, the prices and the withdrawals are on the billing service's dashboard.
+  // The account's id is what that dashboard names a customer by.
+  app.get<{ Querystring: { page?: string; limit?: string } }>('/api/admin/subscriptions', { preHandler: [requireAuth, door('billing')] }, async (req, reply) => {
+    const store = getAccountsStore();
+    const paging = pagingOf(req.query);
+    const [total, rows] = await Promise.all([store.plans.count(), store.plans.list(paging.limit, paging.offset)]);
+    const subscriptions = await Promise.all(rows.map(async r => ({
+      account: r.user_id, email: (await store.users.findById(r.user_id))?.email ?? null, plan: r.plan, interval: r.interval, provider: billerOf(r), status: r.status, founding: r.founding,
+      until: r.current_period_end, ends: r.cancel_scheduled,
+    })));
+    return reply.header('Cache-Control', 'no-store').send({ subscriptions, dashboard: billingOn() ? settingsNow().url : null, ...pageInfo(paging, total) });
+  });
   await adminAiRoutes(app, onlyAdmins);
 
   // The settings the operator's pages change (`operator-settings.ts`), each of a job (`SETTING_JOB`): the targets and the reminders are marketing's, the AI's

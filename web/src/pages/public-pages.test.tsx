@@ -396,7 +396,7 @@ describe('the plans page', () => {
   const draw = (pricing: PricingData | null, authenticated = false) => text(render(<PricingPage pricing={pricing} authenticated={authenticated} options={options} />, '/pricing'));
 
   it('shows each plan at the amount it was given, a whole amount without cents, and the import only with a yearly plan', () => {
-    const html = draw({ enabled: true, prices, essential: true, family: true, founding_left: 478 });
+    const html = draw({ enabled: true, prices, essential: true, family: true, founding: { places: { left: 478, total: 500 } } });
     for (const shown of ['Free', 'Essential', 'Premium', 'Family', '€24.90', '€49', '€89', '€39']) expect(html).toContain(shown);
     expect(html).not.toContain('€49.00');
     expect(html).toContain('Includes 150 extra pages, once, to read your medical archive');
@@ -408,7 +408,7 @@ describe('the plans page', () => {
   });
 
   it('reads each plan’s numbers from the plans themselves and says them as it did when they were written by hand, in each language', () => {
-    const pricing = { enabled: true, prices, essential: true, family: true, founding_left: 478 };
+    const pricing = { enabled: true, prices, essential: true, family: true, founding: { places: { left: 478, total: 500 } } };
     const english = draw(pricing);
     for (const shown of [
       'Up to 50 pages kept', 'About 3 pages of AI reading a month, kept for up to three months', '1 GB of storage',
@@ -423,7 +423,7 @@ describe('the plans page', () => {
   });
 
   it('goes from the headline straight to the closing when there are no prices, with no empty band between them', () => {
-    for (const pricing of [{ enabled: true, essential: true, family: true, founding_left: 0 }, { enabled: false }] as PricingData[]) {
+    for (const pricing of [{ enabled: true, essential: true, family: true, founding: null }, { enabled: false }] as PricingData[]) {
       const html = main(render(<PricingPage pricing={pricing} authenticated={false} options={options} />, '/pricing'));
       expect(html).not.toMatch(/<section class="landing-grid border-b/);
       expect(html).not.toContain('<div class="mt-16">');
@@ -431,7 +431,7 @@ describe('the plans page', () => {
   });
 
   it('shows three plans in a row, the founding offer under them, and the family plan in a tile of its own below that the page links to', () => {
-    const html = render(<PricingPage pricing={{ enabled: true, prices, essential: true, family: true, founding_left: 478 }} authenticated={false} options={options} />, '/pricing');
+    const html = render(<PricingPage pricing={{ enabled: true, prices, essential: true, family: true, founding: { places: { left: 478, total: 500 } } }} authenticated={false} options={options} />, '/pricing');
     const cards = [...html.matchAll(/<article[\s\S]*?<\/article>/g)].map(m => text(m[0]).trim());
     expect(cards.map(c => c.split(' ')[0])).toEqual(['Free', 'Essential', 'Premium']);
     for (const card of cards) expect(card.toLowerCase(), card.slice(0, 30)).toContain('emergency card');
@@ -447,7 +447,7 @@ describe('the plans page', () => {
   });
 
   it('says one short line about the yearly price, how much less it is than twelve months, and nothing beside the monthly one', () => {
-    const pricing = { enabled: true, prices, essential: true, family: true, founding_left: 478 };
+    const pricing = { enabled: true, prices, essential: true, family: true, founding: { places: { left: 478, total: 500 } } };
     const yearly = text(render(<PricingPage pricing={pricing} authenticated={false} options={options} />, '/pricing'));
     // Rounded down, so the page never claims more than the prices give.
     for (const saving of ['Save 16%', 'Save 18%', 'Save 17%']) expect(yearly).toContain(saving);
@@ -458,20 +458,20 @@ describe('the plans page', () => {
   });
 
   it('says nothing about a saving where the yearly price is no cheaper than twelve months', () => {
-    const pricing = { enabled: true, prices: { ...prices, premium: { year: 60, month: 5 } }, essential: true, family: true, founding_left: 0 };
+    const pricing = { enabled: true, prices: { ...prices, premium: { year: 60, month: 5 } }, essential: true, family: true, founding: null };
     const html = text(render(<PricingPage pricing={pricing} authenticated={false} options={options} />, '/pricing'));
     expect(html).not.toContain('Save 0%');
     expect(html.match(/Save \d+%/g)).toHaveLength(2);
   });
 
   it('does not offer the family plan, nor a link to it, where the instance does not sell it', () => {
-    const html = render(<PricingPage pricing={{ enabled: true, prices: { ...prices, family: undefined }, family: false, founding_left: 10 }} authenticated={false} options={options} />, '/pricing');
+    const html = render(<PricingPage pricing={{ enabled: true, prices: { ...prices, family: undefined }, family: false, founding: { places: { left: 10, total: 500 } } }} authenticated={false} options={options} />, '/pricing');
     expect(html).not.toContain('id="family"');
     expect(html).not.toContain('href="#family"');
   });
 
   it('says nothing twice within a plan, and counts the free plan’s pages kept, not its documents', () => {
-    const html = render(<PricingPage pricing={{ enabled: true, prices, essential: true, family: true, founding_left: 478 }} authenticated={false} options={options} />, '/pricing');
+    const html = render(<PricingPage pricing={{ enabled: true, prices, essential: true, family: true, founding: { places: { left: 478, total: 500 } } }} authenticated={false} options={options} />, '/pricing');
     for (const card of html.matchAll(/<article[\s\S]*?<\/article>/g)) {
       const lines = [...card[0].matchAll(/<li[\s\S]*?<\/li>/g)].map(m => text(m[0]));
       expect(new Set(lines).size, lines.join(' | ')).toBe(lines.length);
@@ -484,7 +484,7 @@ describe('the plans page', () => {
   });
 
   it('opens with three months free', () => {
-    const page = text(render(<PricingPage pricing={{ enabled: true, prices, essential: true, family: true, founding_left: 478 }} authenticated={false} options={options} />, '/pricing'));
+    const page = text(render(<PricingPage pricing={{ enabled: true, prices, essential: true, family: true, founding: { places: { left: 478, total: 500 } } }} authenticated={false} options={options} />, '/pricing'));
     expect(page).toContain('Every account starts with three months of everything, free.');
     expect(page).toContain('Start with three months free');
     expect(page).not.toMatch(/six months/i);
@@ -492,13 +492,13 @@ describe('the plans page', () => {
   });
 
   it('says the refund in plain words, and the trial as three months', () => {
-    const page = draw({ enabled: true, prices, essential: true, family: true, founding_left: 478 });
+    const page = draw({ enabled: true, prices, essential: true, family: true, founding: { places: { left: 478, total: 500 } } });
     expect(page).toContain('minus the days you already used');
     expect(page).not.toContain('less what the law lets us keep');
   });
 
   it('says one thing about the trial and a different thing on each plan’s button', () => {
-    const html = render(<PricingPage pricing={{ enabled: true, prices, essential: true, family: true, founding_left: 478 }} authenticated={false} options={options} />, '/pricing');
+    const html = render(<PricingPage pricing={{ enabled: true, prices, essential: true, family: true, founding: { places: { left: 478, total: 500 } } }} authenticated={false} options={options} />, '/pricing');
     const page = text(html);
     expect(page.match(/Start with three months free/g)).toHaveLength(1);
     const buttons = [...html.matchAll(/<a[^>]*href="(\/register[^"]*)"[^>]*>([^<]*)<\/a>/g)].map(m => [m[1], m[2]]);
@@ -509,7 +509,7 @@ describe('the plans page', () => {
   });
 
   it('keeps the yearly switch’s note on one line, under the word on a phone (it broke over two lines inside the pill)', () => {
-    const html = render(<PricingPage pricing={{ enabled: true, prices, essential: true, family: true, founding_left: 478 }} authenticated={false} options={options} />, '/pricing');
+    const html = render(<PricingPage pricing={{ enabled: true, prices, essential: true, family: true, founding: { places: { left: 478, total: 500 } } }} authenticated={false} options={options} />, '/pricing');
     const note = html.match(/<span class="([^"]*)">extra pages for your archive<\/span>/)?.[1] ?? '';
     expect(note).toContain('whitespace-nowrap');
     expect(html).toMatch(/flex-col[^"]*sm:flex-row[^"]*">Yearly/);
@@ -522,7 +522,7 @@ describe('the plans page', () => {
   });
 
   it('says nothing of the founding places taken until a hundred are, then how many, then how many are left from a hundred left', () => {
-    const founding = (left: number) => draw({ enabled: true, prices, essential: true, family: true, founding_left: left });
+    const founding = (left: number) => draw({ enabled: true, prices, essential: true, family: true, founding: { places: { left: left, total: 500 } } });
     expect(founding(500)).toContain('For the first 500 people only');
     expect(founding(500)).not.toContain('Founding price for the first 500 members');
     expect(founding(500)).not.toMatch(/of 500 taken|left/);
@@ -533,7 +533,7 @@ describe('the plans page', () => {
   });
 
   it('leaves out the plans the instance does not sell, and the founding offer once its places are gone', () => {
-    const html = draw({ enabled: true, prices: { ...prices, essential: undefined, family: undefined }, founding_left: 0 });
+    const html = draw({ enabled: true, prices: { ...prices, essential: undefined, family: undefined }, founding: null });
     expect(html).not.toContain('Essential');
     expect(html).not.toContain('Family');
     expect(html).not.toContain('Founding members');
@@ -549,7 +549,7 @@ describe('the plans page', () => {
   });
 
   it('sends a signed-in person to the account page and a visitor to sign-up', () => {
-    const pricing = { enabled: true, prices, essential: true, family: true, founding_left: 10 };
+    const pricing = { enabled: true, prices, essential: true, family: true, founding: { places: { left: 10, total: 500 } } };
     expect(render(<PricingPage pricing={pricing} authenticated options={options} />, '/pricing')).toContain('href="/account"');
     expect(render(<PricingPage pricing={pricing} authenticated={false} options={options} />, '/pricing')).toContain('href="/register"');
   });

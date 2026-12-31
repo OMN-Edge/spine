@@ -53,6 +53,9 @@ services:
       SESSION_SECRET: ""
       SPINE_OIDC_SECRET: ""
       BREVO_API_KEY: ""
+      SPINE_BILLING_KEY: ""
+      SPINE_BILLING_EVENTS_SECRET: ""
+      # The secrets of the billing Spine ran itself before, which an older .env may still hold.
       STRIPE_SECRET_KEY: ""
       STRIPE_WEBHOOK_SECRET: ""
       BILLYOU_API_KEY: ""

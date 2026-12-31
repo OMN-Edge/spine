@@ -75,14 +75,14 @@ describe('the texts a person agrees to', () => {
     expect(contactWarning({ SPINE_OPERATOR_CONTACT: 'support@example.test' })).toBeNull();
   });
 
-  it('has a refund policy that says what the terms say: Stripe through the operator, fourteen days, and no records are asked for', () => {
+  it('has a refund policy that says what the terms say: the operator sells through a billing service, fourteen days, and no records are asked for', () => {
     const terms = legalText('terms', null, {})!.markdown;
     const refunds = legalText('refunds', example, { SPINE_OPERATOR_CONTACT: 'billing@example.test' })!.markdown;
     expect(refunds).toContain('Example SRL');
     expect(refunds).toContain('billing@example.test');
     expect(terms).toMatch(/fourteen days/);
     expect(refunds).toMatch(/fourteen days/);
-    expect(refunds).toMatch(/Example SRL sells the plans and the top-up, through Stripe/);
+    expect(refunds).toMatch(/Example SRL sells the plans and the top-up, and takes the payment through a separate billing service, Onorat/);
     expect(refunds).toMatch(/Do not send us any document/);
   });
 

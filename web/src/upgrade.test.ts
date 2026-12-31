@@ -18,7 +18,7 @@ describe('a refusal from the plan', () => {
 });
 
 describe('what the upgrade dialog offers', () => {
-  const view = (over: Partial<BillingView>): BillingView => ({ enabled: true, plan: 'premium', seat: 'none', subscription: { status: 'active', interval: 'month', founding: false, ends_at: null, renews_at: '2026-12-01T00:00:00Z', provider: 'stripe' }, ...over } as BillingView);
+  const view = (over: Partial<BillingView>): BillingView => ({ enabled: true, plan: 'premium', seat: 'none', subscription: { status: 'active', interval: 'month', founding: false, ends_at: null, renews_at: '2026-12-01T00:00:00Z', provider: 'payments' }, ...over } as BillingView);
 
   it('changes a Premium subscription to Family now, on its own interval, to add a person', () => {
     expect(upgradeChoice({ need: 'people' }, view({}))).toEqual({ target: 'family', interval: 'month', mode: 'change' });
@@ -27,7 +27,7 @@ describe('what the upgrade dialog offers', () => {
   it('opens a checkout where there is no subscription, yearly by default', () => {
     expect(upgradeChoice({ need: 'translation' }, view({ plan: 'free', subscription: null }))).toEqual({ target: 'premium', interval: 'year', mode: 'buy' });
     // A subscription that is ending is not changed: a new one is bought.
-    expect(upgradeChoice({ need: 'people' }, view({ subscription: { status: 'active', interval: 'year', founding: false, ends_at: '2026-12-01T00:00:00Z', renews_at: null, provider: 'stripe' } })).mode).toBe('buy');
+    expect(upgradeChoice({ need: 'people' }, view({ subscription: { status: 'active', interval: 'year', founding: false, ends_at: '2026-12-01T00:00:00Z', renews_at: null, provider: 'payments' } })).mode).toBe('buy');
   });
 
   it('sends a member of a family plan to the account that pays, and says when no plan gives more', () => {

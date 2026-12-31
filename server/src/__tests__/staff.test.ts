@@ -56,9 +56,7 @@ describe('jobs on the operator’s side', () => {
     await giveJob(people.none, {});
     const table: Array<[string, 'GET' | 'POST', string, Record<string, number>]> = [
       ['support', 'GET', '/api/admin/accounts', { support: 200, look: 403, change: 403, marketing: 403, none: 403 }],
-      ['billing', 'GET', '/api/admin/withdrawals', { support: 403, look: 200, change: 200, marketing: 403, none: 403 }],
-      ['billing', 'GET', '/api/admin/invoices', { support: 403, look: 200, change: 200, marketing: 403, none: 403 }],
-      ['billing', 'POST', '/api/admin/invoices', { support: 403, look: 403, change: 400, marketing: 403, none: 403 }],
+      ['billing', 'GET', '/api/admin/subscriptions', { support: 403, look: 200, change: 200, marketing: 403, none: 403 }],
       ['marketing', 'GET', '/api/admin/dashboard', { support: 403, look: 403, change: 403, marketing: 200, none: 403 }],
       ['marketing', 'GET', '/api/admin/settings', { support: 403, look: 403, change: 403, marketing: 200, none: 403 }],
       ['service', 'GET', '/api/admin/fair-use', { support: 403, look: 403, change: 403, marketing: 403, none: 403 }],

@@ -1,4 +1,5 @@
 import { removeFromBackup } from '../backup.js';
+import { leaveBilling } from '../billing/leave.js';
 import { removeAllObjects } from '../vault-files.js';
 import { objects } from '../objects/index.js';
 import { removeShare } from '../shared-files.js';
@@ -196,11 +197,14 @@ export async function describeAccount(userId: string): Promise<DeletedAccount> {
  * command can be run again, whereas rows deleted first would leave sealed files
  * nothing refers to. And the backup's copy before the live one: it is the step
  * most likely to fail (the backup is often on another disk, which the process
- * must be allowed to write to: `spine-web.service`), and when it does nothing is
- * gone yet. The other way round, an account was left signed in with no records.
+ * must be allowed to write to: `spine-web.service`), and when it does nothing of
+ * the records is gone yet. The other way round, an account was left signed in with no records.
  */
 export async function deleteAccount(userId: string): Promise<DeletedAccount> {
+  const user = await getAccountsStore().users.findById(userId);
   const summary = await describeAccount(userId);
+  // Billing first: it may refuse (a refund that waits), and nothing of the account may be gone when it does. One that was never let in has bought nothing and is not known there.
+  if (user?.email_verified_at && user.approved !== 0) await leaveBilling(userId);
   await removeFiles(userId);
   // A doctor's certificate goes with the account, unless the practice was declined as a fraud (docs/doctors.md, "What is kept"); starting over keeps it.
   await removeCertificateOf(userId);

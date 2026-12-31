@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { planFor, type Need, type PaidPlan } from 'spine-core/billing/plans';
 import { api, ApiError, type BillingView } from '../api';
 import { onUpgradeRequest, planChanged, type UpgradeRequest } from '../billing';
+import { checkoutProblem, useCheckout } from '../checkout';
 import { msg, useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { buttonClass } from './buttons';
@@ -12,7 +13,7 @@ import { Loading } from './ui';
 /**
  * The one place a person moves to a plan that gives what they asked for, opened wherever a limit was met (`requestUpgrade`) or from the plan card. With a
  * subscription it says what the change costs now, for what is left of the period, and makes it on the saved card in one press (`/api/billing/change`); with
- * none it opens the checkout for that plan. A member of someone's plan is told to ask the account that pays. Drawn once by the app (`UpgradeHost`).
+ * none it goes to the payment page for that plan (`checkout.ts`). A member of someone's plan is told to ask the account that pays. Drawn once by the app (`UpgradeHost`).
  */
 type PreviewView = Awaited<ReturnType<typeof api.billing.previewChange>>;
 
@@ -31,13 +32,13 @@ const PLAN_NAME: Record<PaidPlan, string> = { essential: msg('Essential'), premi
 
 /**
  * What the dialog offers for a request, from the account's plan: the plan (`planFor` the need, or the one chosen), on which interval (the subscription's own,
- * else yearly), and how: `change` the subscription now, `buy` one with a checkout, `member` (ask the account that pays), or `top` (no plan gives more).
+ * else yearly), and how: `change` the subscription now, `buy` one on the payment page, `member` (ask the account that pays), or `top` (no plan gives more).
  */
 export function upgradeChoice(request: UpgradeRequest, billing: BillingView | null): { target: PaidPlan | null; interval: 'month' | 'year'; mode: 'change' | 'buy' | 'member' | 'top' } {
   const current = billing?.plan ?? 'free';
   const target: PaidPlan | null = 'plan' in request ? request.plan : planFor(request.need, current);
   const s = billing?.subscription;
-  const sub = s && s.provider === 'stripe' && s.interval && !s.ends_at && (current === 'essential' || current === 'premium' || current === 'family') ? s : null;
+  const sub = s && s.provider !== 'operator' && s.interval && !s.ends_at && (current === 'essential' || current === 'premium' || current === 'family') ? s : null;
   const interval: 'month' | 'year' = 'plan' in request ? request.interval : sub?.interval ?? 'year';
   if (!target) return { target, interval, mode: 'top' };
   if (billing?.seat === 'member') return { target, interval, mode: 'member' };
@@ -62,17 +63,19 @@ export default function UpgradeDialog({ request, onClose }: { request: UpgradeRe
   const format = useFormat();
   const [billing, setBilling] = useState<BillingView | null>(null);
   const [preview, setPreview] = useState<PreviewView | null>(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [failed, setError] = useState('');
+  const [changingNow, setBusy] = useState(false);
+  const checkout = useCheckout();
+  const error = failed || checkout.error;
+  const busy = changingNow || checkout.busy;
   const [done, setDone] = useState(false);
-  const navigate = useNavigate();
   // Why the plan cannot be changed now, in the plan card's own words.
   const refused = (err: unknown): string => {
     const code = err instanceof ApiError ? err.code : null;
     if (code === 'preview_expired') return t('The price shown is out of date. Close this and try again.');
     if (code === 'payment_owed') return t('Your last payment did not go through. It is tried again over the next days, and your plan continues meanwhile; update your payment method to keep it.');
     if (code === 'withdrawal_open') return t('You have withdrawn from this purchase. Your plan ends, and within 14 days we pay back what you paid less the days that have passed; the confirmation is in your email.');
-    return code !== 'change_running' && err instanceof Error ? err.message : t('Something went wrong. Try again.');
+    return checkoutProblem(err, t('Something went wrong. Try again.'), t);
   };
   useEffect(() => { api.billing.get().then(setBilling).catch(() => setError(t('Something went wrong. Try again.'))); }, [t]);
 
@@ -100,15 +103,12 @@ export default function UpgradeDialog({ request, onClose }: { request: UpgradeRe
       setError(refused(err));
     } finally { setBusy(false); }
   };
-  // Buying a plan is the checkout's (`/checkout`), where the billing details, a code and the order are on one page before the provider's.
-  const buy = (every: 'month' | 'year') => {
-    if (!target) return;
-    onClose();
-    navigate(`/checkout?plan=${target}&interval=${every}`);
-  };
+  /** Premium by the year is at the founding price while places are left. */
+  const founding = (every: 'month' | 'year') => target === 'premium' && every === 'year' && !!billing?.founding;
+  const buy = (every: 'month' | 'year') => { if (target) void checkout.buy({ plan: target, interval: every, ...(founding(every) ? { founding: true } : {}) }); };
 
   const money = (minor: number, currency: string) => format.money(minor, currency);
-  const price = (plan: PaidPlan, every: 'month' | 'year') => billing?.prices ? (plan === 'premium' ? billing.prices.premium : billing.prices[plan])?.[every] ?? null : null;
+  const price = (plan: PaidPlan, every: 'month' | 'year') => billing?.prices ? (plan === 'premium' ? (founding(every) ? { ...billing.prices.premium, ...billing.prices.founding } : billing.prices.premium) : billing.prices[plan])?.[every] ?? null : null;
   const title = upgradeTitle(t, request, target, done);
 
   return (
@@ -125,7 +125,7 @@ export default function UpgradeDialog({ request, onClose }: { request: UpgradeRe
               {/* The top plan's pages ran out: no plan gives more, a top-up does. */}
               <p className="mt-3 text-sm text-gray-700">{t('Your plan already gives the most pages a month. A top-up adds 100 pages that do not expire with the month.')}</p>
               <div className="mt-5 flex flex-wrap items-center gap-3">
-                <button type="button" onClick={() => { onClose(); navigate('/checkout?addon=page_topup'); }} className={buttonClass}>{t('Add 100 pages')}</button>
+                <button type="button" disabled={busy} onClick={() => void checkout.buy({ addon: 'page_topup' })} className={buttonClass}>{t('Add 100 pages')}</button>
                 <button type="button" onClick={onClose} className="text-sm text-gray-600 hover:underline">{t('Not now')}</button>
               </div>
             </>

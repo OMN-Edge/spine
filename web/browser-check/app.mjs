@@ -10,6 +10,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import puppeteer from 'puppeteer-core';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { answerWhenServerGone } from './proxy-error.mjs';
+import { startBilling } from './billing.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 // The sample's X-ray is on the screen in the Romanian it was written in, and in English once its kept translation is shown (the screens are English): the same document.
@@ -57,6 +58,7 @@ if (REAL) {
   }
   relay = { url, calls, started, close: () => relayProcess.kill() };
 }
+const billing = await startBilling({ origin: `http://localhost:${front}`, eventsTo: `http://127.0.0.1:${port}` });
 const standIn = { SPINE_EMBEDDINGS: 'vertex', SPINE_EMBEDDING_ENDPOINT: 'aiplatform.eu.example', SPINE_EMBEDDING_REGION: 'eu', SPINE_EMBEDDING_PROJECT: 'proj-1', SPINE_LLM_PROVIDER: 'vertex', SPINE_LLM_ENDPOINT: 'aiplatform.eu.example', SPINE_LLM_REGION: 'eu', SPINE_LLM_PROJECT: 'proj-1', SPINE_LLM_MODEL: 'gemini-test' };
 // The invented root the signed fixture chains to, named as the operator would: a directory of certificates.
 const anchors = fs.mkdtempSync(path.join(os.tmpdir(), 'spine-app-check-anchors-'));
@@ -72,8 +74,8 @@ const env = {
   SPINE_RELAY_URL: relay.url, SPINE_RELAY_SECRET: RELAY_SECRET, SPINE_RECEIPT_KEYS: RECEIPT.publicKey,
   SPINE_DOMAIN: `localhost:${front}`, // where passkeys belong: the address the browser uses
   SPINE_DEMO_UPLOADS: 'on', // a visitor may read a few files of their own in the demo (SECURITY.md M-39)
-  // Plans on, with invented settings for the payment provider (no checkout is started here), so the account page shows a plan and the seats of a shared one (M-52).
-  SPINE_BILLING: 'on', STRIPE_SECRET_KEY: ['sk', 'test', 'app', 'check'].join('_'), STRIPE_WEBHOOK_SECRET: ['whsec', 'app', 'check'].join('_'),
+  // Plans on, against the stand-in billing service (nothing is bought here), so the account page shows a plan and the seats of a shared one (M-52).
+  ...billing.env,
 };
 // An invented two-page file with a text layer.
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'spine-app-check-files-')); // not in the server's data directory: that is searched below

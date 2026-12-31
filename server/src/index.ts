@@ -26,7 +26,7 @@ import { backboneRoutes } from './routes/backbone.js';
 import { developerRoutes } from './routes/developers.js';
 import { lookUpCmsr } from './practices/register.js';
 import { billingRoutes } from './routes/billing.js';
-import { fillPlanCopies } from './billing/fill.js';
+import { retiredSettings } from './billing/settings.js';
 import { familyRoutes } from './routes/family.js';
 import { reminderRoutes } from './routes/reminders.js';
 import { ownAccountRoutes } from './routes/own-account.js';
@@ -232,19 +232,16 @@ try {
 if (accounts.length === 0) {
   app.log.warn('no user accounts exist — create one with: npm run cli -- create-user <email>');
 }
-// Spine's copy of the plans, filled once from billing for the accounts that have none (a database from before the copy): before the server listens, so no account is taken for
-// one without a plan while it fills. A copy that exists is left as it is; a failure is said and the server starts all the same (the next start tries again).
-await fillPlanCopies().then(
-  filled => { if (filled > 0) app.log.info({ filled }, 'filled the copy of the plans from billing'); },
-  err => app.log.error({ err: reasonOf(err) }, 'the copy of the plans could not be filled from billing'),
-);
+// Settings of the billing Spine used to run itself: nothing reads them, and the secrets among them have no reason to stay on this machine. Their names, never their values.
+const retired = retiredSettings();
+if (retired.length > 0) app.log.warn({ settings: retired }, 'these settings are not read any more: billing is a service of its own (docs/billing.md); remove them');
 const noContact = contactWarning();
 if (noContact) app.log.warn(noContact);
 
 await app.listen({ port: config.port, host: config.host });
 
 // Work done on a clock (jobs.ts): at start and hourly, unless something outside runs it (`SPINE_JOBS=external`, a Cloud Run job). The first pass
-// starts once the server listens and is not waited for: it calls the price pages, the payment provider, ANAF and the GeoIP source, which can take
+// starts once the server listens and is not waited for: it calls the price pages and the GeoIP source, which can take
 // minutes, and a platform that waits for the port would take that for a server that failed to start. Each job logs its own failure.
 if (!jobsAreExternal()) {
   const hourly = () => runJobs((message, detail) => app.log.error(detail, message));

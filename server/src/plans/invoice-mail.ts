@@ -1,11 +1,10 @@
 import { publicUrl } from 'spine-core/config.js';
-import type { PaymentReason as SaleReason } from 'billing-client/index.js';
+import type { PaymentReason as SaleReason } from '../billing/client.js';
 import { composeMail } from '../mail/layout.js';
 import type { MailMessage } from '../mail/index.js';
 import { recipientLanguage, recipientTimeZone, tm, type Recipient } from '../mail/i18n.js';
 import { mailAmount, mailDay } from '../mail/when.js';
 import type { InterfaceLanguage } from 'spine-core/languages.js';
-import { SPINE_PRODUCTS } from './products.js';
 
 /** What the mail after a payment or a refund says of it: the document's number, and, where they are known, what was bought, the sum and the plan's next payment. */
 export interface InvoiceTold {
@@ -28,13 +27,13 @@ export interface InvoiceTold {
  * concern. No attachment and nothing of the records, as with all of Spine's mail.
  */
 /**
- * What the mail calls what was bought: the plan or the top-up by the name the app gives it in the reader's language ("Esențial", "Familie", "100 de pagini în plus"),
- * where the invoice's first line is in the catalog's English ("Spine Essential", "100 more pages"). A line that names none of Spine's products is said as it is.
+ * What the mail calls what was bought: the plan or the top-up by the name the app gives it in the reader's language ("Esențial", "Familie", "100 de pagini în plus"), where the
+ * invoice's first line has the product's name as the operator wrote it ("Spine Essential", "100 more pages"). A line that names none of Spine's products is said as it is.
  */
-const PRODUCT_WORDS: Record<string, string> = { premium: 'Premium', essential: 'Essential', family: 'Family', founding: 'Premium', page_topup: '100 more pages' };
+const PRODUCT_WORDS: Array<[RegExp, string]> = [[/\bessential\b/i, 'Essential'], [/\bfamily\b/i, 'Family'], [/\bpremium\b/i, 'Premium'], [/\b100 more pages\b/i, '100 more pages']];
 export function productInMail(lang: InterfaceLanguage, line: string): string {
-  const product = [...SPINE_PRODUCTS].sort((a, b) => b.name.length - a.name.length).find(p => line.includes(p.name));
-  return product && PRODUCT_WORDS[product.id] ? tm(lang, PRODUCT_WORDS[product.id]) : line;
+  const words = PRODUCT_WORDS.find(([name]) => name.test(line))?.[1];
+  return words ? tm(lang, words) : line;
 }
 
 export function invoiceReadyMail(to: Recipient, told: InvoiceTold): MailMessage {
