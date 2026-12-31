@@ -20,7 +20,7 @@ try {
 const dist = path.join(here, 'dist');
 // A signed PDF of your own to try the signature reader on (`SPINE_CHECK_SIGNED=/path/to.pdf`): served from the build folder, which is not kept.
 if (process.env.SPINE_CHECK_SIGNED) fs.copyFileSync(process.env.SPINE_CHECK_SIGNED, path.join(dist, 'own-signed.pdf'));
-const CSP = fs.readFileSync(path.join(here, '../../Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', '');  // Caddy's empty default; no relay in this check
+const CSP = fs.readFileSync(path.join(here, '../../Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', '').replace('{$SPINE_BILLING_URL:}', '');  // Caddy's empty default; no relay in this check
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
 const server = http.createServer((req, res) => {
   const file = path.join(dist, req.url === '/' ? 'index.html' : req.url.split('?')[0]);

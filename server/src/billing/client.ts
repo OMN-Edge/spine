@@ -90,7 +90,7 @@ const HOUR = 3600e3;
 const prices = kept<PriceList | null>(() => reads().prices(), 60_000, HOUR);
 const seller = kept(() => reads().seller(), 10 * 60_000, 24 * HOUR);
 
-/** The prices on sale, asked for at most once a minute: the pricing page is public, and each view of it is not a call. Null where selling is off. `fresh`, for a purchase: not older than that minute. */
+/** The prices on sale, asked for at most once a minute: the pricing page is public, and each view of it is not a call. Null where selling is off. `fresh`, for a purchase: not older than that minute, unless the service gives no newer one. */
 export const pricesNow = (options?: { fresh?: boolean }): Promise<PriceList | null> => prices.get(options);
 /** Who sells, as the invoices name it, asked for at most every ten minutes: every page's footer names it. */
 export const sellerNow = () => seller.get();

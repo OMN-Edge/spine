@@ -16,8 +16,8 @@ import { wherePersonWas } from '../safe-path';
 import { action } from '../components/buttons';
 
 /**
- * Where the billing service sends the person back from its payment page (`onorat=done&bought=<product>`, or `onorat=back` when they left it without paying, which goes on to the plans), and the first thing they read: that the payment arrived, what was paid, where the invoice is and when the plan
- * renews. The page is a full load, so the records are locked again; it is drawn before the password is asked, since all it shows is the account's plan and its invoice, which
+ * Where a purchase ends, inside the app when the payment page was opened over it (`checkout.ts`), or by the billing service sending the person back from that page's own address (`onorat=done&bought=<product>`, or `onorat=back` when they left it without paying, which goes on to the plans), and the first thing they read: that the payment arrived, what was paid, where the invoice is and when the plan
+ * renews. Coming back from another address is a full load, so the records are locked again; the page is drawn before the password is asked, since all it shows is the account's plan and its invoice, which
  * the server tells a signed-in session (`/api/billing`, `/api/billing/invoices`). It asks nothing of the device's core and opens nothing of the vault.
  *
  * A plan is the account's only once the billing service has told this server (a signed message, or the answer to this page's own question, `paid`), so the page says it is waiting, asks again every two seconds,

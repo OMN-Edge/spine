@@ -183,7 +183,7 @@ export async function billingRoutes(app: FastifyInstance) {
     return { ok: true, price, addon: null, plan, interval, founding } as const;
   };
 
-  // Buying: the browser is sent to the billing service's payment page, where the details for the invoice, a code, the consent and the card are asked for, and comes back to
+  // Buying: the app opens the billing service's payment page over its own, where the details for the invoice, a code, the consent and the card are asked for, and comes back to
   // `/checkout/done`, or to the plans. What is bought becomes the account's by the service's event, never by the page it came back to.
   app.post<{ Body: { interval?: unknown; plan?: unknown; addon?: unknown; founding?: unknown } }>('/api/billing/checkout', { preHandler: requireAuth, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     const found = await asking(reply, () => purchaseOf(req.userId, req.body ?? {}));

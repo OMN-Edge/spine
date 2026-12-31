@@ -87,7 +87,7 @@ for (const [name, count] of [['demo-long.pdf', 7], ['demo-two.pdf', 1], ['demo-t
 const made = execFileSync('node', ['dist/cli.js', 'create-user', 'check@example.com'], { cwd: path.join(root, 'server'), env, encoding: 'utf8' });
 const keeperPassword = execFileSync('node', ['dist/cli.js', 'create-user', 'keeper@example.com'], { cwd: path.join(root, 'server'), env, encoding: 'utf8' }).match(/password \(shown once\): (\S+)/)[1];
 const password = made.match(/password \(shown once\): (\S+)/)[1];
-const CSP = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', relay.url);
+const CSP = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', relay.url).replace('{$SPINE_BILLING_URL:}', '');
 const puts = []; // when the owner's device sent a sealed copy
 const asked = []; // every address the browsers asked the server for: a key in the part after the # would never be among them
 let failVaultWrites = false; // when set, the vault refuses writes, as a server that is down or a vault that is full would

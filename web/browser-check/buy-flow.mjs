@@ -1,6 +1,7 @@
 // The buy flow in a browser against the stand-in billing service: `npm run check:buy-flow` in web/ (needs `npm run build` and Google Chrome). A buyer goes from the pricing page to the
-// plans, to the page to pay on in the same tab and back without paying; pays, and the plan is theirs once the service's signed event came; reads the invoice; stops the plan and keeps it;
-// moves up; buys a top-up; withdraws, and is told when it is paid back. The app is served with the production content security policy, so a step it would block fails here. No provider
+// plans, and the page to pay on opens over them; closes it, by its own button and with Escape; is sent to the page itself where it cannot be framed, and comes back without paying; pays, with
+// the records still open, and the plan is theirs once the service's signed event came; reads the invoice; stops the plan and keeps it;
+// moves up; buys a top-up; withdraws, and is told when it is paid back. The app is served with the production content security policy and permissions policy, so a step it would block fails here. No provider
 // is called and nothing is paid. Screenshots, desktop and phone, to <outdir> (default .workspace/ux/<today>/buy), which git does not track. No record here is a real person's.
 import { spawn, execFileSync } from 'node:child_process';
 import http from 'node:http';
@@ -28,9 +29,10 @@ const env = {
   PATH: process.env.PATH, HOME: process.env.HOME, DATA_DIR: data, SESSION_SECRET: 'buy-flow-check-secret-buy-flow-check-1234', PORT: String(port), SPINE_DOMAIN: `localhost:${front}`, SPINE_PARSER: 'text', ...billing.env,
 };
 const password = execFileSync('node', ['dist/cli.js', 'create-user', BUYER], { cwd: path.join(root, 'server'), env, encoding: 'utf8' }).match(/password \(shown once\): (\S+)/)[1];
-const CSP = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', '');
+const CSP = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', '').replace('{$SPINE_BILLING_URL:}', billing.url);
+const PERMISSIONS = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8').match(/Permissions-Policy "([^"]+)"/)[1];
 const proxy = http.createServer((req, res) => {
-  const up = http.request({ host: '127.0.0.1', port, path: req.url, method: req.method, headers: req.headers }, r => { res.writeHead(r.statusCode, { ...r.headers, 'content-security-policy': CSP }); r.pipe(res); });
+  const up = http.request({ host: '127.0.0.1', port, path: req.url, method: req.method, headers: req.headers }, r => { res.writeHead(r.statusCode, { ...r.headers, 'content-security-policy': CSP, 'permissions-policy': PERMISSIONS }); r.pipe(res); });
   answerWhenServerGone(up, res);
   req.pipe(up);
 }).listen(front);
@@ -66,6 +68,10 @@ const unlock = async () => {
 const go = async route => { await p.goto(`${base}${route}`, { waitUntil: 'networkidle0' }); await unlock(); };
 /** Waits for the tab to be at an address that holds `part`. */
 const arrivesAt = async (part, ms = 20000) => { for (let t = 0; t < ms; t += 100) { if (p.url().includes(part)) return true; await wait(100); } return false; };
+/** The page to pay on, once it is open over ours and drawn. */
+const payment = async (ms = 20000) => { for (let t = 0; t < ms; t += 100) { const f = p.frames().find(f => f !== p.mainFrame() && f.url().includes('/pay/')); if (f && await f.$('button').catch(() => null)) return f; await wait(100); } throw new Error('the payment page did not open over the app'); };
+const press = async (frame, label) => { for (const b of await frame.$$('button')) if (await b.evaluate(e => e.textContent.trim()) === label) return b.click(); throw new Error(`the payment page has no "${label}"`); };
+const closed = async (ms = 5000) => { for (let t = 0; t < ms; t += 100) { if (p.frames().length === 1) return true; await wait(100); } return false; };
 const billingNow = () => p.evaluate(async () => (await fetch('/api/billing')).json());
 
 try {
@@ -96,14 +102,33 @@ try {
   check((await phone('plans-m')) <= 0, 'the plans page has no sideways scroll on a phone');
   const tabs = (await browser.pages()).length;
   await clickText('Choose Premium');
-  check(await arrivesAt('/pay/') && (await browser.pages()).length === tabs, '“Choose” goes to the payment page in the same tab');
-  check((await text()).includes('Pay 39 EUR') && (await text()).includes(BUYER), 'which charges the founding price that was shown');
+  let pay = await payment();
+  check(p.url().startsWith(`${base}/plans`) && (await browser.pages()).length === tabs, '“Choose” opens the payment page over the plans, at the app’s own address');
+  const asked = await pay.evaluate(() => document.body.innerText);
+  check(asked.includes('Pay 39 EUR') && asked.includes(BUYER), 'which charges the founding price that was shown');
+  check(await pay.evaluate(() => document.featurePolicy.allowsFeature('payment')), 'and may offer Apple Pay and Google Pay');
+  await shot('pay-d', false);
+  await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 }); await wait(300); await shot('pay-m', false); await p.setViewport({ width: 1280, height: 900 });
+  await press(pay, 'Leave');
+  check(await closed() && p.url().startsWith(`${base}/plans`) && !(await text()).includes('Open your records'), 'left unpaid, the plans are there as they were, with the records open');
+  await clickText('Choose Premium');
+  await payment();
+  await p.keyboard.press('Escape');
+  check(await closed(), 'Escape closes it too, and “Choose” can be pressed again');
+
+  // Where the service does not let its page be framed, the tab goes to the page itself, and back.
+  await billing.order({ do: 'state', ref: 'none', frame: false });
+  await clickText('Choose Premium');
+  check(await arrivesAt('/pay/') && (await text()).includes('Pay 39 EUR'), 'a payment page that cannot be framed is gone to in this tab');
+  // The refusal asked for here is the service's own policy (`frame-ancestors`), not the app's: it is taken off the list of what was blocked.
+  blocked.splice(0, blocked.length, ...blocked.filter(b => !b.includes('frame-ancestors')));
   await clickText('Leave');
   check(await waitFor('You left the payment page. Nothing was charged.'), 'left unpaid, the password box says nothing was charged');
   await shot('left-d');
   await unlock();
   check(await waitFor('Choose Premium') && p.url().includes('/plans'), 'and the person is back at the plans');
   check((await billingNow()).plan === 'trial', 'with no plan bought');
+  await billing.order({ do: 'state', ref: 'none', frame: true });
 
   // The address alone gives nothing.
   await p.goto(`${base}/checkout/done?onorat=done&bought=premium`, { waitUntil: 'networkidle0' });
@@ -112,10 +137,13 @@ try {
   // Paid.
   await go('/plans');
   await waitFor('Choose Premium');
-  await clickText('Choose Premium');
-  await arrivesAt('/pay/');
-  await clickText('Pay');
-  check(await arrivesAt('/checkout/done') && await waitFor('Confirming your payment…', 5000), 'after paying, the page waits for the payment to be confirmed, before the password is asked');
+  // From the box a limit opens, over which the payment page opens: both are gone once it is paid.
+  await p.evaluate(() => window.dispatchEvent(new CustomEvent('spine:upgrade', { detail: { plan: 'premium', interval: 'year' } })));
+  check(await waitFor('Choose Premium yearly'), 'the box a limit opens offers the plan');
+  await clickText('Choose Premium yearly');
+  await press(await payment(), 'Pay');
+  check(await arrivesAt('/checkout/done') && await waitFor('Confirming your payment…', 5000), 'after paying, the page waits for the payment to be confirmed');
+  check(await closed() && !(await p.$('dialog')) && !(await text()).includes('Your password is asked next'), 'with the payment page and the box gone and the records still open');
   await shot('done-d-1-waiting');
   check(await waitFor('Premium is active.', 20000), 'and says the plan is active once it is');
   check(await waitFor('Invoice TST-0001 is on your account page.', 20000) && (await text()).includes('You paid €39 today.'), 'with what was paid and the invoice');
@@ -154,14 +182,12 @@ try {
   await go('/plans');
   await waitFor('100 more pages');
   await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim().startsWith('Add 100 pages for'))?.click());
-  check(await arrivesAt('/pay/'), 'a top-up goes to the payment page too');
-  await clickText('Pay');
-  check(await waitFor('100 pages added.', 25000), 'and its pages are added once it is paid');
+  await press(await payment(), 'Pay');
+  check(await waitFor('100 pages added.', 25000), 'a top-up is paid the same way, and its pages are added once it is');
   await go('/plans');
   await waitFor('100 more pages');
   await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim().startsWith('Add 100 pages for'))?.click());
-  await arrivesAt('/pay/');
-  await clickText('Pay');
+  await press(await payment(), 'Pay');
   check(await arrivesAt('/checkout/done') && await waitFor('Confirming your payment…', 5000), 'a second one is waited for, though pages of the first are left');
   check(await waitFor('100 pages added.', 25000), 'and said once it is paid');
 

@@ -5,7 +5,7 @@ import { StandInBilling, type Call } from './stand-in-billing.js';
 /**
  * The stand-in billing service over HTTP, for the browser checks (`web/browser-check/billing.mjs` starts it with tsx; it is in no build). It answers the app's calls, shows a page to pay
  * on and one for the card, and posts its signed events to Spine (`SPINE_ORIGIN`). A payment is confirmed `CONFIRM_MS` after the buyer has gone back, as a real one is, so the page after
- * paying is seen waiting. No provider is called and nothing is paid. `POST /stand-in` is the check's own hand on it: a plan held, a renewal that failed, a withdrawal paid back.
+ * paying is seen waiting. Opened over the app's page (`in=overlay`), it says to that page what the service's own does; `POST /stand-in` with `frame: false` has it refuse to be framed. No provider is called and nothing is paid. `POST /stand-in` is the check's own hand on it: a plan held, a renewal that failed, a withdrawal paid back.
  */
 const spine = process.env.SPINE_ORIGIN!;
 const eventsTo = process.env.SPINE_EVENTS_TO ?? spine;
@@ -25,12 +25,19 @@ async function send(events: BillingEvent[]): Promise<void> {
     }
   }
 }
+/** Whether the page to pay on may be shown over the app's: the service allows the site of the app's return address, and no other. */
+let framed = true;
+/** What the page in the frame tells the page it is over (`openCheckout` of the client listens): `data-say` at once, `data-press` when it is pressed. */
+const OVER_JS = `const say = text => parent.postMessage({ onorat: 'checkout', ...JSON.parse(text) }, ${JSON.stringify(spine)});
+for (const e of document.querySelectorAll('[data-say]')) say(e.dataset.say);
+for (const e of document.querySelectorAll('[data-press]')) e.addEventListener('click', () => say(e.dataset.press));`;
 const escaped = (text: string) => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
-const page = (body: string) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Payment (stand-in)</title><body style="font:16px system-ui;margin:3rem auto;max-width:28rem">${body}`;
+/** Every page's beginning. Its script does something only on a page that has something to say (`OVER_JS`). */
+const HEAD = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Payment (stand-in)</title><script src="/over.js" defer></script><body style="font:16px system-ui;margin:3rem auto;max-width:28rem">';
 
 http.createServer((req, res) => {
   const url = new URL(req.url ?? '/', service.origin);
-  const html = (body: string, status = 200) => { res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' }); res.end(page(body)); };
+  const html = (body: string, status = 200) => { res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': `frame-ancestors ${framed ? spine : "'none'"}` }); res.write(HEAD); res.end(body); };
   const to = (location: string) => { res.writeHead(303, { location }); res.end(); };
   const chunks: Buffer[] = [];
   req.on('data', (c: Buffer) => chunks.push(c));
@@ -41,16 +48,21 @@ http.createServer((req, res) => {
       const open = service.checkouts.find(c => c.id === paying[1]);
       if (!open) return html('<h1>No such page</h1>', 404);
       const price = service.prices().prices.find(p => p.id === open.price)!;
+      const over = url.searchParams.get('in') === 'overlay';
       if (req.method !== 'POST') {
         return html(`<h1>Pay ${escaped(String(price.amount))} EUR</h1><p>${escaped(price.product)}, for ${escaped(open.email)}. Nothing is paid here: this page stands in for the billing service’s.</p>
-          <form method="post" action="/pay/${open.id}/done"><button>Pay</button></form><p><a href="${escaped(spine)}/checkout/done?onorat=back">Leave</a></p>`);
+          <form method="post" action="/pay/${open.id}/done${over ? '?in=overlay' : ''}"><button>Pay</button></form>
+          ${over ? `<p data-say="${escaped(JSON.stringify({ type: 'ready' }))}"><button data-press="${escaped(JSON.stringify({ type: 'left' }))}">Leave</button></p>` : `<p><a href="${escaped(spine)}/checkout/done?onorat=back">Leave</a></p>`}`);
       }
       setTimeout(() => void send(service.pay(open.ref)), confirmMs);
-      return to(`${spine}/checkout/done?onorat=done&bought=${encodeURIComponent(price.product)}`);
+      const back = `${spine}/checkout/done?onorat=done&bought=${encodeURIComponent(price.product)}`;
+      return over ? html(`<h1 data-say="${escaped(JSON.stringify({ type: 'done', url: back }))}">Paid</h1>`) : to(back);
     }
+    if (url.pathname === '/over.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return void res.end(OVER_JS); }
     if (url.pathname.startsWith('/card/')) return html(`<h1>Your card</h1><p><a href="${escaped(spine)}/checkout/done?onorat=done">Return to Spine</a></p>`);
     if (url.pathname === '/stand-in' && req.method === 'POST') {
-      const order = JSON.parse(raw) as { do: 'hold' | 'fail' | 'settle' | 'refund' | 'invoices' | 'state'; ref: string; over?: Record<string, unknown>; count?: number };
+      const order = JSON.parse(raw) as { do: 'hold' | 'fail' | 'settle' | 'refund' | 'invoices' | 'state'; ref: string; over?: Record<string, unknown>; count?: number; frame?: boolean };
+      if (order.frame !== undefined) framed = order.frame;
       const held = service.of(order.ref);
       let events: BillingEvent[] = [];
       if (order.do === 'hold') { service.hold(order.ref, order.over); events = [service.changed(order.ref, ['started'])]; }

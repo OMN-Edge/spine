@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, type BillingView } from './api';
 import { msg } from './i18n';
 import { device } from './core/client';
@@ -43,7 +43,6 @@ export function planStanding(billing: BillingView): 'none' | 'running' | 'ending
  */
 export function usePageLimit(enabled: boolean): void {
   const [version, setVersion] = useState(0);
-  const grown = useRef<string | null>(null);
   useEffect(() => {
     const again = () => setVersion(v => v + 1);
     window.addEventListener(PLAN_CHANGED, again);
@@ -52,16 +51,19 @@ export function usePageLimit(enabled: boolean): void {
   useEffect(() => {
     if (!enabled) return;
     let live = true;
-    api.billing.get().then(async v => {
-      if (!live) return;
-      await device.setPlanLimits({ pages: v.enabled ? v.limits?.pages ?? null : null });
-      // What the plan lets be read changed here (a plan chosen, a top-up): what waited for it is read now, as its note promised, not at tomorrow's try.
-      const key = v.enabled ? `${v.plan}:${v.ai?.reading.allowance}:${v.addons?.page_topup.pages_left ?? 0}` : '';
-      if (grown.current !== null && grown.current !== key) await api.sourceFiles.retryWaiting({ plan: true });
-      grown.current = key;
-    }).catch(() => undefined);
+    api.billing.get().then(v => (live ? followPlan(v) : undefined)).catch(() => undefined);
     return () => { live = false; };
   }, [enabled, version]);
+}
+
+/** What the plan let be read when it was last told to the core. Kept outside the hook: the page after paying is drawn without the app's frame, which holds it, and a plan bought there is noticed when the frame is back. */
+let gave: string | null = null;
+export async function followPlan(v: BillingView): Promise<void> {
+  await device.setPlanLimits({ pages: v.enabled ? v.limits?.pages ?? null : null });
+  // What the plan lets be read changed here (a plan chosen, a top-up): what waited for it is read now, as its note promised, not at tomorrow's try.
+  const key = v.enabled ? `${v.plan}:${v.ai?.reading.allowance}:${v.addons?.page_topup.pages_left ?? 0}` : '';
+  if (gave !== null && gave !== key) await api.sourceFiles.retryWaiting({ plan: true });
+  gave = key;
 }
 
 /** Whether the account's plan has the assistant: yes where there are no plans (self-hosted), no while the plan is not known yet. */

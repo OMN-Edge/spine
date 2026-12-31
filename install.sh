@@ -421,11 +421,13 @@ function setup_nginx() {
   REPO_URL=$(env_value SPINE_REPO_URL | sed 's|/*$||')
   # SPINE_RELAY_URL is the address the page may send model calls to (docs/relay.md); it goes into the page's content security policy.
   RELAY_URL=$(env_value SPINE_RELAY_URL | sed 's|/*$||')
+  # SPINE_BILLING_URL is the one address whose page may open over the app's: the billing service's checkout (docs/billing.md, "Buying").
+  BILLING_URL=$(env_value SPINE_BILLING_URL | sed 's|/*$||')
   if [ -n "${REPO_URL}" ]; then
-    sed -e "s|SPINE_REPO_URL|${REPO_URL}|g" -e "s|SPINE_RELAY_URL|${RELAY_URL}|g" -e "s/SPINE_DOMAIN/${DOMAIN}/g" "${SPINE_DIR}/nginx/spine.conf"
+    sed -e "s|SPINE_REPO_URL|${REPO_URL}|g" -e "s|SPINE_RELAY_URL|${RELAY_URL}|g" -e "s|SPINE_BILLING_URL|${BILLING_URL}|g" -e "s/SPINE_DOMAIN/${DOMAIN}/g" "${SPINE_DIR}/nginx/spine.conf"
   else
     echo "SPINE_REPO_URL not set: no /source, /docs or /security redirects."
-    sed -e '/SPINE_REPO_URL/d' -e "s|SPINE_RELAY_URL|${RELAY_URL}|g" -e "s/SPINE_DOMAIN/${DOMAIN}/g" "${SPINE_DIR}/nginx/spine.conf"
+    sed -e '/SPINE_REPO_URL/d' -e "s|SPINE_RELAY_URL|${RELAY_URL}|g" -e "s|SPINE_BILLING_URL|${BILLING_URL}|g" -e "s/SPINE_DOMAIN/${DOMAIN}/g" "${SPINE_DIR}/nginx/spine.conf"
   fi | tee /etc/nginx/sites-available/spine > /dev/null
 
   ln -sf /etc/nginx/sites-available/spine /etc/nginx/sites-enabled/spine

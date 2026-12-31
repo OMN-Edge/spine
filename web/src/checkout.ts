@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { openCheckout } from '@omn-edge/onorat-client/checkout';
 import { api, ApiError, type Purchase } from './api';
 import { planChanged } from './billing';
 import { msg, useI18n } from './i18n';
@@ -30,13 +32,19 @@ export const RETRIED: Record<Retried, string> = {
 /** A refusal that is an outcome and no problem: nothing is owed any more (paid meanwhile, in another tab or by the provider's own next try). */
 export const retriedAs = (err: unknown): Retried | null => (err instanceof ApiError && err.code === 'nothing_owed' ? 'nothing' : null);
 
+/** The path in this app of the address the buyer comes back to. The client has checked that it is this site's. */
+export const pathOf = (address: string): string => { const { pathname, search } = new URL(address); return pathname + search; };
+
 /**
- * Buying: this tab goes to the billing service's payment page, where the details for the invoice, a code, the consent and the card are asked for, and comes back to `/checkout/done`
- * (`pages/CheckoutDone.tsx`). None of it is typed in Spine or reaches it. `busy` stays on until the page has gone, so a second press starts nothing; where the browser brings this
- * page back as it was (Back), it is off again.
+ * Buying: the billing service's payment page opens over this one, in a frame, and asks for the details for the invoice, a code, the consent and the card. None of it is typed in Spine
+ * or reaches it. Paid, the app goes on to `/checkout/done` (`pages/CheckoutDone.tsx`) without loading anew, so the records stay open; that it was paid is the server's to learn, from
+ * the signed event. Closed without paying, the person is where they were. Where the page cannot be framed (a proxy whose policy does not name the service, an address not saved there),
+ * the client sends this tab to the page itself, which comes back to the same address. `busy` stays on until the page has gone, so a second press starts nothing; where the browser
+ * brings this page back as it was (Back), it is off again.
  */
 export function useCheckout(): { buy: (what: Purchase) => Promise<void>; busy: boolean; error: string } {
   const { t } = useI18n();
+  const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -49,13 +57,22 @@ export function useCheckout(): { buy: (what: Purchase) => Promise<void>; busy: b
     setBusy(true);
     try {
       const { url } = await api.billing.checkout(what);
-      window.location.assign(url);
+      openCheckout(url, {
+        onDone: back => {
+          setBusy(false);
+          navigate(pathOf(back));
+          // A session that ended while the page was open: the address is loaded anew, which asks to sign in and comes back to it.
+          api.billing.get({ paid: true }).catch(err => { if (err instanceof ApiError && err.status === 401) window.location.assign(pathOf(back)); });
+        },
+        // Closed: unpaid, or paid a moment before it was. How the account stands is asked before anything can be bought again.
+        onLeft: () => { void api.billing.get({ paid: true }).then(planChanged, () => undefined).finally(() => setBusy(false)); },
+      });
     } catch (err) {
       setError(checkoutProblem(err, t('Could not open the payment page'), t));
       // What is on sale, or what the account has, is not what was shown: read again.
       if (err instanceof ApiError && err.code !== 'billing_unreachable') planChanged();
       setBusy(false);
     }
-  }, [t]);
+  }, [t, navigate]);
   return { buy, busy, error };
 }

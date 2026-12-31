@@ -58,7 +58,7 @@ Where this service offers it, the demo lets someone try Spine without an account
 
 ## Cookies and what the browser keeps
 
-We use no advertising or tracking cookies and nothing from third parties. The browser keeps only what the service needs or what you chose:
+We use no advertising or tracking cookies and nothing from third parties, except that when you buy, the billing service's payment page opens over ours, and it and the payment provider keep in your browser what they need to take the payment. The browser keeps only what the service needs or what you chose:
 
 - A **sign-in cookie**, so that you stay signed in, ended when you sign out or when the sign-in expires.
 - A **browser cookie** (one year) that lets us tell a browser you have signed in from before from a new one, so we can tell you about a new one.

@@ -57,7 +57,7 @@ execFileSync(path.join(root, 'node_modules/.bin/tsx'), ['src/testing/clinic/mixe
 const { truth, pageOf } = JSON.parse(fs.readFileSync(mixedFile.replace(/\.pdf$/, '.json'), 'utf8'));
 console.log(`mixed PDF: ${truth.length} pages of ${new Set(truth).size} documents, seed ${SEED}, ${REAL ? 'the real model' : 'the stand-in model'}`);
 
-const CSP = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', relayUrl);
+const CSP = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', relayUrl).replace('{$SPINE_BILLING_URL:}', '');
 http.createServer((req, res) => {
   const up = http.request({ host: '127.0.0.1', port, path: req.url, method: req.method, headers: req.headers }, r => { res.writeHead(r.statusCode, { ...r.headers, 'content-security-policy': CSP }); r.pipe(res); });
   req.pipe(up);

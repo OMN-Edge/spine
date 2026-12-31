@@ -52,7 +52,7 @@ const ownerId = execFileSync('node', ['browser-check/seed-lists.mjs', 'owner@exa
 await billing.order({ do: 'invoices', ref: ownerId, count: 60 });
 const fresh = cli('create-user', 'fresh@example.com').match(/password \(shown once\): (\S+)/)[1];
 
-const CSP = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', relayUrl);
+const CSP = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', relayUrl).replace('{$SPINE_BILLING_URL:}', '');
 http.createServer((req, res) => {
   const up = http.request({ host: '127.0.0.1', port, path: req.url, method: req.method, headers: req.headers }, r => { res.writeHead(r.statusCode, { ...r.headers, 'content-security-policy': CSP }); r.pipe(res); });
   answerWhenServerGone(up, res);

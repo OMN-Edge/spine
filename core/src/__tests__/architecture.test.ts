@@ -207,11 +207,12 @@ describe('S15 — billing is a service of its own, reached through the client it
   const NAME = '@omn-edge/onorat-client';
   const RELEASE = /^https:\/\/github\.com\/OMN-Edge\/onorat-client\/releases\/download\/v(\d+\.\d+\.\d+)\/omn-edge-onorat-client-\1\.tgz$/;
 
-  it('is declared by the server alone as one release\u2019s file, held by its hash in the lockfile, and has no copy in this repository', () => {
+  it('is declared by the server and the web app as the same release\u2019s file, held by its hash in the lockfile, and has no copy in this repository', () => {
     const of = (file: string) => JSON.parse(fs.readFileSync(path.join(repo, file), 'utf8')) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string>; workspaces?: string[] };
     const given = of('server/package.json').dependencies![NAME]!;
     expect(given).toMatch(RELEASE);
-    for (const other of ['package.json', 'core/package.json', 'web/package.json']) expect({ ...of(other).dependencies, ...of(other).devDependencies }, other).not.toHaveProperty(NAME);
+    expect(of('web/package.json').dependencies![NAME]).toBe(given);
+    for (const other of ['package.json', 'core/package.json']) expect({ ...of(other).dependencies, ...of(other).devDependencies }, other).not.toHaveProperty(NAME);
     const lock = JSON.parse(fs.readFileSync(path.join(repo, 'package-lock.json'), 'utf8')) as { packages: Record<string, { resolved?: string; integrity?: string }> };
     expect(lock.packages[`node_modules/${NAME}`]?.resolved).toBe(given);
     expect(lock.packages[`node_modules/${NAME}`]?.integrity).toMatch(/^sha512-/);
@@ -252,9 +253,9 @@ describe('S16 — Spine reaches billing through one folder', () => {
   const reaches = (spec: string) => packageOf(spec) === '@omn-edge/onorat-client';
   const PROVIDER = /stripe|billyou|anaf\b|efactura/i;
 
-  it('imports the service\u2019s client in that folder and nowhere else, by its name', () => {
-    const offenders = spine().flatMap(file => specifiers(file).filter(reaches).map(spec => `${rel(file)} -> ${spec}`));
-    expect(offenders).toEqual([]);
+  it('imports the service\u2019s client in that folder alone, by its name; the web app\u2019s one file that opens the checkout imports its browser part, which makes no call', () => {
+    const outside = spine().flatMap(file => specifiers(file).filter(reaches).map(spec => `${rel(file)} -> ${spec}`));
+    expect(outside).toEqual(['web/src/checkout.ts -> @omn-edge/onorat-client/checkout']);
     const inside = production('server').filter(f => rel(f).startsWith(SIDE)).flatMap(specifiers).filter(reaches);
     expect([...new Set(inside)]).toEqual(['@omn-edge/onorat-client']);
   });

@@ -210,7 +210,7 @@ Each is explained in [docs/design-decisions.md](docs/design-decisions.md). A tes
 - Every new query over the owner's documents uses `VISIBLE` (`store/sqlite/visibility.ts`).
 - A schema change other than a new defaulted column needs an empty database; there is no migration runner.
 - No model vendor's package outside `server/src/llm/adapters/` and `server/src/embedding/adapters/`, and `core` imports no native library.
-- Only `server/src/billing/` calls the billing service or imports its client; its address is a setting and written nowhere in the code, no code names a payment, invoicing or tax provider, and a limit reads Spine's own copy of the plan (S15, S16).
+- Only `server/src/billing/` calls the billing service or imports its client (`web/src/checkout.ts` imports the client's browser part, which opens the payment page); its address is a setting and written nowhere in the code, no code names a payment, invoicing or tax provider, and a limit reads Spine's own copy of the plan (S15, S16).
 - A new path to a model goes through the relay, which counts it; a new agent tool is `read` (or returns a proposal) and respects the share `Scope`.
 - A new share-copy column or table is named in `store/slice-policy.ts`; a scope is validated only in `share-scope.ts`.
 - A new screen string needs an entry in `ro.json`, `fr.json` and `de.json`, and one a share's reader meets (a file `ShareRouter.tsx` imports) in `it.json` and `es.json` too; a changed legal text raises its version.

@@ -84,6 +84,8 @@ services:
       SPINE_DOMAIN: ${SPINE_DOMAIN:?set SPINE_DOMAIN in .env}
       # The address the page may send model calls to (docs/relay.md); empty when there is none.
       SPINE_RELAY_URL: ${SPINE_RELAY_URL:-}
+      # The billing service, whose checkout opens over the app's page (docs/billing.md); empty when there are no plans.
+      SPINE_BILLING_URL: ${SPINE_BILLING_URL:-}
       # The relay's hostname when it runs here (the relay service above); its SPINE_RELAY_URL is https://<this name>
       SPINE_RELAY_DOMAIN: ${SPINE_RELAY_DOMAIN:-}
     volumes:

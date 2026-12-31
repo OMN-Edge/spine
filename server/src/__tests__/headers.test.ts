@@ -37,7 +37,7 @@ describe('the headers the server sets when no proxy of ours is in front', () => 
     const caddy = root('Caddyfile');
     const nginx = root('nginx/spine.conf');
     const mine = securityHeaders({});
-    const nginxValue = (header: string) => quoted(nginx.replace(/add_header /g, ''), header).replace('SPINE_RELAY_URL', '').replace(/ ;/g, ';').replace(/\s+/g, ' ').trim();
+    const nginxValue = (header: string) => quoted(nginx.replace(/add_header /g, ''), header).replace('SPINE_RELAY_URL', '').replace('SPINE_BILLING_URL', '').replace(/ ;/g, ';').replace(/\s+/g, ' ').trim();
     for (const [name, header] of [
       ['strict-transport-security', 'Strict-Transport-Security'],
       ['x-content-type-options', 'X-Content-Type-Options'],
@@ -46,7 +46,7 @@ describe('the headers the server sets when no proxy of ours is in front', () => 
       ['permissions-policy', 'Permissions-Policy'],
       ['content-security-policy', 'Content-Security-Policy'],
     ] as const) {
-      expect(mine[name], `Caddyfile ${header}`).toBe(quoted(caddy, header).replace('{$SPINE_RELAY_URL:}', '').replace(/ ;/g, ';').replace(/\s+/g, ' ').trim());
+      expect(mine[name], `Caddyfile ${header}`).toBe(quoted(caddy, header).replace('{$SPINE_RELAY_URL:}', '').replace('{$SPINE_BILLING_URL:}', '').replace(/ ;/g, ';').replace(/\s+/g, ' ').trim());
       expect(mine[name], `nginx ${header}`).toBe(nginxValue(header));
     }
   });
@@ -54,6 +54,14 @@ describe('the headers the server sets when no proxy of ours is in front', () => 
   it('name the relay in what the page may connect to, and only when there is one', () => {
     expect(contentSecurityPolicy('https://relay.example.test')).toContain("connect-src 'self' https://relay.example.test;");
     expect(contentSecurityPolicy(undefined)).toContain("connect-src 'self';");
+  });
+
+  it('let the billing service’s checkout alone open over the page, and only when there is one', () => {
+    expect(securityHeaders({ SPINE_BILLING_URL: 'https://billing.example.test' })['content-security-policy']).toContain("frame-src 'self' https://billing.example.test;");
+    expect(securityHeaders({})['content-security-policy']).toContain("frame-src 'self';");
+    // The proxies take the same address: from .env through Compose, and written in by install.sh.
+    expect(root('compose.yaml')).toContain('SPINE_BILLING_URL: ${SPINE_BILLING_URL:-}');
+    expect(root('install.sh').match(/s\|SPINE_BILLING_URL\|\$\{BILLING_URL\}\|g/g)).toHaveLength(2);
   });
 
   it('are off unless asked for', () => {

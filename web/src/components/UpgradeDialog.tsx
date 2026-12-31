@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { planFor, type Need, type PaidPlan } from 'spine-core/billing/plans';
 import { api, ApiError, type BillingView } from '../api';
 import { onUpgradeRequest, planChanged, type UpgradeRequest } from '../billing';
@@ -55,6 +55,9 @@ export function upgradeTitle(t: (text: string, values?: Record<string, string | 
 export function UpgradeHost() {
   const [request, setRequest] = useState<UpgradeRequest | null>(null);
   useEffect(() => onUpgradeRequest(setRequest), []);
+  // It belongs to the page it was opened over: once something is bought from it, the app goes on to the page that says so.
+  const { pathname } = useLocation();
+  useEffect(() => setRequest(null), [pathname]);
   return request ? <UpgradeDialog request={request} onClose={() => setRequest(null)} /> : null;
 }
 
