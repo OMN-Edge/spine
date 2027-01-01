@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { openCheckout } from '@omn-edge/onorat-client/checkout';
+import { openCheckout, openWithdrawal } from '@omn-edge/onorat-client/checkout';
 import { api, ApiError, type Purchase } from './api';
 import { planChanged } from './billing';
 import { msg, useI18n } from './i18n';
@@ -41,8 +41,10 @@ export const pathOf = (address: string): string => { const { pathname, search } 
  * the signed event. Closed without paying, the person is where they were. Where the page cannot be framed (a proxy whose policy does not name the service, an address not saved there),
  * the client sends this tab to the page itself, which comes back to the same address. `busy` stays on until the page has gone, so a second press starts nothing; where the browser
  * brings this page back as it was (Back), it is off again.
+ *
+ * `withdraw` opens the service's page to withdraw from a purchase the same way. The service confirms the withdrawal by mail and tells the server; closed, how the account stands is read again.
  */
-export function useCheckout(): { buy: (what: Purchase) => Promise<void>; busy: boolean; error: string } {
+export function useCheckout(): { buy: (what: Purchase) => Promise<void>; withdraw: () => Promise<void>; busy: boolean; error: string } {
   const { t } = useI18n();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
@@ -74,5 +76,18 @@ export function useCheckout(): { buy: (what: Purchase) => Promise<void>; busy: b
       setBusy(false);
     }
   }, [t, navigate]);
-  return { buy, busy, error };
+  const withdraw = useCallback(async () => {
+    setError('');
+    setBusy(true);
+    try {
+      const { url } = await api.billing.withdrawalPage();
+      openWithdrawal(url, { onLeft: () => { void api.billing.get({ paid: true }).then(planChanged, () => undefined).finally(() => setBusy(false)); } });
+    } catch (err) {
+      setError(checkoutProblem(err, t('Could not open the page to withdraw'), t));
+      // What can be withdrawn from is not what was shown: read again.
+      if (err instanceof ApiError && err.code !== 'billing_unreachable') planChanged();
+      setBusy(false);
+    }
+  }, [t]);
+  return { buy, withdraw, busy, error };
 }

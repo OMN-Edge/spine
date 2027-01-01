@@ -8,7 +8,6 @@ import { publicUrl, ConfigError } from 'spine-core/config.js';
 import { loadConfig, loadMailConfig, loadRegistrationMode } from '../config.js';
 import { resetMail, verificationMail } from '../identity/index.js';
 import { invoiceReadyMail } from '../plans/invoice-mail.js';
-import { withdrawalReceivedMail } from '../plans/withdrawal-mail.js';
 
 /** A mail's own words, without the footer every mail ends with (why it was sent, that it never carries the records, how to reach the operator). */
 const bodyOf = (text: string) => text.split('\n--\n')[0];
@@ -236,7 +235,6 @@ describe('the mail about an invoice', () => {
     const late = { ...bought, renewal: { at: '2027-11-28T22:30:00.000Z', minor: 3900, currency: 'EUR' } };
     expect(said(invoiceReadyMail({ ...to('en'), time_zone: 'Europe/Bucharest' }, late).text)).toContain('It renews on 29 November 2027');
     expect(said(invoiceReadyMail(to('en'), late).text)).toContain('It renews on 28 November 2027');
-    expect(said(withdrawalReceivedMail({ ...to('ro'), time_zone: 'Europe/Bucharest' }, '2026-11-28T22:30:00.000Z', { name: null, plan: 'premium', interval: 'year', boughtAt: null }).text)).toContain('din 29 noiembrie 2026');
     // A thing bought once renews nothing; a plan that is ending, or whose next payment the provider could not say, names no renewal.
     const once = said(invoiceReadyMail(to('en'), { ...bought, reason: 'once', what: 'Spine page top-up (100 pages)', totalMinor: 500 }).text);
     expect(once).toContain('You bought Spine page top-up (100 pages) for €5.00.');

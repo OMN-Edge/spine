@@ -8,16 +8,17 @@ import { grantOnce, takeBack } from '../plans/addons.js';
 import { noteInviteePurchase } from '../plans/invitations.js';
 import { invoiceReadyMail } from '../plans/invoice-mail.js';
 import { planPausedMail } from '../plans/plan-mail.js';
-import { withdrawalAcceptedMail } from '../plans/withdrawal-mail.js';
+import { withdrawalDecidedMail } from '../plans/withdrawal-mail.js';
 import { utcDay } from '../plans/window.js';
 import { logFailure } from '../failure.js';
 import { forgetCustomer, forgetPrices, type BillingEvent, type Subscription, type SubscriptionChange } from './client.js';
 import { invoiceMailOn } from './settings.js';
-import { keepPlan, noteWithdrawal } from './subscription.js';
+import { keepPlan, noteWithdrawal, withdrawalOpenNow } from './subscription.js';
+import { topupWithdrawn } from './withdrawal.js';
 
 /**
  * Spine's reactions to what billing tells it (docs/billing.md, "Events"), in Spine's own terms: what its plans, seats and gates read (its copy of the subscription), an invitation
- * rewarded, the pages of a top-up given and taken back, and its own mails, in the person's language. The service posts each event signed; `receive.ts` checks it and calls this once.
+ * rewarded, the pages of a top-up given and taken back (when it is paid back or withdrawn from), and its own mails, in the person's language. The service posts each event signed; `receive.ts` checks it and calls this once.
  * Throwing tells the service the event was not applied, so it comes again; what is done once (a top-up's pages) is claimed under the account first. An event of a kind Spine has no
  * use for (a payment link's, a platform's) changes nothing.
  */
@@ -45,11 +46,24 @@ export async function onBillingEvent(event: BillingEvent): Promise<void> {
       return;
     }
     case 'invoice.made': return invoiceMade(store, event.data);
+    case 'withdrawal.requested': {
+      // The service has confirmed it to the buyer and told the seller, and ends a plan by itself (`subscription.changed` says so).
+      const { customer, payment, bought, requested_at: at } = event.data;
+      if (!(await store.users.findById(customer))) return;
+      if (payment === null) {
+        await noteWithdrawal(store, customer, at);
+        // Told late, it may be decided already: billing's answer now is the last word.
+        await withdrawalOpenNow(store, customer);
+      }
+      else if (!bought || (bought.kind === 'addon' && bought.addon === 'page_topup')) await topupWithdrawn(store, customer, payment);
+      return;
+    }
     case 'withdrawal.decided': {
-      // Decided: the request is no longer open (`subscription.ts`), before anything is mailed.
-      await noteWithdrawal(store, event.data.customer, null);
-      const user = await store.users.findById(event.data.customer);
-      if (user) await sendQuietly(withdrawalAcceptedMail(recipientOf(user), event.data.refunded_minor, event.data.currency), 'a withdrawal mail');
+      const { customer, payment, name, refunded_minor: refunded, currency, reason } = event.data;
+      // Decided: the request from a plan is no longer open (`subscription.ts`), before anything is mailed. One from a top-up never held up a plan.
+      if (payment === null) await noteWithdrawal(store, customer, null);
+      const user = await store.users.findById(customer);
+      if (user) await sendQuietly(withdrawalDecidedMail(recipientOf(user), { name, plan: payment === null, refundedMinor: refunded, currency, nothing: reason !== null }), 'a withdrawal mail');
       return;
     }
     default: return;

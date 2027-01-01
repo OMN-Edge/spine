@@ -164,7 +164,10 @@ describe('the Romanian interface', () => {
   const FORMAL = /(?<![\p{L}-])(dumneavoastră|dvs|vă|Vă|vostru|voastră|puteți|aveți|sunteți|alegeți|încercați|apăsați|introduceți|deschideți)(?![\p{L}])|-vă(?![\p{L}])|(?<![\p{L}])v-\p{L}/u;
 
   it('addresses the reader as "tu" and never as "dumneavoastră"', () => {
-    expect(Object.entries(ro).filter(([, value]) => FORMAL.test(value)).map(([key]) => key)).toEqual([]);
+    // The button to withdraw carries the words the law gives it (OUG 34/2014 art. 11^1, docs/billing.md), which are formal.
+    const LAW = { 'Withdraw from contract here': 'Retrageți-vă din contract aici' };
+    expect(ro).toMatchObject(LAW);
+    expect(Object.entries(ro).filter(([key, value]) => !(key in LAW) && FORMAL.test(value)).map(([key]) => key)).toEqual([]);
   });
 
   it('calls what a person keeps "documente", never "înregistrările"', () => {

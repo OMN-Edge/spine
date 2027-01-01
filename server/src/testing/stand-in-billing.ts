@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { signEvent, SIGNATURE_HEADER, type BillingEvent, type Company, type Customer, type Invoice, type OnoratApi, type Price, type PriceList, type Subscription, type SubscriptionChange } from '@omn-edge/onorat-client';
+import { signEvent, SIGNATURE_HEADER, type BillingEvent, type Company, type Customer, type Invoice, type OncePurchase, type OnoratApi, type Price, type PriceList, type Subscription, type SubscriptionChange } from '@omn-edge/onorat-client';
 
 /**
  * A billing service for the tests and the browser checks, kept in memory: the calls Spine makes, answered as the service's reference says (docs/billing.md), and its events, signed with
@@ -14,7 +14,9 @@ const AMOUNTS: Array<[product: string, period: Price['period'], minor: number]> 
 ];
 const DAY = 86_400_000;
 
-interface Held { subscription: Subscription | null; withdrawal: boolean; paidAt: string | null; invoices: Array<Invoice & { pdf: Uint8Array }>; deleted: boolean; email: string | null; details: boolean }
+/** A thing bought once: what the service holds of it, and when it was withdrawn from. */
+interface Once { payment: string; addon: string; name: string; at: string; minor: number; used: OncePurchase['used']; withdrawnAt: string | null }
+interface Held { subscription: Subscription | null; withdrawal: boolean; withdrawnAt?: string | null; once: Once[]; paidAt: string | null; invoices: Array<Invoice & { pdf: Uint8Array }>; deleted: boolean; email: string | null; details: boolean }
 export interface Call { method: string; path: string; query: URLSearchParams; body: Record<string, unknown> }
 type Answer = { status: number; json?: unknown; bytes?: Uint8Array };
 /** What the client says a call answers: each answer below is held to it when the tests are type-checked, so the stand-in cannot drift from the client's types. */
@@ -27,7 +29,7 @@ export class StandInBilling {
   readonly customers = new Map<string, Held>();
   readonly calls: Call[] = [];
   /** The payment pages opened, newest last. */
-  readonly checkouts: Array<{ id: string; ref: string; price: string; addon: string | null; email: string; language: string | null; top: boolean }> = [];
+  readonly checkouts: Array<{ id: string; ref: string; price: string; addon: string | null; email: string; language: string | null; name?: string; top: boolean }> = [];
   /** The products on sale; one taken out is not in the prices. */
   onSale = new Set(AMOUNTS.map(([product]) => product));
   founding: { total: number; left: number; shown: boolean } | null = { total: 500, left: 500, shown: true };
@@ -38,7 +40,7 @@ export class StandInBilling {
 
   of(ref: string): Held {
     let held = this.customers.get(ref);
-    if (!held) { held = { subscription: null, withdrawal: false, paidAt: null, invoices: [], deleted: false, email: null, details: false }; this.customers.set(ref, held); }
+    if (!held) { held = { subscription: null, withdrawal: false, once: [], paidAt: null, invoices: [], deleted: false, email: null, details: false }; this.customers.set(ref, held); }
     return held;
   }
   priceId = (product: string, period: string): string => `price_${product}_${period}`;
@@ -46,10 +48,10 @@ export class StandInBilling {
 
   prices(): PriceList {
     return {
-      currency: 'EUR', currencies: ['EUR'],
+      currency: 'EUR', currencies: ['EUR'], items: [],
       prices: AMOUNTS.filter(([product]) => this.onSale.has(product)).map(([product, period, minor]) => ({
         id: this.priceId(product, period), product, period, amount_minor: minor, amount: minor / 100,
-        places: product === 'founding' && this.founding ? { ...this.founding, sold_out: this.founding.left === 0 } : null,
+        places: product === 'founding' && this.founding ? { ...this.founding, sold_out: this.founding.left === 0 } : null, buyers: 'people', by_use: false,
       })),
     };
   }
@@ -77,7 +79,11 @@ export class StandInBilling {
     const running = !!sub && !sub.granted && sub.status !== 'canceled';
     const until = held.paidAt ? Date.parse(held.paidAt) + 14 * DAY : 0;
     return {
-      ref, subscription: sub, withdrawal: { allowed: !held.withdrawal && running && until > this.now(), until: held.paidAt ? this.iso(until) : null, requested: held.withdrawal },
+      ref, subscription: sub, withdrawal: { allowed: !held.withdrawal && running && until > this.now(), until: held.paidAt ? this.iso(until) : null, requested: held.withdrawal, requested_at: held.withdrawal ? held.withdrawnAt ?? this.iso() : null },
+      purchases: held.once.map(o => {
+        const last = Date.parse(o.at) + 14 * DAY;
+        return { payment: o.payment, addon: o.addon, name: o.name, bought_at: o.at, paid_minor: o.minor, currency: 'EUR', used: o.used, withdrawal: { allowed: !o.withdrawnAt && last > this.now() && !(o.used && o.used.used >= o.used.total), until: this.iso(last), requested: !!o.withdrawnAt, requested_at: o.withdrawnAt } };
+      }),
       first_payment: held.paidAt, has_details: held.details, next_payment: running && !sub.cancel_scheduled ? { minor: this.amountOf(sub), currency: 'EUR', at: sub.current_period_end } : null,
       currency: running ? 'EUR' : null, manageable: running, payable: running,
     };
@@ -105,6 +111,7 @@ export class StandInBilling {
     const payment = `pay_${open.id}`;
     const events: BillingEvent[] = [];
     if (price.period === 'once') {
+      held.once.unshift({ payment, addon: open.addon ?? price.product, name: '100 more pages', at: this.iso(), minor: price.minor, used: null, withdrawnAt: null });
       events.push(this.event('payment.succeeded', { customer: ref, payment, bought: { kind: 'addon', addon: open.addon ?? price.product, quantity: 1 } }));
     } else {
       this.hold(ref, { plan: price.product, interval: price.period });
@@ -116,6 +123,28 @@ export class StandInBilling {
     held.invoices.unshift({ ref: `inv_${open.id}`, number, at: this.iso(), credit_note: false, what, total_minor: price.minor, currency: 'EUR', pdf: Buffer.from('%PDF-1.4\n% an invented invoice\n%%EOF\n') });
     events.push(this.event('invoice.made', { customer: ref, number, credit: false, reason: price.period === 'once' ? 'once' : 'purchase', what, total_minor: price.minor, currency: 'EUR', next_payment: this.customer(ref).next_payment, after_withdrawal: false }));
     return events;
+  }
+
+  /** The buyer withdraws on the page, from the plan (`payment` null) or from a thing bought once: what the service then holds, and the events it sends. */
+  withdraw(ref: string, payment: string | null = null): BillingEvent[] {
+    const held = this.of(ref);
+    const at = this.iso();
+    if (payment !== null) {
+      const once = held.once.find(o => o.payment === payment);
+      if (!once) throw new Error('no such purchase');
+      once.withdrawnAt = at;
+      return [this.event('withdrawal.requested', { customer: ref, payment, bought: { kind: 'addon', addon: once.addon, quantity: 1 }, name: once.name, requested_at: at })];
+    }
+    const plan = held.subscription!.plan;
+    held.withdrawal = true;
+    held.withdrawnAt = at;
+    held.subscription = { ...held.subscription!, status: 'canceled', current_period_end: at, updated_at: new Date(this.now() + 1).toISOString() };
+    return [this.event('withdrawal.requested', { customer: ref, payment: null, bought: { kind: 'plan', plan }, name: 'Spine Premium', requested_at: at }), this.changed(ref, ['ended'])];
+  }
+  /** The seller's answer to a withdrawal. */
+  decided(ref: string, over: Partial<Extract<BillingEvent, { type: 'withdrawal.decided' }>['data']> = {}): BillingEvent {
+    if (!over.payment) this.of(ref).withdrawal = false;
+    return this.event('withdrawal.decided', { customer: ref, payment: null, bought: null, name: 'Spine Premium', refunded_minor: 4900, currency: 'EUR', reason: null, ...over });
   }
 
   private refuse = (status: number, code: string, error = code): Answer => ({ status, json: { error, code } });
@@ -152,7 +181,7 @@ export class StandInBilling {
         if (price.product === 'founding' && this.founding && this.founding.left < 1) return this.refuse(409, 'sold_out');
         held.email = String(body.email);
         const id = createHash('sha256').update(`${ref}:${this.checkouts.length}`).digest('hex').slice(0, 16);
-        this.checkouts.push({ id, ref, price: String(body.price), addon: (body.addon as string | undefined) ?? null, email: String(body.email), language: (body.language as string | null | undefined) ?? null, top: body.top === true });
+        this.checkouts.push({ id, ref, price: String(body.price), addon: (body.addon as string | undefined) ?? null, email: String(body.email), language: (body.language as string | null | undefined) ?? null, ...(body.name ? { name: String(body.name) } : {}), top: body.top === true });
         return says<'checkout'>({ url: `${this.origin}/pay/${id}` });
       }
       case 'POST /change/preview':
@@ -177,16 +206,13 @@ export class StandInBilling {
         return says<'setRenewal'>(touch({ cancel_scheduled: body.renews !== true }));
       }
       case 'GET /withdrawal': return says<'withdrawal'>(this.customer(ref).withdrawal);
-      case 'POST /withdrawal': {
-        if (held.withdrawal) return this.refuse(409, 'withdrawal_open');
-        if (!this.customer(ref).withdrawal.allowed) return this.refuse(409, 'withdrawal_not_allowed');
-        held.withdrawal = true;
-        return DONE;
-      }
-      case 'POST /subscription/end': {
-        if (!sub || !held.withdrawal) return { status: 200, json: { ended: false } };
-        touch({ status: 'canceled', current_period_end: this.iso() });
-        return { status: 200, json: { ended: true } };
+      case 'POST /withdrawal/page': {
+        for (const said of (body.used ?? []) as Array<{ payment: string; used: number; total: number }>) {
+          const once = held.once.find(o => o.payment === said.payment);
+          if (!once) return this.refuse(404, 'no_such_purchase');
+          once.used = { used: said.used, total: said.total };
+        }
+        return says<'withdrawalPage'>({ url: `${this.origin}/withdraw/${encodeURIComponent(ref)}` });
       }
       case 'GET /invoices': {
         const limit = Number(call.query.get('limit') ?? 20), offset = Number(call.query.get('offset') ?? 0);
@@ -203,6 +229,15 @@ export class StandInBilling {
         return DONE;
       }
       default: {
+        const use = /^PUT \/purchases\/([^/]+)\/used$/.exec(what);
+        if (use) {
+          const once = held.once.find(o => o.payment === decodeURIComponent(use[1]!));
+          if (!once) return this.refuse(404, 'no_such_purchase');
+          const said = { used: Number(body.used), total: Number(body.total) };
+          if (once.withdrawnAt && once.used && said.used >= once.used.used) return this.refuse(409, 'already_withdrawn');
+          once.used = said;
+          return DONE;
+        }
         const pdf = /^GET \/invoices\/([^/]+)\/pdf$/.exec(what);
         const invoice = pdf ? held.invoices.find(i => i.ref === decodeURIComponent(pdf[1]!)) : null;
         return invoice ? { status: 200, bytes: invoice.pdf } : { status: 404, json: { error: 'not found' } };

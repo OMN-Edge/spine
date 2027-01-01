@@ -49,7 +49,7 @@ describe('plans and payment', () => {
       expect((await get('/api/billing')).json()).toEqual({ enabled: false });
       expect((await get('/api/pricing', {})).json()).toEqual({ enabled: false });
       expect(await accountEntitlements(OWNER_ID)).toBeNull();
-      for (const url of ['/api/billing/checkout', '/api/billing/withdraw', '/api/billing/retry', '/api/billing/portal']) expect((await post(url, { interval: 'year' })).statusCode, url).toBe(404);
+      for (const url of ['/api/billing/checkout', '/api/billing/withdrawal/page', '/api/billing/retry', '/api/billing/portal']) expect((await post(url, { interval: 'year' })).statusCode, url).toBe(404);
       expect((await app.inject({ method: 'PUT', url: '/api/billing/renewal', headers: { cookie }, payload: { renews: true } })).statusCode).toBe(404);
       expect((await app.inject({ method: 'POST', url: '/api/billing/events', headers: { 'content-type': 'application/json' }, payload: '{}' })).statusCode).toBe(404);
     });
@@ -206,6 +206,16 @@ describe('plans and payment', () => {
   });
 
   describe('buying', () => {
+    it('gives the payment page the account’s name to start the invoice’s form with, where it has one', async () => {
+      on();
+      const user = await account('buys-named');
+      await post('/api/billing/checkout', { plan: 'essential', interval: 'month' }, user.cookie);
+      expect(service.checkouts.at(-1)).not.toHaveProperty('name');
+      await getAccountsStore().users.setDisplayName(user.id, ' Ana Exemplu ');
+      await post('/api/billing/checkout', { plan: 'premium', interval: 'month' }, user.cookie);
+      expect(service.checkouts.at(-1)!.name).toBe('Ana Exemplu');
+    });
+
     it('opens billing’s payment page for the plan, naming the account by its id, with its address and language, and gives nothing yet', async () => {
       on();
       const user = await account('buys');

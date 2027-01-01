@@ -8,7 +8,6 @@ import { seatsTitle } from './SeatsCard';
 import ro from '../i18n/ro.json';
 import accountSource from '../pages/Account.tsx?raw';
 import planCardSource from './PlanCard.tsx?raw';
-import WithdrawForm from './WithdrawForm';
 
 /**
  * The account's plan tile, in each state it must handle. What the plan is comes from the server; the card is changed on
@@ -152,22 +151,21 @@ describe('the plan tile', () => {
 
   it('tells withdrawing from cancelling, inside the fourteen days only, and keeps the withdrawal off the row of actions', () => {
     const page = draw(paid({}, { withdrawal: { allowed: true, until: '2026-12-12T00:00:00.000Z', requested: false } } as Partial<BillingView>));
-    expect(page).toContain('Bought in the last 14 days? You can withdraw instead and get your money back.');
+    expect(page).toContain('Bought in the last 14 days? You can withdraw instead and get your money back, less the days that have passed.');
     // The rule as the law has it, said the same as the policy and the mail: carried out, not asked for, less the days gone.
     const source = planCardSource;
     expect(source).toContain('Your plan ends, and within 14 days we pay back what you paid less the days that have passed');
     expect(source).not.toContain('If we accept');
-    expect(page.indexOf('Change card')).toBeLessThan(page.indexOf('Withdraw from this purchase'));
-    expect(draw(paid())).not.toContain('Withdraw from this purchase');
+    expect(page.indexOf('Change card')).toBeLessThan(page.indexOf('Withdraw from contract here'));
+    expect(draw(paid())).not.toContain('Withdraw from contract here');
   });
 
-  it('asks for what the law lists before a withdrawal is sent: the name, the purchase, where the confirmation goes, and a button that says only “Confirm withdrawal”', () => {
-    const html = renderToStaticMarkup(<WithdrawForm what="Premium, yearly" name="Ana Exemplu" email="ana@spine.test" busy={false} keep="Keep my plan" onConfirm={() => {}} onClose={() => {}}>x</WithdrawForm>);
-    expect(html).toContain('value="Ana Exemplu"');
-    for (const said of ['Your name', 'Premium, yearly', 'ana@spine.test']) expect(html).toContain(said);
-    expect(html).toMatch(/<button type="submit"[^>]*>Confirm withdrawal<\/button>/);
-    // The words the law gives, in the law's own language.
-    expect((ro as Record<string, string>)['Confirm withdrawal']).toBe('Confirmați retragerea');
+  it('offers withdrawing from the extra pages by themselves, in the words the law gives, while there is a day to do it by', () => {
+    const pages = (withdraw_until: string | null) => draw(paid({}, { addons: { page_topup: { buyable: true, pages_left: 60, withdraw_until } } } as Partial<BillingView>));
+    expect(pages('2027-01-14T12:00:00.000Z')).toContain('You can withdraw from the extra pages you bought until');
+    expect(pages('2027-01-14T12:00:00.000Z')).toContain('Withdraw from contract here');
+    expect(pages(null)).not.toContain('Withdraw from contract here');
+    expect((ro as Record<string, string>)['Withdraw from contract here']).toBe('Retrageți-vă din contract aici');
   });
 
   it('says only that the plan ends once a withdrawal is asked for: no renewal, and nothing to change, cancel or add to; the card and the payments stay', () => {

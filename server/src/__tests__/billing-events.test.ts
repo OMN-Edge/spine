@@ -189,7 +189,7 @@ describe('billing’s events', () => {
     delete process.env.SPINE_INVOICING_MAIL;
     // A withdrawal paid back is told by its own mail, and its credit note by none.
     await store().plans.setWithdrawal(user.id, new Date().toISOString());
-    await tell(app, service, service.event('withdrawal.decided', { customer: user.id, refunded_minor: 4900, currency: 'EUR' }));
+    await tell(app, service, service.decided(user.id));
     await tell(app, service, service.event('invoice.made', { ...made, credit: true, after_withdrawal: true }));
     expect(sent).toHaveLength(1);
     expect(await store().plans.withdrawalOf(user.id)).toBeNull();

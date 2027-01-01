@@ -3,12 +3,13 @@ import { logger } from 'spine-core/logger.js';
 import type { AccountsStore, PlanState, PlanStateInput } from 'spine-core/store/types.js';
 import { reasonOf } from '../failure.js';
 import { billing, customerNow, forgetCustomer, type Customer, type Subscription } from './client.js';
+import { withdrawalsInStep } from './withdrawal.js';
 
 /**
  * Spine's copy of each account's plan (`store.plans`, the `plan_state` table): what its plans, seats, meters and gates read (`server/src/plans/`), so a limit never waits on billing
  * and holds while billing does not answer. Written from every `subscription.changed` (`events.ts`) and from what billing answers when an account's page asks how it stands, so an
  * event that never arrived is made up for the next time the person looks. Each word is kept by the time billing last changed the subscription (`updated_at`): a later one replaces an
- * earlier one and never the other way. An open withdrawal is Spine's own request, kept until billing says it is decided.
+ * earlier one and never the other way. An open withdrawal from the plan is noted when billing tells of it (`withdrawal.requested`, or its answer), and kept until it says it is decided.
  */
 export const subscriptionOf = (store: AccountsStore, userId: string): Promise<PlanState | null> => store.plans.get(userId);
 
@@ -18,20 +19,25 @@ export async function* subscriptions(store: AccountsStore, page = 500): AsyncGen
   for (let offset = 0; offset < total; offset += page) yield* await store.plans.list(page, offset);
 }
 
-/** The account's request to withdraw from its purchase that billing has not decided yet, and when it was made: noted when Spine asks (`routes/billing.ts`), cleared by `withdrawal.decided`. */
-export async function withdrawalOpen(store: AccountsStore, userId: string, { confirm }: { confirm?: (userId: string) => Promise<boolean> } = {}): Promise<{ requested_at: string } | null> {
+/** The account's request to withdraw from its plan that is not decided yet, and when it was made, as Spine has noted it (`withdrawal.requested` and `withdrawal.decided`, `events.ts`). */
+export async function withdrawalOpen(store: AccountsStore, userId: string): Promise<{ requested_at: string } | null> {
   const at = await store.plans.withdrawalOf(userId);
-  if (!at) return null;
-  // Where a purchase is refused on it, billing is asked whether the request is still open: a decision whose word never reached Spine would otherwise refuse the account for good.
-  // It is asked only when the mark is there, which is rare, so a purchase does not wait on billing otherwise.
-  if (confirm && !(await confirm(userId))) { await store.plans.setWithdrawal(userId, null); return null; }
-  return { requested_at: at };
+  return at ? { requested_at: at } : null;
 }
 
-/** Whether billing still has the account's withdrawal open (what `withdrawalOpen` confirms its mark with before a purchase is refused on it). */
-export const stillRequested = async (userId: string): Promise<boolean> => (await billing().withdrawal(userId)).requested;
+/**
+ * The same as billing says it now, with Spine's note brought up to it: asked before a plan is bought or changed, since either word may not have reached Spine. A request it did not hear
+ * of would let another plan be bought over one being paid back, and a decision it did not hear of would refuse the account for good.
+ */
+export async function withdrawalOpenNow(store: AccountsStore, userId: string): Promise<boolean> {
+  const { requested, requested_at: at } = await billing().withdrawal(userId);
+  const noted = await store.plans.withdrawalOf(userId);
+  if (requested && !noted) await noteWithdrawal(store, userId, at ?? new Date().toISOString());
+  if (!requested && noted) await noteWithdrawal(store, userId, null);
+  return requested;
+}
 
-/** Notes the account's request to withdraw (when billing took it), or that billing decided it (null). */
+/** Notes the account's request to withdraw from its plan (when billing took it), or that billing decided it (null). */
 export const noteWithdrawal = (store: AccountsStore, userId: string, requestedAt: string | null): Promise<void> => store.plans.setWithdrawal(userId, requestedAt);
 
 /** The products that are plans, by their ids at billing, and the plan each gives: the founding price is a price of Premium. */
@@ -63,6 +69,7 @@ export async function customerInStep(store: AccountsStore, userId: string, optio
     const customer = await customerNow(userId, options);
     if (customer.subscription) await keepPlan(store, userId, customer.subscription);
     else await closeOldPlan(store, userId);
+    await withdrawalsInStep(store, userId, customer);
     return customer;
   } catch (err) {
     logger.warn('billing did not say how an account stands; Spine’s own copy is shown', { account: userId, reason: reasonOf(err) });

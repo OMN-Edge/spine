@@ -68,8 +68,9 @@ const unlock = async () => {
 const go = async route => { await p.goto(`${base}${route}`, { waitUntil: 'networkidle0' }); await unlock(); };
 /** Waits for the tab to be at an address that holds `part`. */
 const arrivesAt = async (part, ms = 20000) => { for (let t = 0; t < ms; t += 100) { if (p.url().includes(part)) return true; await wait(100); } return false; };
-/** The page to pay on, once it is open over ours and drawn. */
-const payment = async (ms = 20000) => { for (let t = 0; t < ms; t += 100) { const f = p.frames().find(f => f !== p.mainFrame() && f.url().includes('/pay/')); if (f && await f.$('button').catch(() => null)) return f; await wait(100); } throw new Error('the payment page did not open over the app'); };
+/** A page of the billing service's, once it is open over ours and drawn: the one to pay on, or to withdraw on. */
+const over = async (part, ms = 20000) => { for (let t = 0; t < ms; t += 100) { const f = p.frames().find(f => f !== p.mainFrame() && f.url().includes(part)); if (f && await f.$('button').catch(() => null)) return f; await wait(100); } throw new Error(`the page ${part} did not open over the app`); };
+const payment = ms => over('/pay/', ms);
 const press = async (frame, label) => { for (const b of await frame.$$('button')) if (await b.evaluate(e => e.textContent.trim()) === label) return b.click(); throw new Error(`the payment page has no "${label}"`); };
 const closed = async (ms = 5000) => { for (let t = 0; t < ms; t += 100) { if (p.frames().length === 1) return true; await wait(100); } return false; };
 const billingNow = () => p.evaluate(async () => (await fetch('/api/billing')).json());
@@ -209,18 +210,34 @@ try {
 
   // Withdrawing.
   await go('/account');
-  await waitFor('Withdraw from this purchase');
-  await clickText('Withdraw from this purchase');
-  await waitFor('Confirm withdrawal');
-  check((await text()).includes('The confirmation goes to'), 'a withdrawal shows what it is from and where its confirmation goes before it is sent');
-  await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Confirm withdrawal')?.scrollIntoView({ block: 'center' }));
+  check(await waitFor('Withdraw from contract here') && (await text()).includes('You can withdraw from the extra pages you bought until'), 'the account page offers withdrawing from the plan and from the extra pages');
+  await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Withdraw from contract here')?.scrollIntoView({ block: 'center' }));
   await shot('account-d-4-withdraw', false);
   await p.setViewport({ width: 390, height: 844 });
-  await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Confirm withdrawal')?.scrollIntoView({ block: 'center' }));
+  await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Withdraw from contract here')?.scrollIntoView({ block: 'center' }));
   await shot('account-m-4-withdraw', false);
   await p.setViewport({ width: 1280, height: 900 });
-  await clickText('Confirm withdrawal');
-  check(await waitFor('You have withdrawn from this purchase.'), 'a purchase is withdrawn from in the app');
+  // Closed without confirming, nothing has changed.
+  const pagesLeft = async () => (await billingNow()).addons.page_topup.pages_left;
+  await clickText('Withdraw from contract here');
+  await press(await over('/withdraw/'), 'Close');
+  check(await closed() && (await billingNow()).plan === 'family' && await pagesLeft() === 200, 'the page to withdraw on opens over the account, and closing it changes nothing');
+  // From one of the two top-ups: its pages go, the plan stays.
+  await waitFor('Withdraw from contract here');
+  await wait(1500);
+  await clickText('Withdraw from contract here');
+  await press(await over('/withdraw/'), 'Confirm withdrawal: pages');
+  await wait(1500);
+  await press(await over('/withdraw/'), 'Close');
+  for (let t = 0; t < 10000 && await pagesLeft() !== 100; t += 250) await wait(250);
+  check(await pagesLeft() === 100 && (await billingNow()).plan === 'family', 'extra pages are withdrawn from by themselves: they are taken back and the plan goes on');
+  check(await waitFor('Extra pages: 350 left', 5000), 'and the card shows what is left without being loaded again');
+  await wait(1500);
+  await clickText('Withdraw from contract here');
+  await press(await over('/withdraw/'), 'Confirm withdrawal: plan');
+  await wait(1500);
+  await press(await over('/withdraw/'), 'Close');
+  check(await waitFor('You have withdrawn from this purchase.'), 'a plan is withdrawn from in the app');
   check((await billingNow()).plan !== 'family', 'and the plan has ended');
   await shot('account-d-5-withdrawn', false);
   await billing.order({ do: 'refund', ref });

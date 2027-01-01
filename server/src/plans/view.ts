@@ -2,6 +2,7 @@ import type { AccountsStore } from 'spine-core/store/types.js';
 import { COUNTS, PAST_DUE_GRACE_DAYS, linkKey, meterKey, subscriptionEntitles, subscriptionOpen, trialEnd, type Count } from 'spine-core/billing/plans.js';
 import { pricesNow } from '../billing/client.js';
 import { billerOf, customerInStep, subscriptionOf, withdrawalOpen } from '../billing/subscription.js';
+import { topupsOf } from '../billing/withdrawal.js';
 import { offerOf, pricesOf } from './products.js';
 import { logger } from 'spine-core/logger.js';
 import { reasonOf } from '../failure.js';
@@ -59,6 +60,7 @@ export async function planView(store: AccountsStore, userId: string, now: Date, 
   const linkUse = async (what: 'views' | 'egress') => store.usage.aiUsed(pooled ? standing.holder : userId, linkKey(what, now, pooled));
   const totals = Object.fromEntries(await Promise.all(TOTALS.map(async c => [c, await store.usage.aiUsed(userId, totalKey(c))] as const)));
   const topup = await topupLeft(store, userId);
+  const withdrawUntil = customer ? (await topupsOf(store, userId, customer)).filter(t => t.allowed && t.until).map(t => t.until!).sort().at(-1) ?? null : null;
   const [meters, vault, shares, vaultLimit, sharesLimit, pool, linkViews, linkBytes] = await Promise.all([
     Promise.all(COUNTS.map(async m => [m, await read(m)] as const)).then(Object.fromEntries),
     store.vault.usage(userId),
@@ -91,11 +93,8 @@ export async function planView(store: AccountsStore, userId: string, now: Date, 
     can_renew: !!sub && sub.kind === 'paid' && !!customer?.subscription && subscriptionOpen(sub, now),
     // A plan paused after its payment failed (by the payment provider after its last try, or here once the grace has passed): nothing is given until it is paid, and paying resumes it.
     paused: !!sub && (sub.status === 'paused' || (sub.status === 'past_due' && !subscriptionEntitles(sub, now))) && (customer?.payable ?? true),
-    // Whether to offer withdrawing from the purchase (the fourteen days), and until when.
-    // One that billing took and Spine did not hear of (the answer was lost) is offered again: asking finishes it (`routes/billing.ts`).
-    withdrawal: customer ? (customer.withdrawal.requested && (await withdrawalOpen(store, userId)) === null ? { ...customer.withdrawal, allowed: true, requested: false } : customer.withdrawal) : { allowed: false, until: null, requested: (await withdrawalOpen(store, userId)) !== null },
-    // What a withdrawal says of who makes it, shown for the person to confirm: the account's name, where it has one, and the address the confirmation goes to.
-    withdraw_as: { name: user.display_name?.trim() || null, email: user.email },
+    // Whether the plan's purchase may be withdrawn from (the fourteen days), until when, and whether it was. A top-up's is beside the top-up, below.
+    withdrawal: customer ? { allowed: customer.withdrawal.allowed, until: customer.withdrawal.until, requested: customer.withdrawal.requested } : { allowed: false, until: null, requested: (await withdrawalOpen(store, userId)) !== null },
     // Reading is by the month (the trial's, once); chat and translation are always by the month.
     // What a person sees counted: pages read, questions asked, pages translated, and the archive import. Only adding has an allowance; using is counted.
     ai: { period: e.aiPeriod, reading: meters.pages, chat: meters.messages, translation: meters.translated, import: meters.import },
@@ -107,9 +106,10 @@ export async function planView(store: AccountsStore, userId: string, now: Date, 
     vault: { used_bytes: pool ? pool.bytes : vault.bytes, limit_bytes: pooled ? Math.min(e.vaultBytes ?? vaultLimit, vaultLimit * standing.entitlements.seats) : vaultLimit },
     // Only the free plan limits how many are live; null is no limit but the instance's.
     shares: { live: pool ? pool.links : shares.bundles, limit: e.liveShares === null ? null : sharesLimit },
-    // What is bought once: which of them this account may buy now (and the operator sells), what is left of it, and whether the one whose payment page was opened last is paid for.
+    // What is bought once: which of them this account may buy now (and the operator sells), what is left of it, whether the one whose payment page was opened last is paid for, and
+    // until when one can be withdrawn from (the last day there is; null where there is none).
     addons: {
-      page_topup: { buyable: !!offer.addons.pageTopup && mayBuy('page_topup', e.plan), pages_left: topup, arrived: await topupArrived(store, userId) },
+      page_topup: { buyable: !!offer.addons.pageTopup && mayBuy('page_topup', e.plan), pages_left: topup, arrived: await topupArrived(store, userId), withdraw_until: withdrawUntil },
     },
     // The link this account can send: both sides get pages when someone makes an account with it, and it is rewarded for at most `max` of them.
     // `on_the_way`: the day each reward still waiting arrives (a purchase's withdrawal window), never who bought.

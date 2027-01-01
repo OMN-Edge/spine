@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { INTERFACE_LANGUAGES } from 'spine-core/languages.js';
 import { accessRequestMail, approvedMail, cardOpenedMail, cardReviewMail, remindersDueMail, resetMail, verificationMail } from '../identity/index.js';
 import { signInCodeMail } from '../identity/index.js';
-import { withdrawalAcceptedMail, withdrawalReceivedMail } from '../plans/withdrawal-mail.js';
+import { withdrawalDecidedMail } from '../plans/withdrawal-mail.js';
 import { nudgeMail, trialEndsMail, welcomeMail } from '../lifecycle.js';
 import { planEndsMail, planPausedMail, trialEndedMail } from '../plans/plan-mail.js';
 import { ACCESS, CHANGES, accessMail, accountDeletedMail, recordsErasedMail, newSignInMail, securityChangeMail, type AccessEvent, type Change } from '../identity/index.js';
@@ -23,7 +23,7 @@ function everyMail(language: string) {
     ...[1, 2, 5, 20, 21].map(n => remindersDueMail(to, n)),
     accessRequestMail(to, 'https://x.example/share-requests/1', at, null), accessRequestMail(to, 'https://x.example/share-requests/1', at, 'IT'),
     newSignInMail(to, at), signInCodeMail(to, '123456'),
-    withdrawalReceivedMail(to, at, { name: 'Ana Exemplu', plan: 'premium', interval: 'year', boughtAt: at }), withdrawalReceivedMail(to, at, { name: null, plan: 'family', interval: 'month', boughtAt: null }), withdrawalAcceptedMail(to, 499, 'eur'),
+    ...[499, null].map(refundedMinor => withdrawalDecidedMail(to, { name: 'Spine Premium', plan: true, refundedMinor, currency: 'EUR', nothing: false })), withdrawalDecidedMail(to, { name: '100 more pages', plan: false, refundedMinor: 0, currency: 'EUR', nothing: true }),
     welcomeMail(to), nudgeMail(to, 'user-1'), planPausedMail(to), planEndsMail(to, 'essential', at, null), planEndsMail(to, 'family', at, at), trialEndedMail(to), ...(['free', 'essential', 'premium'] as const).map(fits => trialEndsMail(to, 'user-1', { endsOn: '2027-01-15', pages: 12, questions: 3, translated: 1, fits })),
     ...(Object.keys(CHANGES) as Change[]).map(c => securityChangeMail(to, c, at, { email: 'b@example.org' })),
     recordsErasedMail(to, 'wiped', at), recordsErasedMail(to, 'resetByLink', at), accountDeletedMail(to, at),

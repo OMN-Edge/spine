@@ -14,7 +14,7 @@ export type { BillingEvent, Company, Customer, PaymentReason, PriceList, Subscri
  * (`subscription.ts`) to show; what buys or changes something is given longer, because the service asks the payment provider before it answers and giving up says nothing of the outcome.
  */
 export type BillingClient = Pick<OnoratApi, 'prices' | 'seller' | 'customer' | 'checkout' | 'changePreview' | 'change' | 'retry' | 'portal' | 'setRenewal' | 'deleteCustomer' | 'withdrawal'
-  | 'requestWithdrawal' | 'endSubscription' | 'invoices' | 'invoicePdf' | 'grant' | 'revokeGrant'>;
+  | 'withdrawalPage' | 'sayUsed' | 'invoices' | 'invoicePdf' | 'grant' | 'revokeGrant'>;
 
 const READ_MS = 4_000;
 const CHANGE_MS = 25_000;
@@ -30,6 +30,7 @@ const clientOf = (timeoutMs: number): BillingClient => {
   return {
     ...api,
     checkout: async (ref, input) => ({ url: pageAddress((await api.checkout(ref, input)).url) }),
+    withdrawalPage: async (ref, input) => ({ url: pageAddress((await api.withdrawalPage(ref, input)).url) }),
     portal: async (ref, action) => ({ url: pageAddress((await api.portal(ref, action)).url) }),
     change: async (ref, input) => { const made = await api.change(ref, input); return made.changed ? made : { changed: false, confirm_url: pageAddress(made.confirm_url) }; },
     retry: async ref => { const tried = await api.retry(ref); return tried.status === 'confirm' ? { status: 'confirm', url: pageAddress(tried.url) } : tried; },
