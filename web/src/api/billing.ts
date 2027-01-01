@@ -9,8 +9,8 @@ export const billingApi = {
     get: ({ paid = false } = {}) => req<BillingView>(paid ? '/api/billing?paid=1' : '/api/billing'),
     /** Where to send the person to pay: the billing service's payment page. */
     checkout: (what: Purchase) => post<{ url: string }>('/api/billing/checkout', what),
-    /** A request to withdraw from the purchase, which the operator decides. */
-    withdraw: () => post<{ ok: boolean; requested_at: string }>('/api/billing/withdraw', {}),
+    /** Withdraws from the plan's purchase; the name is for the confirmation the buyer is mailed. */
+    withdraw: (name: string) => post<{ ok: boolean; requested_at: string }>('/api/billing/withdraw', { name }),
     /** The account's invoices, and the address of one's PDF (asked for when it is pressed, since it does not last). */
     invoices: (page = 1, limit = 20) => req<{ invoices: Array<{ ref: string; number: string; at: string; credit_note: boolean; what?: string | null; total_minor?: number | null; currency?: string | null }> } & Paged>(path`/api/billing/invoices?page=${page}&limit=${limit}`),
     invoicePdf: (ref: string) => post<{ url: string }>('/api/billing/invoices/pdf', { ref }),

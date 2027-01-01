@@ -92,7 +92,10 @@ export async function planView(store: AccountsStore, userId: string, now: Date, 
     // A plan paused after its payment failed (by the payment provider after its last try, or here once the grace has passed): nothing is given until it is paid, and paying resumes it.
     paused: !!sub && (sub.status === 'paused' || (sub.status === 'past_due' && !subscriptionEntitles(sub, now))) && (customer?.payable ?? true),
     // Whether to offer withdrawing from the purchase (the fourteen days), and until when.
-    withdrawal: customer?.withdrawal ?? { allowed: false, until: null, requested: (await withdrawalOpen(store, userId)) !== null },
+    // One that billing took and Spine did not hear of (the answer was lost) is offered again: asking finishes it (`routes/billing.ts`).
+    withdrawal: customer ? (customer.withdrawal.requested && (await withdrawalOpen(store, userId)) === null ? { ...customer.withdrawal, allowed: true, requested: false } : customer.withdrawal) : { allowed: false, until: null, requested: (await withdrawalOpen(store, userId)) !== null },
+    // What a withdrawal says of who makes it, shown for the person to confirm: the account's name, where it has one, and the address the confirmation goes to.
+    withdraw_as: { name: user.display_name?.trim() || null, email: user.email },
     // Reading is by the month (the trial's, once); chat and translation are always by the month.
     // What a person sees counted: pages read, questions asked, pages translated, and the archive import. Only adding has an allowance; using is counted.
     ai: { period: e.aiPeriod, reading: meters.pages, chat: meters.messages, translation: meters.translated, import: meters.import },

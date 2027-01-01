@@ -8,6 +8,7 @@ import { seatsTitle } from './SeatsCard';
 import ro from '../i18n/ro.json';
 import accountSource from '../pages/Account.tsx?raw';
 import planCardSource from './PlanCard.tsx?raw';
+import WithdrawForm from './WithdrawForm';
 
 /**
  * The account's plan tile, in each state it must handle. What the plan is comes from the server; the card is changed on
@@ -158,6 +159,15 @@ describe('the plan tile', () => {
     expect(source).not.toContain('If we accept');
     expect(page.indexOf('Change card')).toBeLessThan(page.indexOf('Withdraw from this purchase'));
     expect(draw(paid())).not.toContain('Withdraw from this purchase');
+  });
+
+  it('asks for what the law lists before a withdrawal is sent: the name, the purchase, where the confirmation goes, and a button that says only “Confirm withdrawal”', () => {
+    const html = renderToStaticMarkup(<WithdrawForm what="Premium, yearly" name="Ana Exemplu" email="ana@spine.test" busy={false} keep="Keep my plan" onConfirm={() => {}} onClose={() => {}}>x</WithdrawForm>);
+    expect(html).toContain('value="Ana Exemplu"');
+    for (const said of ['Your name', 'Premium, yearly', 'ana@spine.test']) expect(html).toContain(said);
+    expect(html).toMatch(/<button type="submit"[^>]*>Confirm withdrawal<\/button>/);
+    // The words the law gives, in the law's own language.
+    expect((ro as Record<string, string>)['Confirm withdrawal']).toBe('Confirmați retragerea');
   });
 
   it('says only that the plan ends once a withdrawal is asked for: no renewal, and nothing to change, cancel or add to; the card and the payments stay', () => {

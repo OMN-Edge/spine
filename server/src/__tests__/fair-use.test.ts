@@ -404,7 +404,7 @@ describe('the hidden fair-use ceilings', () => {
       const user = await account();
       const cookie = await loginAs(app, user.email, user.password);
       for (const url of ['/api/billing', '/api/family', '/api/pricing']) {
-        const body = (await app.inject({ method: 'GET', url, headers: { cookie } })).body;
+        const body = (await app.inject({ method: 'GET', url, headers: { cookie } })).body.replaceAll(user.email, '');
         expect(body, url).not.toMatch(/fair|ceiling|abuse|yearly/i);
         // A ceiling's number as a number of its own, not the digits inside a random id or a timestamp's milliseconds (which held "800" in one run of eighty).
         for (const number of ['2400', '3000', '5000', '600', '800', '107374182400']) expect(body, `${url} ${number}`).not.toMatch(new RegExp(`(?<![\\w.-])${number}(?![\\w.-])`));

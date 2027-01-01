@@ -8,6 +8,7 @@ import { useFormat } from '../format';
 import { Notice } from './AuthCard';
 import { action, buttonClass } from './buttons';
 import ArchiveProgress from './ArchiveProgress';
+import WithdrawForm from './WithdrawForm';
 import InvoiceList, { type InvoiceRow } from './InvoiceList';
 import { offerPlans, trialDaysLeft, wantsToBuy } from '../plan-offer';
 import { extraPages, importLeft } from '../reading-estimate';
@@ -63,10 +64,10 @@ export default function PlanCard() {
     try { await api.billing.renewal(renews); planChanged(); } catch (err) { setError(checkoutProblem(err, t('Something went wrong. Try again.'), t)); }
     setBusy(false);
   };
-  const withdraw = async () => {
+  const withdraw = async (who: string) => {
     setError('');
     setBusy(true);
-    try { await api.billing.withdraw(); setWithdrawing(false); planChanged(); } catch (err) { setError(checkoutProblem(err, t('Could not send the withdrawal request'), t)); }
+    try { await api.billing.withdraw(who); setWithdrawing(false); planChanged(); } catch (err) { setError(checkoutProblem(err, t('Could not send the withdrawal request'), t)); }
     setBusy(false);
   };
   // A payment that failed, charged again now: the provider's own retries come days apart, and someone who just changed the card should not wait for them.
@@ -232,22 +233,18 @@ export default function PlanCard() {
       )}
       {billing.can_manage && cancellable && !withdrawn && sub?.renews_at && <p className="text-xs text-gray-500 mt-2">{t('Cancelling stops the renewal: you keep {plan} until {when}.', { plan: name, when: day(sub.renews_at) })}</p>}
       {/* Withdrawing is the other way out, for fourteen days: it asks for the money back, so it is said apart from cancelling. */}
-      {billing.can_manage && billing.withdrawal?.allowed && (
-        <p className="text-xs text-gray-500 mt-1">
+      {billing.can_manage && billing.withdrawal?.allowed && !withdrawing && (
+        <p className="text-sm text-gray-600 mt-3">
           {t('Bought in the last 14 days? You can withdraw instead and get your money back.')}{' '}
           <button disabled={busy} onClick={() => setWithdrawing(true)} className="text-brand-600 hover:underline">{t('Withdraw from this purchase')}</button>
         </p>
       )}
-      {withdrawing && (
-        <div className="mt-3 border border-gray-200 rounded-lg p-3 space-y-2">
+      {withdrawing && billing.withdrawal?.allowed && (
+        <WithdrawForm what={[name, sub?.interval === 'year' ? t('yearly') : sub?.interval === 'month' ? t('monthly') : ''].filter(Boolean).join(', ')} name={billing.withdraw_as?.name ?? null} email={billing.withdraw_as?.email ?? ''} busy={busy} keep={t('Keep my plan')} onConfirm={who => void withdraw(who)} onClose={() => setWithdrawing(false)}>
           <p className="text-sm text-gray-700">{t('You can withdraw from this purchase within 14 days of buying it, with no reason given. Your plan ends, and within 14 days we pay back what you paid less the days that have passed, to the way you paid. We confirm by email at once.')}</p>
-          {billing.withdrawal?.until && <p className="text-xs text-gray-500">{t('You can ask until {date}.', { date: day(billing.withdrawal.until) })}</p>}
+          {billing.withdrawal.until && <p className="text-xs text-gray-500">{t('You can ask until {date}.', { date: day(billing.withdrawal.until) })}</p>}
           <p className="text-xs text-gray-500">{t('Cancelling is something else: it stops the renewal and you keep the plan to the end of what you paid for, with nothing paid back.')}</p>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <button disabled={busy} onClick={() => void withdraw()} className={action({ kind: 'outlined' })}>{t('Withdraw and end my plan')}</button>
-            <button type="button" disabled={busy} onClick={() => setWithdrawing(false)} className="text-sm text-brand-600 hover:underline">{t('Keep my plan')}</button>
-          </div>
-        </div>
+        </WithdrawForm>
       )}
       {invoices.length > 0 && (
         <div className="mt-4">

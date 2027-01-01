@@ -16,19 +16,23 @@ describe('withdrawing from a purchase', () => {
   beforeAll(async () => { app = await buildTestApp(); });
   beforeEach(() => { service = standInBilling(); sent = []; resetMailer({ enabled: true, async send(m) { sent.push(m); } }); });
   afterEach(() => { process.env = { ...saved }; resetMailer(null); });
+  /** From an address of its own each time: asking is limited by address, and these tests ask more than a person does. */
+  let asks = 0;
   const buyer = async (name: string, language = 'en') => {
     const user = await createTestUser(`${name}@spine.test`, { createdAt: '2020-01-01T00:00:00.000Z', language });
     service.hold(user.id);
     const cookie = await loginAs(app, user.email, user.password);
     const view = async () => (await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie } })).json();
     await view();
-    return { ...user, view, withdraw: () => app.inject({ method: 'POST', url: '/api/billing/withdraw', headers: { cookie } }), buy: () => app.inject({ method: 'POST', url: '/api/billing/checkout', headers: { cookie }, payload: { interval: 'year' } }) };
+    return { ...user, view, withdraw: (payload?: Record<string, unknown>) => app.inject({ method: 'POST', url: '/api/billing/withdraw', headers: { cookie }, remoteAddress: `10.78.0.${++asks}`, ...(payload ? { payload } : {}) }), buy: () => app.inject({ method: 'POST', url: '/api/billing/checkout', headers: { cookie }, payload: { interval: 'year' } }) };
   };
 
   it('finishes a request whose answer was lost: asked again, the plan ends and the buyer is told once', async () => {
     const user = await buyer('wd-lost');
     // Billing has the request; Spine never heard that it was taken.
     service.of(user.id).withdrawal = true;
+    // So the account page still offers it, which is the way to finish it.
+    expect((await user.view()).withdrawal).toMatchObject({ allowed: true, requested: false });
     expect((await user.withdraw()).json()).toMatchObject({ ok: true });
     expect((await accountEntitlements(user.id))?.plan).toBe('free');
     expect(await store().plans.withdrawalOf(user.id)).not.toBeNull();
@@ -82,5 +86,25 @@ describe('withdrawing from a purchase', () => {
     expect((await user.withdraw()).json().code).toBe('billing_unreachable');
     expect(await store().plans.withdrawalOf(user.id)).toBeNull();
     expect(sent).toEqual([]);
+  });
+
+  it('tells the operator when the confirmation could not be mailed, so the buyer is written to', async () => {
+    process.env.SPINE_ALERT_EMAIL = 'desk@spine.test';
+    const user = await buyer('wd-unmailed');
+    resetMailer({ enabled: true, async send(m) { if (m.to === user.email) throw new Error('refused'); sent.push(m); } });
+    expect((await user.withdraw()).statusCode).toBe(200);
+    expect(sent.find(m => m.to === 'desk@spine.test')!.text).toContain('could not be mailed to the buyer');
+  });
+
+  it('confirms what was declared: the name given, the purchase, where the confirmation went, and the day and the time', async () => {
+    const user = await buyer('wd-says');
+    expect((await user.view()).withdraw_as).toEqual({ name: null, email: user.email });
+    expect((await user.withdraw({ name: 'x'.repeat(201) })).statusCode).toBe(400);
+    expect((await user.withdraw({ name: '  Ana\n  Exemplu ' })).statusCode).toBe(200);
+    const mail = sent.find(m => m.to === user.email)!;
+    for (const said of ['Ana Exemplu', 'Premium, by the year', user.email]) expect(mail.text).toContain(said);
+    expect(mail.text).toMatch(/\d{1,2}:\d{2}/);
+    // The name is the confirmation's alone: nothing of it goes to the operator.
+    for (const m of sent.filter(m => m.to !== user.email)) expect(m.text).not.toContain('Exemplu');
   });
 });

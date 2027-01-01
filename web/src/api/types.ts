@@ -612,7 +612,7 @@ export interface BillingView {
   shares?: { live: number; limit: number | null };
   /** The things bought once: whether this account may buy each now, and what is left of it. */
   /** `arrived`: the top-up whose payment page was opened last has been paid for. */
-  addons?: { page_topup: { buyable: boolean; pages_left: number; arrived?: boolean } };
+  addons?: { page_topup: { buyable: boolean; pages_left: number; arrived?: boolean; } };
   /** The link this account can send, what each side gets, and how many of the most it has been rewarded for. */
   invite?: { token: string; pages: number; reward_pages: number; rewarded: number; max: number; on_the_way?: string[] };
   features?: { translation: boolean; chat: boolean; linking: boolean; related: boolean; files_export: boolean; approval_mode: boolean; delegation: boolean };
@@ -622,6 +622,8 @@ export interface BillingView {
   limits?: { pages: number | null; /** The pages of it that invitations added to the plan's own. */ pages_bonus?: number; /** Top-up pages left, which lift the limit until they are used. */ topup_left?: number };
   /** Whether to offer withdrawing from the purchase (the fourteen days), until when, and whether a request is open. */
   withdrawal?: { allowed: boolean; until: string | null; requested: boolean };
+  /** Who a withdrawal is made by and where its confirmation goes. */
+  withdraw_as?: { name: string | null; email: string };
   /** `organizer` pays for a plan others hold seats in; `member` holds a seat in another's plan. */
   seat?: 'organizer' | 'member' | 'none';
   seats?: { limit: number };

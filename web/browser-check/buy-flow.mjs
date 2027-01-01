@@ -211,9 +211,15 @@ try {
   await go('/account');
   await waitFor('Withdraw from this purchase');
   await clickText('Withdraw from this purchase');
-  await waitFor('Withdraw and end my plan');
+  await waitFor('Confirm withdrawal');
+  check((await text()).includes('The confirmation goes to'), 'a withdrawal shows what it is from and where its confirmation goes before it is sent');
+  await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Confirm withdrawal')?.scrollIntoView({ block: 'center' }));
   await shot('account-d-4-withdraw', false);
-  await clickText('Withdraw and end my plan');
+  await p.setViewport({ width: 390, height: 844 });
+  await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Confirm withdrawal')?.scrollIntoView({ block: 'center' }));
+  await shot('account-m-4-withdraw', false);
+  await p.setViewport({ width: 1280, height: 900 });
+  await clickText('Confirm withdrawal');
   check(await waitFor('You have withdrawn from this purchase.'), 'a purchase is withdrawn from in the app');
   check((await billingNow()).plan !== 'family', 'and the plan has ended');
   await shot('account-d-5-withdrawn', false);

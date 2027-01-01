@@ -80,11 +80,17 @@ export async function billingRoutes(app: FastifyInstance) {
   });
 
   // Withdrawing from a purchase (the EU's fourteen days): the buyer asks, the plan ends, and the confirmation is mailed; the operator pays back on the billing service's dashboard.
-  app.post('/api/billing/withdraw', { preHandler: requireAuth, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+  // `name` is what the buyer gave as theirs: it is in their confirmation and is not kept.
+  app.post<{ Body: { name?: unknown } | undefined }>('/api/billing/withdraw', { preHandler: requireAuth, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     if (!billingOn()) return reply.status(404).send(NO_PLANS);
     const user = await getAccountsStore().users.findById(req.userId);
     if (!user) return reply.status(404).send({ error: 'not found' });
+    const given = req.body?.name;
+    if (given !== undefined && given !== null && (typeof given !== 'string' || given.length > 200)) return reply.status(400).send({ error: 'name must be a short text' });
+    const name = typeof given === 'string' ? given.replace(/\s+/g, ' ').trim() || null : null;
     const requestedAt = new Date().toISOString();
+    // What the plan was, for the confirmation: read before it ends.
+    const held = await subscriptionOf(getAccountsStore(), req.userId);
     const noted = await getAccountsStore().plans.withdrawalOf(req.userId);
     const asked = await asking(reply, async () => {
       try { await billing().requestWithdrawal(req.userId); } catch (err) {
@@ -100,9 +106,9 @@ export async function billingRoutes(app: FastifyInstance) {
     const ended = await billing().endSubscription(req.userId).catch(err => { logger.warn('a plan withdrawn from could not be ended yet', { account: req.userId, reason: reasonOf(err) }); return false; });
     forgetCustomer(req.userId);
     if (ended) await customerInStep(getAccountsStore(), req.userId);
-    // The confirmation of the request, on a durable medium, and the operator told: neither says more than that a request was made.
-    await sendQuietly(withdrawalReceivedMail(recipientOf(user), requestedAt), 'the withdrawal confirmation');
-    await alertBilling('a withdrawal request', [`Account ${req.userId} asked to withdraw from its purchase on ${requestedAt.slice(0, 10)}.`, ended ? 'The plan has ended.' : 'The plan could not be ended yet; the billing service goes on trying.', 'A withdrawal within the fourteen days is not declined: pay back what the days not yet run are worth (or more), within 14 days, on the billing service\'s dashboard.']);
+    // The confirmation of the request, on a durable medium, with what was declared; the operator is told that a request was made, and that its confirmation did not go where it did not.
+    const confirmed = await sendQuietly(withdrawalReceivedMail(recipientOf(user), requestedAt, { name, plan: held?.plan ?? 'premium', interval: held?.interval ?? null, boughtAt: held?.started_at ?? null }), 'the withdrawal confirmation');
+    await alertBilling('a withdrawal request', [`Account ${req.userId} asked to withdraw from its purchase on ${requestedAt.slice(0, 10)}.`, ended ? 'The plan has ended.' : 'The plan could not be ended yet; the billing service goes on trying.', 'A withdrawal within the fourteen days is not declined: pay back what the days not yet run are worth (or more), within 14 days, on the billing service\'s dashboard.', ...(confirmed ? [] : ['The confirmation the law asks for could not be mailed to the buyer: write to them that the request was received, with its day and time.'])]);
     return reply.send({ ok: true, requested_at: requestedAt });
   });
 

@@ -1,12 +1,12 @@
 {
   "versions": {
-    "HEALTH": "2026-12-31",
-    "TERMS": "2026-12-31"
+    "HEALTH": "2027-01-01",
+    "TERMS": "2027-01-01"
   },
   "texts": {
     "privacy": {
       "consent": "HEALTH",
-      "sha256": "f3fefc65d1dc06e33ab9839f43d113a2c670bddd73607746df87486f3654c86e"
+      "sha256": "2863647dbfc074bddf669019badcb34f9467573904b394936f7e7c3a422c59b7"
     },
     "purpose": {
       "consent": "HEALTH",
@@ -18,7 +18,7 @@
     },
     "refunds": {
       "consent": "TERMS",
-      "sha256": "717e3a4697aab7b5ead7e56ca18e26c4c37eae8360cb960a715f6f864a0d2cff"
+      "sha256": "450548de9e5002a22b2b5f8c04ebdb456e48c969022001fbc9b3e3df6b3fac26"
     }
   }
 }

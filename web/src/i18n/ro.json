@@ -2002,7 +2002,6 @@
  "Only {left} founding places left": "Au mai rămas doar {left} locuri de membru fondator",
  "Your three months of everything start now, and you stay on the free plan after them.": "Cele trei luni cu tot inclus încep acum, iar după ele rămâi pe planul gratuit.",
  "Your three months of everything start now. You can choose {plan} on your account page whenever you like.": "Cele trei luni cu tot inclus încep acum. Poți alege {plan} din pagina contului tău oricând vrei.",
- "In the first 14 days you can withdraw and have your money back: we refund what you paid, minus the days you already used.": "În primele 14 zile te poți retrage și primești banii înapoi: rambursăm ce ai plătit, minus zilele pe care le-ai folosit deja.",
  "About this link": "Despre acest link",
  "Records of {name}": "Documentele persoanei {name}",
  "Shared {date}": "Partajat la {date}",
@@ -2644,9 +2643,7 @@
  "You have withdrawn from your last purchase. You can choose a plan again once it has been paid back.": "Te-ai retras din ultima achiziție. Poți alege din nou un plan după ce îți rambursăm banii.",
  "You have withdrawn from this purchase. Your plan ends, and within 14 days we pay back what you paid less the days that have passed; the confirmation is in your email.": "Te-ai retras din această achiziție. Planul tău se încheie, iar în 14 zile îți rambursăm ce ai plătit, mai puțin zilele care au trecut; confirmarea este în e-mailul tău.",
  "You can withdraw from this purchase within 14 days of buying it, with no reason given. Your plan ends, and within 14 days we pay back what you paid less the days that have passed, to the way you paid. We confirm by email at once.": "Te poți retrage din această achiziție în 14 zile de la cumpărare, fără să dai un motiv. Planul tău se încheie, iar în 14 zile îți dăm înapoi ce ai plătit, mai puțin zilele care au trecut, prin aceeași metodă de plată. Confirmăm imediat prin e-mail.",
- "Withdraw and end my plan": "Mă retrag și închei planul",
  "Keep my plan": "Păstrez planul",
- "Renews until you cancel, and you can cancel at any time. In the first 14 days you can withdraw and get your money back, less the days that have passed.": "Se reînnoiește până anulezi; poți anula oricând. În primele 14 zile te poți retrage și primești banii înapoi, mai puțin zilele care au trecut.",
  "Your last payment did not go through. Your plan stops on {date} unless it goes through: update your payment method, or try the payment again.": "Ultima plată nu a trecut. Planul tău se oprește pe {date} dacă plata nu trece până atunci: actualizează metoda de plată sau încearcă din nou plata.",
  "Try the payment again": "Încearcă din nou plata",
  "The payment went through. Your plan goes on.": "Plata a trecut. Planul tău continuă.",
@@ -3676,5 +3673,10 @@
  "{taken} of {total} taken": "{taken} din {total} ocupate",
  "Nothing is owed, so nothing was charged.": "Nu ai nimic de plată, așa că nu s-a încasat nimic.",
  "The deletion of your account has begun and is not finished, so nothing can be bought. Delete the account again on your account page to finish it, or write to us.": "Ștergerea contului tău a început și nu s-a încheiat, așa că nu se poate cumpăra nimic. Șterge din nou contul, din pagina contului, ca să o închei, sau scrie-ne.",
- "The account was deleted only in part: any paid plan has ended, and some of what is kept here could not be removed. Delete it again to finish; if it fails again, write to us.": "Contul a fost șters doar în parte: planul plătit, dacă aveai unul, s-a încheiat, iar o parte din ce păstrăm aici nu a putut fi ștearsă. Șterge-l din nou ca să închei; dacă nu reușește nici atunci, scrie-ne."
+ "The account was deleted only in part: any paid plan has ended, and some of what is kept here could not be removed. Delete it again to finish; if it fails again, write to us.": "Contul a fost șters doar în parte: planul plătit, dacă aveai unul, s-a încheiat, iar o parte din ce păstrăm aici nu a putut fi ștearsă. Șterge-l din nou ca să închei; dacă nu reușește nici atunci, scrie-ne.",
+ "Confirm withdrawal": "Confirmați retragerea",
+ "You withdraw from": "Te retragi din",
+ "The confirmation goes to": "Confirmarea ajunge la",
+ "Renews until you cancel, and you can cancel at any time. In the first 14 days you can withdraw with a button on your account page and get your money back, less the days that have passed.": "Se reînnoiește până anulezi; poți anula oricând. În primele 14 zile te poți retrage cu un buton din pagina contului și primești banii înapoi, mai puțin zilele care au trecut.",
+ "In the first 14 days you can withdraw with a button on your account page and have your money back: we refund what you paid, minus the days you already used.": "În primele 14 zile te poți retrage cu un buton din pagina contului și primești banii înapoi: rambursăm ce ai plătit, minus zilele pe care le-ai folosit deja."
 }

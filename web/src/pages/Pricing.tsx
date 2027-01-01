@@ -166,7 +166,7 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
             <h2 className="max-w-3xl font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-tight">{t('How paying works')}</h2>
             <dl className="mt-8 grid gap-x-12 gap-y-8 border-t border-ink/10 pt-8 md:grid-cols-2">
               <Point title={t('Cancel whenever you like')}>{t('A subscription renews every month or every year until you cancel. You cancel from your account, and keep your plan until the end of what you paid for.')}</Point>
-              <Point title={t('Your money back')}>{t('In the first 14 days you can withdraw and have your money back: we refund what you paid, minus the days you already used.')}</Point>
+              <Point title={t('Your money back')}>{t('In the first 14 days you can withdraw with a button on your account page and have your money back: we refund what you paid, minus the days you already used.')}</Point>
               <Point title={pricing?.seller_name ? t('Sold by {seller}', { seller: pricing.seller_name }) : t('Sold by the operator of this Spine')}>{t('You pay on the page of a separate billing service. Your card never reaches Spine, which keeps only the plan you have. A price includes any VAT that is due on it.')}</Point>
               <Point title={t('Or run your own')}>{t('Spine is open-source software. Running your own copy is free, and has no plans.')}</Point>
             </dl>

@@ -20,7 +20,7 @@ const everyMail = (language: string, time_zone: string | null = 'Europe/Buchares
     access: accessRequestMail(to, 'https://x.example/share-requests/1', at, 'IT'), signIn: newSignInMail(to, at), code: signInCodeMail(to, '482913'),
     security: securityChangeMail(to, 'passwordChanged' as Change, at), welcome: welcomeMail(to), nudge: nudgeMail(to, 'user-1'),
     trial: trialEndsMail(to, 'user-1', { endsOn: '2026-12-06', pages: 4, questions: 1, translated: 0, fits: 'essential' }),
-    invoice: invoiceReadyMail(to, { number: 'SPN-00042', credit: false, reason: 'purchase', what: 'Spine Premium', totalMinor: 3120, currency: 'EUR', renewal: { at: '2027-11-28T10:00:00.000Z', minor: 3900, currency: 'EUR' } }), received: withdrawalReceivedMail(to, at), accepted: withdrawalAcceptedMail(to, 5929, 'eur'),
+    invoice: invoiceReadyMail(to, { number: 'SPN-00042', credit: false, reason: 'purchase', what: 'Spine Premium', totalMinor: 3120, currency: 'EUR', renewal: { at: '2027-11-28T10:00:00.000Z', minor: 3900, currency: 'EUR' } }), received: withdrawalReceivedMail(to, at, { name: 'Ana Exemplu', plan: 'premium', interval: 'year', boughtAt: at }), accepted: withdrawalAcceptedMail(to, 5929, 'eur'),
   };
 };
 

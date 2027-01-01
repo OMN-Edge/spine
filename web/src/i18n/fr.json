@@ -2002,7 +2002,6 @@
  "Only {left} founding places left": "Il ne reste que {left} places fondateur",
  "Your three months of everything start now, and you stay on the free plan after them.": "Vos trois mois d’accès à tout commencent maintenant ; ensuite, vous restez sur l’offre gratuite.",
  "Your three months of everything start now. You can choose {plan} on your account page whenever you like.": "Vos trois mois d’accès à tout commencent maintenant. Vous pourrez choisir {plan} sur la page de votre compte quand vous voudrez.",
- "In the first 14 days you can withdraw and have your money back: we refund what you paid, minus the days you already used.": "Dans les 14 premiers jours, vous pouvez vous rétracter et récupérer votre argent : nous remboursons ce que vous avez payé, moins les jours déjà utilisés.",
  "About this link": "À propos de ce lien",
  "Records of {name}": "Dossier de {name}",
  "Shared {date}": "Partagé le {date}",
@@ -2644,9 +2643,7 @@
  "You have withdrawn from your last purchase. You can choose a plan again once it has been paid back.": "Vous avez exercé votre droit de rétractation pour votre dernier achat. Vous pourrez choisir à nouveau une offre une fois le remboursement effectué.",
  "You have withdrawn from this purchase. Your plan ends, and within 14 days we pay back what you paid less the days that have passed; the confirmation is in your email.": "Vous avez exercé votre droit de rétractation pour cet achat. Votre offre prend fin et, sous 14 jours, nous vous remboursons ce que vous avez payé, moins les jours écoulés ; la confirmation vous a été envoyée par e-mail.",
  "You can withdraw from this purchase within 14 days of buying it, with no reason given. Your plan ends, and within 14 days we pay back what you paid less the days that have passed, to the way you paid. We confirm by email at once.": "Vous pouvez renoncer à cet achat dans les 14 jours qui le suivent, sans donner de motif. Votre offre prend fin et, sous 14 jours, nous vous remboursons ce que vous avez payé, moins les jours écoulés, par le moyen de paiement utilisé. Nous confirmons aussitôt par e-mail.",
- "Withdraw and end my plan": "Me rétracter et mettre fin à mon offre",
  "Keep my plan": "Garder mon offre",
- "Renews until you cancel, and you can cancel at any time. In the first 14 days you can withdraw and get your money back, less the days that have passed.": "Se renouvelle jusqu’à résiliation, et vous pouvez résilier à tout moment. Dans les 14 premiers jours, vous pouvez vous rétracter et récupérer votre argent, moins les jours écoulés.",
  "Your last payment did not go through. Your plan stops on {date} unless it goes through: update your payment method, or try the payment again.": "Votre dernier paiement n’a pas abouti. Votre offre s’arrête le {date} si le paiement n’aboutit pas d’ici là : mettez à jour votre moyen de paiement ou réessayez le paiement.",
  "Try the payment again": "Réessayer le paiement",
  "The payment went through. Your plan goes on.": "Le paiement a abouti. Votre offre continue.",
@@ -3676,5 +3673,10 @@
  "{taken} of {total} taken": "{taken} sur {total} prises",
  "Nothing is owed, so nothing was charged.": "Rien n’est dû : rien n’a été débité.",
  "The deletion of your account has begun and is not finished, so nothing can be bought. Delete the account again on your account page to finish it, or write to us.": "La suppression de votre compte a commencé et n’est pas terminée : rien ne peut être acheté. Supprimez de nouveau le compte depuis la page de votre compte pour la terminer, ou écrivez-nous.",
- "The account was deleted only in part: any paid plan has ended, and some of what is kept here could not be removed. Delete it again to finish; if it fails again, write to us.": "Le compte n’a été supprimé qu’en partie : l’offre payante, s’il y en avait une, a pris fin, et une partie de ce qui est conservé ici n’a pas pu être supprimée. Supprimez-le de nouveau pour terminer ; si cela échoue encore, écrivez-nous."
+ "The account was deleted only in part: any paid plan has ended, and some of what is kept here could not be removed. Delete it again to finish; if it fails again, write to us.": "Le compte n’a été supprimé qu’en partie : l’offre payante, s’il y en avait une, a pris fin, et une partie de ce qui est conservé ici n’a pas pu être supprimée. Supprimez-le de nouveau pour terminer ; si cela échoue encore, écrivez-nous.",
+ "Confirm withdrawal": "Confirmer la rétractation",
+ "You withdraw from": "Vous vous rétractez de",
+ "The confirmation goes to": "La confirmation est envoyée à",
+ "Renews until you cancel, and you can cancel at any time. In the first 14 days you can withdraw with a button on your account page and get your money back, less the days that have passed.": "Se renouvelle jusqu’à résiliation, et vous pouvez résilier à tout moment. Dans les 14 premiers jours, vous pouvez vous rétracter par un bouton sur la page de votre compte et récupérer votre argent, moins les jours écoulés.",
+ "In the first 14 days you can withdraw with a button on your account page and have your money back: we refund what you paid, minus the days you already used.": "Dans les 14 premiers jours, vous pouvez vous rétracter par un bouton sur la page de votre compte et récupérer votre argent : nous remboursons ce que vous avez payé, moins les jours déjà utilisés."
 }
