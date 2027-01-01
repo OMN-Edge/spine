@@ -118,7 +118,7 @@ The relay applies the plans and needs only `SPINE_BILLING=on` and the store: it 
 
 ## The law the invoice and the withdrawal rest on
 
-Read on 2026-11-28, each at the address given, and written here so that a rule in the code can be traced to its article. It is a reading, not legal advice: the accountant confirms the invoice's side and a lawyer the consumer's before a text in `docs/legal/` is changed for it.
+Read on 2026-11-28, and on 2027-01-01 where a paragraph says so, each at the address given, and written here so that a rule in the code can be traced to its article. It is a reading, not legal advice: the accountant confirms the invoice's side and a lawyer the consumer's before a text in `docs/legal/` is changed for it.
 
 **What an invoice says.** Romania's Fiscal Code, Legea 227/2015, consolidated text on the legislation portal (https://legislatie.just.ro/Public/DetaliiDocument/171282):
 
@@ -128,8 +128,36 @@ Read on 2026-11-28, each at the address given, and written here so that a rule i
 - art. 319 alin. (20) lit. l): a supply that is exempt carries the provision it rests on "sau orice altă mențiune" that says so; art. 319 alin. (36): the tax office may ask for a translation into Romanian, so an invoice may be written in another language. art. 319 alin. (29): neither a signature nor a stamp is a mandatory element.
 - The same content in the EU's VAT Directive 2006/112/EC, art. 226 point (8) (the unit price and any discount not included in it) and art. 79 (discounts are not in the taxable amount), read on a copy of the directive (https://www.legislation.gov.uk/eudr/2006/112/article/226; the official text is https://eur-lex.europa.eu/eli/dir/2006/112/oj).
 
+**Where a sale is taxed, for a seller not registered for VAT.** The same Fiscal Code, consolidated to 1 January 2027, read on 2027-01-01. What decides is who buys and where they are, and the rule for a person is not the rule for a company:
+
+| Buyer | Where the service is supplied | What follows for the seller |
+|---|---|---|
+| A person in Romania | Romania, the seller's place: art. 278 alin. (3) | No VAT under art. 310; the sale counts towards its ceiling |
+| A person in another EU country, while all such sales stay within 10.000 euro, this calendar year and the one before | Romania: art. 278^1 alin. (1) sets aside art. 278 alin. (5) lit. h). The seller may choose the buyer's country instead, for at least two years (alin. (3)) | The same as in Romania |
+| A person in another EU country, from the sale that passes that sum | The buyer's country: art. 278 alin. (5) lit. h) pct. 3, art. 278^1 alin. (2) | That country's VAT rules; art. 310 is Romania's exemption and does not cover it |
+| A person outside the EU | The buyer's country: art. 278 alin. (5) lit. h) pct. 3 | Outside Romanian VAT; the buyer's country may ask for its own |
+| A company in Romania | Romania, the buyer's place: art. 278 alin. (2) | No VAT under art. 310; the sale counts towards its ceiling |
+| A company in another EU country | The buyer's country: art. 278 alin. (2) | The buyer owes the VAT. The seller registers under art. 317 before the first such sale, writes "taxare inversă" on the invoice and lists the sale in the recapitulative statement |
+
+- art. 310 alin. (1), as changed by OG 22/2025 from 1 September 2025: a business established in Romania may apply the exemption while its yearly turnover "nu depășește plafonul de 395.000 lei"; alin. (2): what counts is the sales whose place is Romania. art. 316 alin. (1) lit. b): one that passes the ceiling asks to be registered "cel târziu la data depășirii plafonului".
+- art. 317 alin. (1): a business not registered under art. 316 asks for the registration for intra-community operations, lit. b) before it supplies a service to a business in another member state that owes the tax there, and lit. c) **before it receives a service** from a business established in another member state, for which it owes the tax in Romania itself (art. 307 alin. (2)). Lit. c) is about what the seller buys, so it can apply before any plan is sold.
+- art. 319 alin. (20) lit. f): the invoice carries the buyer's VAT or tax code where the buyer is a business; lit. m): "taxare inversă" where the buyer owes the tax. art. 325 alin. (1) lit. c): the recapitulative statement lists such services to businesses in other member states.
+- The EU's side: Directive 2006/112/EC art. 44 (the place of a service to a business), 196 (the buyer owes the tax) and 262 (the recapitulative statement), as Directive 2008/8/EC wrote them, read at the Publications Office (https://publications.europa.eu/resource/celex/32008L0008).
+
+**e-Factura.** OUG 120/2021, consolidated to 1 June 2026 (https://legislatie.just.ro/Public/DetaliiDocument/247243), read on 2027-01-01. Both duties hold whether or not the seller is registered for VAT, and both go by **where the sale is supplied**, not by where the buyer lives:
+
+- To a business: art. 10 alin. (1), between businesses established in Romania, for supplies whose place is Romania.
+- To a person: art. 10^1 alin. (2), since 1 January 2025, for supplies whose place is Romania. alin. (3): where the person gives no tax code, thirteen zeros stand in its place.
+- The time limit is five working days from the invoice's date: art. 10 alin. (7), art. 10^1 alin. (2^1), since 1 January 2026.
+
+Read with the table above, an invoice to a person in another EU country is a sale supplied in Romania until the 10.000 euro are passed, and the ordinance names no exception for it. The billing service sends only the invoices of buyers in Romania. **The accountant settles which of the two holds before the first live sale.**
+
+**How long an invoice is kept.** Legea contabilității 82/1991, art. 25, as changed by Legea 36/2023 from 15 January 2023, consolidated text (https://legislatie.just.ro/Public/DetaliiDocument/94309), read on 2027-01-01: the books and the documents behind them are kept "timp de 5 ani calculați de la data de 1 iulie a anului următor celui încheierii exercițiului financiar în care au fost întocmite". An invoice of March 2027 is kept until 30 June 2033. The text before that change said ten years, and the portal still serves it at another address. Ten years is the rule for one thing only here: the records of sales declared under the EU's one-stop shop, counted from the end of the year of the sale (Fiscal Code art. 315). The GDPR lets a person's invoices outlive their account for as long as the law asks: art. 17(3)(b).
+
 **Withdrawing from a purchase made at a distance.** Romania's OUG 34/2014, which transposes the Consumer Rights Directive, consolidated text on the legislation portal (https://legislatie.just.ro/Public/DetaliiDocument/307805):
 
+- Who has the right: art. 3 alin. (1) applies the ordinance to contracts "între un profesionist și un consumator", and art. 2 pct. 1 makes a consumer a natural person, or a group of them in an association; the directive's art. 2(1) adds "acting for purposes which are outside his trade, business, craft or profession". A company has no fourteen days by law, and neither has a doctor who buys for the practice; a seller may still give them by contract. Read on 2027-01-01.
+- **The withdrawal button**, art. 11^1, added by OUG 18/2026 and applied since 19 June 2026 (art. 11a of Directive 2011/83/EU, added by Directive (EU) 2023/2673, https://publications.europa.eu/resource/celex/32023L2673), read on 2027-01-01. A contract made online can be withdrawn from online, by a function that is there for the whole of the fourteen days, easy to see, and labelled «retrageți-vă din contract aici» or as plainly. The buyer gives or confirms their name, which contract it is, and where the confirmation is to be sent; a second button, «confirmați retragerea», sends it. The seller then sends, on a durable medium, a confirmation with what was declared and **the date and the time** it was sent. art. 6 alin. (1) lit. h): the buyer is told before buying that the function exists and where it is.
 - art. 9 alin. (1): fourteen days to withdraw "fără a fi nevoit să justifice decizia de retragere și fără a suporta alte costuri decât cele prevăzute la art. 13 alin. (3) și la art. 14". The right is the consumer's to use; it is not a request a seller accepts or refuses.
 - art. 13 alin. (1) and (2): the seller pays back "fără întârziere nejustificată și, în orice caz, nu mai târziu de 14 zile de la data la care este informat de decizia de retragere", by the same means of payment.
 - art. 14 alin. (5): where the service was started in those days at the consumer's express request, the consumer pays "o sumă proporțională cu ceea ce s-a furnizat până la momentul în care consumatorul a informat profesionistul cu privire la exercitarea dreptului de retragere, în raport cu acoperirea totală a contractului", worked out "pe baza prețului total convenit în contract". alin. (6): nothing is owed where the seller did not tell of the right, or the consumer did not ask expressly for the start.
@@ -138,6 +166,8 @@ Read on 2026-11-28, each at the address given, and written here so that a rule i
 - Court of Justice of the EU, 8 October 2020, C-641/19 (EU against PE Digital GmbH): the proportional sum is worked out on the price of the whole contract and by time (pro rata temporis), unless the contract itself gives one of its services whole at the start for a price of its own. Read in German in a law journal's account of the judgment (betriebs-berater.ruw.de), not on the Court's site (https://curia.europa.eu, case C-641/19).
 
 What follows for a plan: inside the fourteen days a withdrawal is carried out, what is kept is the days gone over the days paid for on the price paid (two days of a year bought at 31,20 € is 0,17 €), and the money goes back within fourteen days of the request. For pages bought once the measure is the pages used, and pages wholly used are outside the right. `docs/legal/refunds.md` follows this reading, and so does what the billing service proposes to pay back: a withdrawal is not refused, and only the days measure what is kept.
+
+What the button still lacks against art. 11^1: a plan is withdrawn from in two steps on the account page, but the step shows neither the buyer's name nor the address the confirmation goes to, the second button reads "Withdraw and end my plan", and the mail gives the day of the request and not its time or what was declared. A top-up is withdrawn from only by writing.
 
 ## The routes
 
@@ -183,7 +213,7 @@ Up to 1.2.1 Spine took payments through Stripe and made the invoices itself. An 
 Before the upgrade, on the old version:
 
 1. **Subscriptions.** End each at Stripe, or have its buyer cancel, so that nobody is charged by a provider Spine no longer listens to. What was paid for is kept in Spine until its day; a buyer who wants to go on buys again through the billing service.
-2. **Invoices.** Let the queue finish, settle those that stopped (`npm run cli -- invoices`), and export the invoices of each period from the admin page: the new version shows none of them, and the law has them kept for ten years.
+2. **Invoices.** Let the queue finish, settle those that stopped (`npm run cli -- invoices`), and export the invoices of each period from the admin page: the new version shows none of them, and the law has them kept ([how long](#the-law-the-invoice-and-the-withdrawal-rest-on)).
 3. **Withdrawals.** Decide the open ones and pay them back at Stripe.
 
 After it:
