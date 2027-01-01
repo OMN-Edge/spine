@@ -200,10 +200,13 @@ export default function PlanCard() {
       <ArchiveProgress />
 
       {error && <Notice kind="error">{error}</Notice>}
-      {!withdrawn && billing.addons?.page_topup.buyable && prices?.addons?.page_topup !== undefined && (reading.nearly || billing.addons.page_topup.pages_left > 0) && (
+      {/* On every plan it is sold for, from the first day; the month's pages running out changes what is said of it and makes the button the prominent one. */}
+      {!withdrawn && billing.addons?.page_topup.buyable && prices?.addons?.page_topup !== undefined && (
         <div className="space-y-1 mb-3">
-          <p className="text-sm text-gray-700">{t('Running out of pages? A top-up adds 100 pages that do not expire with the month. A bigger plan gives more pages every month, for less each.')}</p>
-          <button type="button" disabled={busy} onClick={() => void checkout.buy({ addon: 'page_topup' })} className={buttonClass}>{t('Add 100 pages for {price}', { price: money(prices.addons.page_topup) })}</button>
+          <p className="text-sm text-gray-700">{reading.nearly
+            ? t('Running out of pages? A top-up adds 100 pages that do not expire with the month. A bigger plan gives more pages every month, for less each.')
+            : t('100 more pages, bought once. They do not run out at the end of the month.')}</p>
+          <button type="button" disabled={busy} onClick={() => void checkout.buy({ addon: 'page_topup' })} className={reading.nearly ? buttonClass : action({ kind: 'outlined' })}>{t('Add 100 pages for {price}', { price: money(prices.addons.page_topup) })}</button>
         </div>
       )}
       {trialUsedUp && <p className="text-sm text-amber-700 mb-3">{t('You have used up one of the trial’s totals. Your archive stays visible and you can export it; to add, ask or translate more, choose a plan.')}{!!billing.founding && ` ${t('Premium by the year is at the founding price while places are left.')}`}</p>}

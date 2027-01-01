@@ -235,6 +235,22 @@ describe('the plan tile', () => {
     expect(html(view)).toMatch(/<button[^>]*>Add 100 pages for €19.99<\/button>/);
   });
 
+  it('sells a top-up on every paid plan from its first day, and speaks of running out only to someone who nearly has', () => {
+    const view = (plan: 'essential' | 'premium' | 'family', used: number) => paid({}, { plan, ai: { period: 'month', reading: { used, allowance: 30 }, chat: { used: 0, allowance: null }, translation: { used: 0, allowance: null }, import: { used: 0, allowance: 0 } } as never, prices: { ...prices, addons: { page_topup: 19.99 } }, addons: { page_topup: { buyable: true, pages_left: 0 } } });
+    for (const plan of ['essential', 'premium', 'family'] as const) {
+      const fresh = text(html(view(plan, 0)));
+      expect(fresh).toContain('Add 100 pages for €19.99');
+      expect(fresh).toContain('100 more pages, bought once. They do not run out at the end of the month.');
+      expect(fresh).not.toContain('Running out of pages?');
+    }
+    const low = text(html(view('essential', 29)));
+    expect(low).toContain('Running out of pages?');
+    expect(low).not.toContain('bought once');
+    expect(low.split('Add 100 pages for')).toHaveLength(2);
+    // Not sold to an account it is not for (the free plan, the trial).
+    expect(draw(paid({}, { plan: 'free', subscription: null, prices: { ...prices, addons: { page_topup: 19.99 } }, addons: { page_topup: { buyable: false, pages_left: 20 } } }))).not.toContain('Add 100 pages');
+  });
+
   it('keeps the invitation of a friend off the plan’s card: it is a card of its own, after the seats of a shared plan', () => {
     const invite = { token: 'tok-1', pages: 10, reward_pages: 50, rewarded: 1, max: 5 };
     const card = draw(paid({}, { invite }));

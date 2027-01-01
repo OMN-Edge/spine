@@ -2213,6 +2213,7 @@
  "Yes, leave": "Oui, quitter",
  "Leave these records? You will not be able to open them until {owner} invites you again.": "Quitter ces documents ? Vous ne pourrez plus les ouvrir tant que {owner} ne vous aura pas envoyé une nouvelle invitation.",
  "Running out of pages? A top-up adds 100 pages that do not expire with the month. A bigger plan gives more pages every month, for less each.": "Vous manquez de pages ? Un complément ajoute 100 pages qui n’expirent pas à la fin du mois. Une offre supérieure donne plus de pages chaque mois, à un prix moindre par page.",
+ "100 more pages, bought once. They do not run out at the end of the month.": "100 pages de plus, en un achat unique. Elles n’expirent pas à la fin du mois.",
  "Add 100 pages for {price}": "Ajouter 100 pages pour {price}",
  "Applied.": "Appliqué.",
  "Back to the environment’s model.": "Retour au modèle de l’environnement.",

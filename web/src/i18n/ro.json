@@ -2213,6 +2213,7 @@
  "Yes, leave": "Da, renunț",
  "Leave these records? You will not be able to open them until {owner} invites you again.": "Renunți la aceste documente? Nu le vei mai putea deschide până când {owner} te invită din nou.",
  "Running out of pages? A top-up adds 100 pages that do not expire with the month. A bigger plan gives more pages every month, for less each.": "Rămâi fără pagini? O completare adaugă 100 de pagini care nu expiră odată cu luna. Un plan mai mare dă mai multe pagini în fiecare lună, la un preț mai mic pe pagină.",
+ "100 more pages, bought once. They do not run out at the end of the month.": "100 de pagini în plus, cumpărate o singură dată. Nu expiră la sfârșitul lunii.",
  "Add 100 pages for {price}": "Adaugă 100 de pagini cu {price}",
  "Applied.": "Aplicat.",
  "Back to the environment’s model.": "Înapoi la modelul din mediul de rulare.",
