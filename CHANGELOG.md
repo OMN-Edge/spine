@@ -21,7 +21,8 @@
 ### For people who use Spine
 
 - "Choose" on the plans page opens the page where you pay over the one you are on, so your records stay open. It asks for the invoice's details, a discount code and your card in one place. Cancelling a plan, and keeping it after all, is one press in your account.
-- 100 more pages can be bought from the account page on every paid plan at any time, not only when the month's pages are nearly used.
+- 100 more pages can be bought from the account page on every paid plan at any time, not only when the month's pages are nearly used, and paid with the card your plan is paid with.
+- The payment page no longer stands on white where your device is set to dark.
 - A clinic's app can let its staff keep their clinic key in their Spine account, if the account has a second sign-in step: a new phone or browser then opens the clinic after signing in, with no paper and no new invitation. Spine makes the key on the person's device and keeps only a label; the clinic's log says when a key is kept, taken back or opened on a device.
 - A clinic's owner can hand the clinic to one of its admins, and replace its printed recovery key: the clinic's key is sealed to the new paper at once, and each patient's file as someone who holds its key opens it (or all at once with the old paper). Both people are mailed.
 - Someone who is both a patient and staff of the same clinic app keeps both: signing in as staff no longer stops their visits from arriving, and approving the app as a patient no longer ends their staff session. The app is told when a new approval replaces the inbox it was sending to.

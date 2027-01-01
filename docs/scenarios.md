@@ -1059,7 +1059,7 @@ Mail about the plan itself is not one of these notes and cannot be stopped: when
 Status: auto (`lifecycle`, `plan-end-mail`, `billing`, `mail-i18n`).
 
 ### 13.2i Buying a top-up of pages
-Where the operator sells it, the account page of an Essential, Premium or Family account offers "Add 100 pages for …" from the first day, as the plans page does; near the end of the month's pages it says they are running out and the button is the prominent one. It opens the billing service's page; when its signed message arrives the account has the pages (left on the card, used after the month's, not lost with the month), and the page the person comes back to says "100 pages added.", what was paid and where the invoice is, with no renewal. The same message arriving again changes nothing. A Free account is refused.
+Where the operator sells it, the account page of an Essential, Premium or Family account offers "Add 100 pages for …" from the first day, as the plans page does; near the end of the month's pages it says they are running out and the button is the prominent one. It opens the billing service's page, which offers the card the plan is paid with or another; when its signed message arrives the account has the pages (left on the card, used after the month's, not lost with the month), and the page the person comes back to says "100 pages added.", what was paid and where the invoice is, with no renewal. The same message arriving again changes nothing. A Free account is refused.
 
 Status: auto (`billing`, `checkout-done`, `plan-card`).
 
