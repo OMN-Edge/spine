@@ -109,6 +109,8 @@ const person = async who => {
     return true;
   };
   const load = async route => {
+    // While a change is still being saved, the browser asks before the page is left, and the load waits for an answer nobody gives: the save is waited for, as a person would.
+    await p.waitForFunction(() => document.documentElement.dataset.saved !== 'no', { timeout: 60000 });
     await p.goto(`${base}${route}`, { waitUntil: 'networkidle0' });
     if (await unlock() && !p.url().endsWith(route)) await go(route);
   };
