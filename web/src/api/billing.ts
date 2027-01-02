@@ -1,6 +1,6 @@
 /** The plan and paying for it, the accounts that share one, and the waitlist. */
 import { path, req, post, put, del } from './http';
-import type { Paged, Pricing, BillingView, FamilyView, Purchase } from './types';
+import type { InvoiceRow, Paged, Pricing, BillingView, FamilyView, Purchase } from './types';
 
 export const billingApi = {
   billing: {
@@ -12,7 +12,7 @@ export const billingApi = {
     /** The billing service's page to withdraw from a purchase on (a plan, or a top-up), good for an hour and for this account alone. */
     withdrawalPage: () => post<{ url: string }>('/api/billing/withdrawal/page', {}),
     /** The account's invoices, and the address of one's PDF (asked for when it is pressed, since it does not last). */
-    invoices: (page = 1, limit = 20) => req<{ invoices: Array<{ ref: string; number: string; at: string; credit_note: boolean; what?: string | null; total_minor?: number | null; currency?: string | null }> } & Paged>(path`/api/billing/invoices?page=${page}&limit=${limit}`),
+    invoices: (page = 1, limit = 20) => req<{ invoices: InvoiceRow[] } & Paged>(path`/api/billing/invoices?page=${page}&limit=${limit}`),
     invoicePdf: (ref: string) => post<{ url: string }>('/api/billing/invoices/pdf', { ref }),
     /** What changing the subscription to a higher plan, or to yearly, costs now (for what is left of the period) and renews at. `at` goes back with the change. */
     previewChange: (plan: 'essential' | 'premium' | 'family', interval: 'month' | 'year') =>

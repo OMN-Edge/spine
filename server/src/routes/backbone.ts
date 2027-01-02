@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Transform } from 'node:stream';
 import { publicUrl } from 'spine-core/config.js';
-import { backboneClinicBytes, backboneDepositLimits, backboneStateBytes, type DepositLimits } from '../config.js';
+import { backboneDepositLimits, backboneStateBytes, type DepositLimits } from '../config.js';
 import { depositRoutes } from './deposits.js';
 import { copyRoutes } from './patient-copies.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
@@ -19,6 +19,7 @@ import { readSlots } from '../read-slots.js';
 import { backboneReadBytesPerHour, readBudget } from '../read-budget.js';
 import { spaceFor } from '../disk-space.js';
 import { countUse } from '../apps/usage.js';
+import { clinicLimits, countClinicRead } from '../billing/clinics.js';
 import { pathOf, proofKey } from '../apps/dpop.js';
 import { tellKeyChange, tellRoleChange } from '../backbone/notify.js';
 import { secondFactorMethod } from '../identity/index.js';
@@ -94,7 +95,17 @@ export interface BackboneRouteOptions {
 export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOptions) {
   const store = () => getAccountsStore();
   const signer = signerFrom(opts.secret);
-  const maxBytes = opts.maxClinicBytes ?? backboneClinicBytes();
+  /**
+   * How much a clinic of this app may keep, before it writes; null where its clinics may add nothing, what they used being owed for too long, and that was answered (docs/billing.md, "Clinics").
+   * Asked where something is added, and nowhere else: reading, exporting, keys, members and deleting go on.
+   */
+  const roomOf = async (reply: FastifyReply, appId: string): Promise<number | null> => {
+    const { stopped, bytes } = await clinicLimits(appId);
+    if (stopped) { reply.status(402).send({ error: 'this app’s clinics can read their records and add none until what they used is paid for, by whoever runs the app', code: 'unpaid' }); return null; }
+    return opts.maxClinicBytes ?? bytes;
+  };
+  /** The same room, for what finishes something let in before (a large record, a deposit that waits): not refused for what is owed. */
+  const roomLeft = async (appId: string): Promise<number> => opts.maxClinicBytes ?? (await clinicLimits(appId)).bytes;
   const stateBytes = opts.maxStateBytes ?? backboneStateBytes();
 
   app.addHook('onRequest', async (req, reply) => { if (req.url.startsWith('/api/backbone/')) openToApps(reply); });
@@ -235,6 +246,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     const { start_mark: mark, recovery_mark: paperMark } = req.body ?? {};
     if (!markOk(mark) || !markOk(paperMark)) return reply.status(400).send({ error: 'start_mark and recovery_mark: the clinic’s check code under your key and under the recovery key', code: 'mark' });
     if ((await store().backbone.clinicsOf(req.backbone!.userId)).filter(x => x.member.role === 'owner').length >= 5) return reply.status(409).send({ error: 'five clinics at most', code: 'too_many' });
+    if ((await roomOf(reply, req.backbone!.appId)) === null) return reply;
     const id = clinicIdOf([pk, wrapped, recoveryKey, recovery]);
     const memberId = randomBytes(16).toString('base64url');
     const kept = await store().backbone.createClinic(req.backbone!.userId, { id, app_id: req.backbone!.appId, name: n, recovery_key: recoveryKey, access, recovery_wrapped: recovery, recovery_mark: paperMark, member: { id: memberId, public_key: pk, wrapped, key_slot: slot, start_mark: mark } }, new Date().toISOString());
@@ -524,6 +536,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     const stale = !opening.includes(found.member.id);
     const set = setOf((req.body as { recovery_set?: unknown } | undefined)?.recovery_set);
     if (set === null) return reply.status(400).send({ error: 'recovery_set: a whole number from 1', code: 'invalid' });
+    if ((await roomOf(reply, req.backbone!.appId)) === null) return reply;
     const made = await store().backbone.createCareFile(found.clinic.id, { file_id: fileId, created_by: found.member.id, care_team: care, keys: list, recovery_wrapped: recovery, stale, ...(set !== undefined ? { recovery_set: set } : {}) }, new Date().toISOString());
     if (made === 'recovery_changed') return reply.status(409).send(RECOVERY_CHANGED);
     if (made === 'changed') return reply.status(409).send(KEY_CHANGED);
@@ -710,7 +723,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
    * A record's sealed bytes, streamed and never held whole (a large record is gigabytes), within a slot for the person (no more reads open at once
    * than one account may have, S-58) and a budget of bytes an hour for the session (S-57), each said as a 429 an app can wait out.
    */
-  const sendObject = async (req: FastifyRequest, reply: FastifyReply, o: { key: string; size: number; etag: string; headers: Record<string, string>; logged: () => Promise<unknown> }) => {
+  const sendObject = async (req: FastifyRequest, reply: FastifyReply, o: { clinicId: string; key: string; size: number; etag: string; headers: Record<string, string>; logged: () => Promise<unknown> }) => {
     // A `Range` reads part of it (a download cut off goes on from where it stopped). What is read is never changed, so its id is its version (`If-Range`).
     const asked = rangeAsked(req.headers, o.etag);
     const span = asked ? spanOf(asked, o.size) : undefined;
@@ -735,6 +748,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     try {
       await o.logged();
       await countUse(req.log, req.backbone!.appId, { records_read: 1, bytes_read: bytesSent(opened) });
+      await countClinicRead(req.log, o.clinicId, bytesSent(opened));
     } catch (err) {
       // Nothing is sent: the file is closed and the slot given back, or the person would hold it for good.
       opened.body.destroy();
@@ -745,7 +759,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     return streamedHeaders(reply.type('application/octet-stream'), opened, o.etag).send(opened.body);
   };
   const sendRecord = (req: FastifyRequest, reply: FastifyReply, found: { clinic: BackboneClinic; member: BackboneMember }, r: BackboneRecord, more: Record<string, string>) =>
-    sendObject(req, reply, { key: recordKey(found.clinic.id, r.id), size: r.size, etag: `"${r.id}"`, headers: { ...more, 'X-Key-Version': String(r.key_version) }, logged: () => log(found.clinic.id, found.member.id, 'read', { file: r.file_id, record: r.id }) });
+    sendObject(req, reply, { clinicId: found.clinic.id, key: recordKey(found.clinic.id, r.id), size: r.size, etag: `"${r.id}"`, headers: { ...more, 'X-Key-Version': String(r.key_version) }, logged: () => log(found.clinic.id, found.member.id, 'read', { file: r.file_id, record: r.id }) });
 
   await app.register(async scope => {
     scope.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: RECORD_BYTES }, (_req, body, done) => done(null, body));
@@ -770,6 +784,8 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
       } else if (version > found.clinic.key_version) {
         return reply.status(400).send({ error: 'a file id, the sealed record, and the key version it is sealed with', code: 'invalid' });
       }
+      const maxBytes = await roomOf(reply, req.backbone!.appId);
+      if (maxBytes === null) return reply;
       const record = { id: randomBytes(16).toString('base64url'), clinic_id: found.clinic.id, file_id: req.params.file, key_version: version, size: req.body.length, created_by: found.member.id, created_at: new Date().toISOString() };
       // Room is looked at before anything is stored: in the clinic, and on the server's disk (S-56).
       if (!(await store().backbone.hasRoom(found.clinic.id, record.size, maxBytes))) return reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' });
@@ -910,6 +926,8 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     if (again) return reply;
     const refused = await mayWrite(found.clinic, found.member, req.params.file, version);
     if (refused) return reply.status(refused.status).send(refused.body);
+    const maxBytes = await roomOf(reply, req.backbone!.appId);
+    if (maxBytes === null) return reply;
     const resumable = objects().resumable;
     if (resumable.kind === 'pieces' && !(await spaceFor(size))) return reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
     const now = new Date();
@@ -986,7 +1004,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     // The row first, then the bytes in its place: no object without a row. Whatever stops it gives the room back and removes what came.
     let kept: Awaited<ReturnType<ReturnType<typeof store>['backbone']['putRecord']>>;
     try {
-      kept = await store().backbone.putRecord(found.clinic.id, record, maxBytes, existing?.kind ?? 'shared', undefined, true);
+      kept = await store().backbone.putRecord(found.clinic.id, record, await roomLeft(found.clinic.app_id), existing?.kind ?? 'shared', undefined, true);
     } catch (err) {
       await abandonUpload(u);
       throw err;
@@ -1035,10 +1053,10 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   });
 
   // ---- Deposits: files a patient sends to the clinic's drop box, which a person of the clinic accepts or rejects (docs/clinic-backbone.md, "Deposits from patients") ----
-  await depositRoutes(app, { store, maxBytes, limits: { ...backboneDepositLimits(), ...opts.deposits }, member, refuse, log, accessTo, mayWrite, sendObject, session });
+  await depositRoutes(app, { store, roomOf, roomLeft, limits: { ...backboneDepositLimits(), ...opts.deposits }, member, refuse, log, accessTo, mayWrite, sendObject, session });
 
   // ---- A patient's copy of a care file, read by its id alone (docs/clinic-backbone.md, step 10) ----
-  await copyRoutes(app, { maxBytes: stateBytes, clinicBytes: maxBytes, session, member, refuse, log, accessTo });
+  await copyRoutes(app, { maxBytes: stateBytes, roomOf, session, member, refuse, log, accessTo });
 
   // ---- The log: who opened or wrote what, for the clinic's owner and admins ----
 

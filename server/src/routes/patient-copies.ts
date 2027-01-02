@@ -35,7 +35,8 @@ type Found = { clinic: BackboneClinic; member: BackboneMember };
 export interface CopyContext {
   /** What a copy's version may be, in bytes: a file's state's limit (`SPINE_BACKBONE_STATE_KB`). */
   maxBytes: number;
-  clinicBytes: number;
+  /** How much a clinic of the app may keep; null where it may add nothing, and that was answered. */
+  roomOf: (reply: FastifyReply, appId: string) => Promise<number | null>;
   session: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
   member: (req: FastifyRequest<{ Params: { id: string } }>, roles?: BackboneRole[]) => Promise<Found | { error: 404 | 403 }>;
   refuse: (reply: FastifyReply, status: 403 | 404) => FastifyReply;
@@ -73,14 +74,16 @@ export async function copyRoutes(app: FastifyInstance, c: CopyContext): Promise<
       if (again) return reply;
       const f = await writable(found, req.params.file, reply);
       if (!f) return reply;
+      const clinicBytes = await c.roomOf(reply, found.clinic.app_id);
+      if (clinicBytes === null) return reply;
       const now = new Date().toISOString();
       const copyId = req.params.copy ?? randomBytes(32).toString('base64url');
       // Sealed to the patient, not under the file's key: version 0 says so.
       const record: NewBackboneRecord = { id: randomBytes(16).toString('base64url'), clinic_id: found.clinic.id, file_id: f.file_id, key_version: 0, size: req.body.length, created_by: found.member.id, created_at: now };
-      if (!(await store().backbone.hasRoom(found.clinic.id, record.size, c.clinicBytes))) return reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' });
+      if (!(await store().backbone.hasRoom(found.clinic.id, record.size, clinicBytes))) return reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' });
       if (!(await spaceFor(record.size))) return reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
       await objects().put(recordKey(found.clinic.id, record.id), req.body);
-      const kept = await store().backbone.putCopy(found.clinic.id, { id: copyId, file_id: f.file_id, created_by: found.member.id, created_at: now }, record, c.clinicBytes, replaces);
+      const kept = await store().backbone.putCopy(found.clinic.id, { id: copyId, file_id: f.file_id, created_by: found.member.id, created_at: now }, record, clinicBytes, replaces);
       if (kept !== 'ok') {
         await objects().remove(recordKey(found.clinic.id, record.id));
         if (kept === 'full') return reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' });

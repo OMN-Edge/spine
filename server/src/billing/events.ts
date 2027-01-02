@@ -12,6 +12,7 @@ import { withdrawalDecidedMail } from '../plans/withdrawal-mail.js';
 import { utcDay } from '../plans/window.js';
 import { logFailure } from '../failure.js';
 import { forgetCustomer, forgetPrices, type BillingEvent, type Subscription, type SubscriptionChange } from './client.js';
+import { appOfCustomer, onClinicEvent } from './clinics.js';
 import { invoiceMailOn } from './settings.js';
 import { keepPlan, noteWithdrawal, withdrawalOpenNow } from './subscription.js';
 import { topupWithdrawn } from './withdrawal.js';
@@ -24,7 +25,12 @@ import { topupWithdrawn } from './withdrawal.js';
  */
 export async function onBillingEvent(event: BillingEvent): Promise<void> {
   const store = getAccountsStore();
-  if ('customer' in event.data && event.data.customer) forgetCustomer(event.data.customer);
+  if ('customer' in event.data && event.data.customer) {
+    forgetCustomer(event.data.customer);
+    // A clinic app's, not an account's (`clinics.ts`).
+    const app = appOfCustomer(event.data.customer);
+    if (app) return onClinicEvent(event, app);
+  }
   switch (event.type) {
     case 'subscription.changed': return subscriptionChanged(store, event.data.customer, event.data.subscription, event.data.changes);
     case 'payment.succeeded': {

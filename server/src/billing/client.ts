@@ -14,7 +14,7 @@ export type { BillingEvent, Company, Customer, PaymentReason, PriceList, Subscri
  * (`subscription.ts`) to show; what buys or changes something is given longer, because the service asks the payment provider before it answers and giving up says nothing of the outcome.
  */
 export type BillingClient = Pick<OnoratApi, 'prices' | 'seller' | 'customer' | 'checkout' | 'changePreview' | 'change' | 'retry' | 'portal' | 'setRenewal' | 'deleteCustomer' | 'withdrawal'
-  | 'withdrawalPage' | 'sayUsed' | 'invoices' | 'invoicePdf' | 'grant' | 'revokeGrant'>;
+  | 'withdrawalPage' | 'sayUsed' | 'invoices' | 'invoicePdf' | 'grant' | 'revokeGrant' | 'sendUse' | 'previewUse' | 'usePage'>;
 
 const READ_MS = 4_000;
 const CHANGE_MS = 25_000;
@@ -31,6 +31,7 @@ const clientOf = (timeoutMs: number): BillingClient => {
     ...api,
     checkout: async (ref, input) => ({ url: pageAddress((await api.checkout(ref, input)).url) }),
     withdrawalPage: async (ref, input) => ({ url: pageAddress((await api.withdrawalPage(ref, input)).url) }),
+    usePage: async (ref, input) => ({ url: pageAddress((await api.usePage(ref, input)).url) }),
     portal: async (ref, action) => ({ url: pageAddress((await api.portal(ref, action)).url) }),
     change: async (ref, input) => { const made = await api.change(ref, input); return made.changed ? made : { changed: false, confirm_url: pageAddress(made.confirm_url) }; },
     retry: async ref => { const tried = await api.retry(ref); return tried.status === 'confirm' ? { status: 'confirm', url: pageAddress(tried.url) } : tried; },
@@ -40,6 +41,14 @@ const clientOf = (timeoutMs: number): BillingClient => {
 /** The billing client, for what buys, changes or fetches a document. */
 export const billing = (): BillingClient => clientOf(CHANGE_MS);
 const reads = (): BillingClient => clientOf(READ_MS);
+
+/** What a customer's month of a plan billed by use comes to, as the service has it: null where it has no such plan running. */
+export async function useSoFar(ref: string) {
+  try { return await reads().previewUse(ref); } catch (err) {
+    if (err instanceof BillingError && err.status === 409) return null;
+    throw err;
+  }
+}
 
 /** How long a failure is remembered: while the service hangs, one caller in this many milliseconds waits for it to be given up, and the others are answered at once. */
 const FAILED_MS = 15_000;

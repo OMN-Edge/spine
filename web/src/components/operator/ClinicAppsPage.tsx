@@ -31,6 +31,13 @@ export default function ClinicAppsPage() {
   );
 }
 
+/** How an app stands with paying for its clinics, in a line for whoever answers its developer. */
+export function appPays(b: NonNullable<DeskApp['billing']>, t: (s: string, v?: Record<string, string>) => string, day: (iso: string) => string, now = Date.now()): string {
+  if (b.unpaid_since && b.stops_at) return Date.parse(b.stops_at) <= now ? t('Not paid for since {date}: its clinics can add no records', { date: day(b.unpaid_since) }) : t('Not paid for since {date}: its clinics can add records until {until}', { date: day(b.unpaid_since), until: day(b.stops_at) });
+  if (b.status && b.status !== 'canceled') return t('Billing is set up');
+  return Date.parse(b.free_until) > now ? t('Free until {date}', { date: day(b.free_until) }) : t('Nothing to pay');
+}
+
 export function Waiting({ a, when, onDone }: { a: DeskApp; when: string; onDone: () => void }) {
   const { t } = useI18n();
   const format = useFormat();
@@ -58,6 +65,7 @@ export function Waiting({ a, when, onDone }: { a: DeskApp; when: string; onDone:
       <dl className="mt-3 grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
         <dt className="text-gray-500">{t('Registered by')}</dt><dd className="text-gray-900">{a.needs_developer ? t('Nobody now: its developer’s account was deleted. It keeps working for its clinics and patients, and nobody can change it until you give it to an account.') : a.owner_email ?? ''}</dd>
         <dt className="text-gray-500">{t('Contact')}</dt><dd className="text-gray-900">{a.contact}</dd>
+        {a.billing && <><dt className="text-gray-500">{t('Paying')}</dt><dd className="text-gray-900">{appPays(a.billing, t, format.date)}</dd></>}
         <dt className="text-gray-500">{t('Returns to')}</dt><dd className="break-all text-gray-900">{a.redirect_uris.join(', ')}</dd>
       </dl>
       {a.keys_changed_at && (!a.reviewed_at || a.keys_changed_at > a.reviewed_at) && <p className="mt-3 text-sm text-gray-900">{t('Its keys were replaced on {date}. Ask its owner why before opening it again.', { date: format.dateTime(a.keys_changed_at) })}</p>}

@@ -53,6 +53,7 @@ import { giveApp } from './apps/give.js';
  *   npm run cli -- list-users
  *   npm run cli -- open-app <app-id>   opens a clinic app that waits for review, as the support job would (docs/integrations.md)
  *   npm run cli -- give-app <app-id> <email>   gives a clinic app whose developer's account was deleted to another account, as the support job would
+ *   npm run cli -- clinic-month-paid <app-id>   the month a clinic app's last billing ended without was paid another way: billing can be set up again (docs/billing.md, "Clinics")
  *   npm run cli -- sandbox-people   on a test copy only: invented people to try a clinic app with, their passwords printed once
  *   npm run cli -- usage [--month=YYYY-MM] [--top=N]   what each account really used, and how near the hidden ceilings (estimates, numbers only)
  *   npm run cli -- receipt-key   a new key for the relay's receipts of translations: the line for relay.env and the line for .env (SECURITY.md M-56)
@@ -91,6 +92,7 @@ const USAGE = `usage:
   list-users
   open-app <app-id>
   give-app <app-id> <email>
+  clinic-month-paid <app-id>
   sandbox-people
   usage [--month=YYYY-MM] [--top=N]
   receipt-key
@@ -444,6 +446,16 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       if (done === 'has developer') { io.err(`${id} has a developer: only an app whose developer's account was deleted is given`); return 1; }
       if (done === 'no account') { io.err(`no account of ${email} that can take it: it must exist, its address be confirmed and it not wait for approval`); return 1; }
       io.out(`gave ${id} to ${email}: it can change the app from its Clinic apps page now${getMailer().enabled ? ', and was told by mail' : ' (no mailer is set up, so tell them yourself)'}`);
+      return 0;
+    }
+
+    // A month nobody paid before its subscription ended is not at the billing service any more: the operator has it paid by a link, and says so here.
+    case 'clinic-month-paid': {
+      const [id = ''] = positional;
+      const b = await store.clinicBilling.get(id);
+      if (!b?.month_unpaid) { io.err(`no month of an app ${id} is unpaid`); return 1; }
+      await store.clinicBilling.settled(id);
+      io.out(`noted: billing can be set up again for ${id}, from its developer's Clinic apps page`);
       return 0;
     }
 

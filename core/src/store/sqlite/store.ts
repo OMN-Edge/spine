@@ -40,7 +40,7 @@ import { sharedRepository } from './shared.js';
 import { copySlice } from './slice.js';
 import { staffRepository } from './staff.js';
 import { supportRepository } from './support.js';
-import { appRepository, backboneRepository, inboxRepository, practiceRepository } from './practices.js';
+import { appRepository, backboneRepository, clinicBillingRepository, inboxRepository, practiceRepository } from './practices.js';
 import type { AccountsStore, RecordsStore, Store, StoreConfig } from '../types.js';
 
 /**
@@ -123,6 +123,7 @@ function accountsOf(db: Database): AccountRepositories {
     inboxes: inboxRepository(db),
     apps: appRepository(db),
     backbone: backboneRepository(db),
+    clinicBilling: clinicBillingRepository(db),
   };
 }
 

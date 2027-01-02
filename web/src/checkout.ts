@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { openCheckout, openWithdrawal } from '@omn-edge/onorat-client/checkout';
+import { openCheckout, openUse, openWithdrawal } from '@omn-edge/onorat-client/checkout';
 import { api, ApiError, type Purchase } from './api';
 import { planChanged } from './billing';
 import { msg, useI18n } from './i18n';
@@ -22,6 +22,9 @@ export function checkoutProblem(err: unknown, otherwise: string, t: (s: string) 
   return words ? t(words) : otherwise;
 }
 
+/** The same pages for a clinic app's developer (`components/ClinicBilling.tsx`), which follows them in its own way: this file is the one that opens the service's pages (S16). */
+export { openCheckout, openUse };
+
 /** What trying a failed payment again came to, in the plan card's words. */
 export type Retried = 'paid' | 'declined' | 'nothing';
 export const RETRIED: Record<Retried, string> = {
@@ -29,6 +32,8 @@ export const RETRIED: Record<Retried, string> = {
   declined: msg('The payment was refused again. Update your payment method, then try again.'),
   nothing: msg('Nothing is owed, so nothing was charged.'),
 };
+/** The same for what an app's clinics used, where there is no plan that goes on. */
+export const RETRIED_APP: Record<Retried, string> = { ...RETRIED, paid: msg('The payment went through.') };
 /** A refusal that is an outcome and no problem: nothing is owed any more (paid meanwhile, in another tab or by the provider's own next try). */
 export const retriedAs = (err: unknown): Retried | null => (err instanceof ApiError && err.code === 'nothing_owed' ? 'nothing' : null);
 

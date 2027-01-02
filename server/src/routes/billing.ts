@@ -16,6 +16,8 @@ import { utcDay } from '../plans/window.js';
 import { recipientLanguage } from '../mail/i18n.js';
 import { currentOperator } from '../operator.js';
 import { signedLink, linkIsValid } from './signed-link.js';
+import { asking, NO_PLANS, sendInvoicePdf, UNREACHABLE } from './billing-answers.js';
+import { clinicOfferOf } from '../plans/clinic-prices.js';
 import { pageInfo, pagingOf } from './paging.js';
 import { serverKey } from '../config.js';
 import { logFailure, reasonOf } from '../failure.js';
@@ -24,25 +26,8 @@ import { randomUUID } from 'node:crypto';
 const day = (now = new Date()) => utcDay(now);
 /** The last founding place was taken, or is held by a payment page open now, since the prices were shown. */
 const FOUNDING_GONE = { error: 'the founding places are taken', code: 'founding_gone' };
-const NO_PLANS = { error: 'this instance has no plans' };
 /** Where the PDF of an invoice is served, at a link the account's own request signs. */
 const PDF_PATH = '/api/billing/invoice-pdf';
-
-/** Billing did not answer, or answered that it could not: said as such, so the page can say "try again" rather than that something broke. */
-const UNREACHABLE = { error: 'the billing service did not answer; try again in a moment', code: 'billing_unreachable' };
-
-/** A refusal of billing's, passed on with its status and its code; one that says the service or its key is at fault (401, 5xx), or no answer at all, is `UNREACHABLE`. Null where the refusal was sent: the caller returns the reply. */
-async function asking<T>(reply: FastifyReply, call: () => Promise<T>): Promise<{ value: T } | null> {
-  // Null, never the reply itself: a reply is a thenable, and awaiting one gives nothing back to tell a refusal by.
-  try { return { value: await call() }; } catch (err) {
-    if (err instanceof BillingError && err.status >= 400 && err.status < 500 && err.status !== 401) reply.status(err.status).send({ error: err.body.error, ...(err.body.code ? { code: err.body.code } : {}) });
-    else {
-      logger.warn('billing did not answer', { reason: reasonOf(err) });
-      reply.status(502).send(UNREACHABLE);
-    }
-    return null;
-  }
-}
 
 /**
  * Plans and payment (SECURITY.md **M-45**, `docs/billing.md`). Spine decides what may be bought (its plans, seats and add-ons) and asks billing for the rest through its client
@@ -61,11 +46,13 @@ export async function billingRoutes(app: FastifyInstance) {
     ]);
     // Who sells: the operator, and the page says in whose name (the same name as the footer's company line).
     const seller = { seller: 'operator' as const, seller_name: operator?.name ?? null };
-    if (list === undefined) return reply.header('Cache-Control', 'no-store').send({ enabled: true, on_sale: true, prices: null, essential: false, family: false, founding: null, ...seller });
+    if (list === undefined) return reply.header('Cache-Control', 'no-store').send({ enabled: true, on_sale: true, prices: null, essential: false, family: false, founding: null, clinics: null, ...seller });
     const offer = offerOf(list);
+    // What an app pays for its clinics, for the developers' page; each size's limits are the product's (`billing/clinic-plans.ts`).
+    const clinics = clinicOfferOf(list);
     // `on_sale`: whether Premium is on sale; without them no amount is ever shown, and the page says nothing is on sale rather than "try again".
     const sale = onSale(offer);
-    return reply.header('Cache-Control', 'public, max-age=60').send({ enabled: true, on_sale: sale, prices: sale ? pricesOf(list, offer) : null, essential: !!offer.essential, family: !!offer.family, founding: offer.founding ? { places: offer.founding.places } : null, ...seller });
+    return reply.header('Cache-Control', 'public, max-age=60').send({ enabled: true, on_sale: sale, prices: sale ? pricesOf(list, offer) : null, essential: !!offer.essential, family: !!offer.family, founding: offer.founding ? { places: offer.founding.places } : null, clinics: clinics ? { currency: clinics.currency, prices: clinics.prices } : null, ...seller });
   });
 
   // The signed-in account's plan, what it has used and what it can change.
@@ -119,8 +106,7 @@ export async function billingRoutes(app: FastifyInstance) {
     if (typeof req.query.t !== 'string' || !linkIsValid(serverKey('invoice-pdf-links'), id, req.query.t, new Date())) return reply.status(404).send({ error: 'not found' });
     try {
       const pdf = billingOn() ? await billing().invoicePdf(req.userId, id) : null;
-      if (!pdf) return reply.status(404).send({ error: 'not found' });
-      return reply.header('Cache-Control', 'private, no-store').header('Content-Type', 'application/pdf').header('Content-Disposition', 'inline; filename="invoice.pdf"').send(Buffer.from(pdf));
+      return sendInvoicePdf(reply, pdf);
     } catch (err) {
       logger.warn('an invoice PDF could not be made', { reason: err instanceof Error ? err.message : String(err) });
       return reply.status(502).send({ error: 'the invoice could not be made; try again in a moment' });

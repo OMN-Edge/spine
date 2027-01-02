@@ -1,17 +1,17 @@
 import { useState } from 'react';
 import { api } from '../api';
+import type { InvoiceRow } from '../api/types';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { Notice } from './AuthCard';
 
-/** One invoice or credit note: its number and day, and, where the document was kept, what it is for and its total, tax included (a credit note's is below nought). */
-export type InvoiceRow = { ref: string; number: string; at: string; credit_note: boolean; what?: string | null; total_minor?: number | null; currency?: string | null };
+export type { InvoiceRow };
 
 /**
  * The account's invoices and credit notes, each with its number, its day, what it is for, its total and a Download. A PDF opens in a window made at the press (a link got after a wait is taken for a pop-up),
  * then pointed at the link the service gave, which is asked for when pressed because it does not last. The same list is on the plan card (the newest few) and on the page of all of them.
  */
-export default function InvoiceList({ invoices }: { invoices: InvoiceRow[] }) {
+export default function InvoiceList({ invoices, pdf = api.billing.invoicePdf }: { invoices: InvoiceRow[]; /** Asks for the link to one's PDF: the account's own, or a clinic app's. */ pdf?: (ref: string) => Promise<{ url: string }> }) {
   const { t } = useI18n();
   const format = useFormat();
   const [error, setError] = useState('');
@@ -20,7 +20,7 @@ export default function InvoiceList({ invoices }: { invoices: InvoiceRow[] }) {
     const opened = window.open('', '_blank');
     if (opened) opened.opener = null;
     try {
-      const { url } = await api.billing.invoicePdf(ref);
+      const { url } = await pdf(ref);
       if (opened) opened.location.href = url; else window.location.assign(url);
     } catch (err) {
       opened?.close();

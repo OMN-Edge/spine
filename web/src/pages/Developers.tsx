@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { api, type GuideName } from '../api';
+import { CLINIC_EXTRA_BYTES, CLINIC_FREE_BYTES, CLINIC_FREE_MONTHS } from 'spine-core/billing/clinic-plans';
+import { api, type GuideName, type Pricing } from '../api';
+import { ClinicPrices } from '../components/ClinicBilling';
 import LegalText from '../components/LegalText';
 import { BUTTON, BUTTON_LINK, P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
 import { ConsentCard, WhereItGoes } from '../components/PracticeDrawings';
 import { Loading } from '../components/ui';
+import { useFormat } from '../format';
 import { useI18n } from '../i18n';
 import { EnglishOnly } from './LegalPage';
 
@@ -13,7 +16,16 @@ import { EnglishOnly } from './LegalPage';
  * rendered from the repository's own text, and where the same is for machines (the route description, the documentation's MCP server). Public.
  */
 export default function Developers() {
-  const { t } = useI18n();
+  const options = usePublicOptions();
+  const [clinics, setClinics] = useState<Pricing['clinics']>(null);
+  useEffect(() => { if (options?.billing) api.billing.pricing().then(p => setClinics(p.clinics ?? null)).catch(() => undefined); }, [options?.billing]);
+  return <DevelopersPage clinics={clinics} />;
+}
+
+/** The page, with what clinics cost where that is on sale. */
+export function DevelopersPage({ clinics }: { clinics: Pricing['clinics'] }) {
+  const { t, tn } = useI18n();
+  const format = useFormat();
   const options = usePublicOptions();
   const server = typeof window === 'undefined' ? 'https://<server>' : window.location.origin;
   return (
@@ -60,6 +72,14 @@ export default function Developers() {
           ))}
         </ol>
       </Section>
+      {clinics && (
+        <Section id="cost" title={t('What it costs')}>
+          <P>{t('Signing people in, sending visits and building your app are free. For the clinics’ own records you pay each month, by what each clinic used. Each is charged at the size that costs the least for it: nobody has to choose.')}</P>
+          <div className="mt-6"><ClinicPrices currency={clinics.currency} prices={clinics.prices} /></div>
+          <P>{t('{room} more is {amount} a month. Downloads are included up to the room paid for. A clinic’s staff are not counted. One that treats more patients stays in Large, and one with no patients on file that keeps less than {small} is free.', { room: format.bytes(CLINIC_EXTRA_BYTES), small: format.bytes(CLINIC_FREE_BYTES), amount: format.money(clinics.prices.storage, clinics.currency) })}</P>
+          <P>{tn(CLINIC_FREE_MONTHS, 'The first month of an app is free.', 'The first {n} months of an app are free.')} {t('You say the most a month may cost, and get one invoice for all the app’s clinics.')}</P>
+        </Section>
+      )}
       <Section title={t('Try it on your own machine')}>
         <P>{t('Run a test copy of Spine with Docker: invented patients and a doctor in one command, your app opened with another, and mail written to a file instead of sent. It needs no AI service, and nothing on it is real.')} <TextLink to="/developers/integrations#testing-an-app">{t('How to set it up')}</TextLink></P>
       </Section>

@@ -304,6 +304,24 @@ CREATE TABLE IF NOT EXISTS app_events (
 );
 CREATE INDEX IF NOT EXISTS idx_app_events_app ON app_events(app_id, at);
 CREATE INDEX IF NOT EXISTS idx_app_events_grant ON app_events(grant_id, at);
+
+-- How an app stands with paying for its clinics (docs/billing.md, "Clinics"): the end of its free months, its subscription as the billing service last said
+-- it, since when a month waits for a higher limit to be agreed to, and since when something is owed. \`payer\` is counted up when whoever pays leaves, since
+-- the service takes no customer back; \`mailed\` holds the mails sent, by their kind, so each goes once. Never a card, a name or an address.
+CREATE TABLE IF NOT EXISTS app_billing (
+  app_id TEXT PRIMARY KEY REFERENCES clinic_apps(id),
+  free_until TEXT NOT NULL,
+  payer INTEGER NOT NULL DEFAULT 1,
+  status TEXT,
+  current_period_end TEXT,
+  cancel_scheduled INTEGER NOT NULL DEFAULT 0,
+  told_at TEXT,
+  subscribed INTEGER NOT NULL DEFAULT 0,
+  over_since TEXT,
+  unpaid_since TEXT,
+  month_unpaid INTEGER NOT NULL DEFAULT 0,
+  mailed TEXT NOT NULL DEFAULT '{}'
+);
 ${backboneSchema}`;
 
 /**
@@ -340,6 +358,7 @@ export const PRACTICE_ERASE = [
   // account's own sessions, grants and inboxes are still there to count as use. Its codes not taken go first.
   `DELETE FROM oauth_codes WHERE app_id IN (${UNSERVED_APPS})`,
   `DELETE FROM app_usage_people WHERE app_id IN (${UNSERVED_APPS})`,
+  `DELETE FROM app_billing WHERE app_id IN (${UNSERVED_APPS})`,
   `DELETE FROM clinic_apps WHERE id IN (${UNSERVED_APPS})`,
   // The clinic backbone (docs/clinic-backbone.md): the server first passes each clinic the account owns to its next member, or deletes one with nobody
   // else with its records' files (`server/src/backbone/erase.ts`); what is left is the account's own memberships and sessions.

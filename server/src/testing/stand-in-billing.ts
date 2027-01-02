@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { signEvent, SIGNATURE_HEADER, type BillingEvent, type Company, type Customer, type Invoice, type OncePurchase, type OnoratApi, type Price, type PriceList, type Subscription, type SubscriptionChange } from '@omn-edge/onorat-client';
+import { signEvent, SIGNATURE_HEADER, type BillingEvent, type Company, type Customer, type Invoice, type OncePurchase, type OnoratApi, type Price, type PriceList, type Subscription, type SubscriptionChange, type UseBill, type UseLine } from '@omn-edge/onorat-client';
 
 /**
  * A billing service for the tests and the browser checks, kept in memory: the calls Spine makes, answered as the service's reference says (docs/billing.md), and its events, signed with
@@ -13,10 +13,15 @@ const AMOUNTS: Array<[product: string, period: Price['period'], minor: number]> 
   ['founding', 'year', 3900], ['page_topup', 'once', 1999],
 ];
 const DAY = 86_400_000;
+/** What the plan billed by use counts, each for a month (`clinics`: on sale only where `byUse` is set). */
+const USE_PLAN = 'clinics';
+const USE_ITEMS: Array<[product: string, name: string, minor: number]> = [['clinic_small', 'Small clinic', 1900], ['clinic_medium', 'Medium clinic', 4900], ['clinic_large', 'Large clinic', 9900], ['clinic_storage', '100 GB more for a clinic', 1500]];
+/** A month of it as the service holds it: what was told of it, and the most the buyer agreed to. */
+interface Use { from: string; ceiling: number; key: string | null; lines: UseLine[] }
 
 /** A thing bought once: what the service holds of it, and when it was withdrawn from. */
 interface Once { payment: string; addon: string; name: string; at: string; minor: number; used: OncePurchase['used']; withdrawnAt: string | null }
-interface Held { subscription: Subscription | null; withdrawal: boolean; withdrawnAt?: string | null; once: Once[]; paidAt: string | null; invoices: Array<Invoice & { pdf: Uint8Array }>; deleted: boolean; email: string | null; details: boolean }
+interface Held { subscription: Subscription | null; withdrawal: boolean; withdrawnAt?: string | null; once: Once[]; paidAt: string | null; invoices: Array<Invoice & { pdf: Uint8Array }>; deleted: boolean; email: string | null; details: boolean; use?: Use }
 export interface Call { method: string; path: string; query: URLSearchParams; body: Record<string, unknown> }
 type Answer = { status: number; json?: unknown; bytes?: Uint8Array };
 /** What the client says a call answers: each answer below is held to it when the tests are type-checked, so the stand-in cannot drift from the client's types. */
@@ -29,7 +34,9 @@ export class StandInBilling {
   readonly customers = new Map<string, Held>();
   readonly calls: Call[] = [];
   /** The payment pages opened, newest last. */
-  readonly checkouts: Array<{ id: string; ref: string; price: string; addon: string | null; email: string; language: string | null; name?: string; top: boolean }> = [];
+  readonly checkouts: Array<{ id: string; ref: string; price: string; addon: string | null; email: string; language: string | null; name?: string; top: boolean; ceiling?: number }> = [];
+  /** Whether the plan billed by use is on sale. */
+  byUse = false;
   /** The products on sale; one taken out is not in the prices. */
   onSale = new Set(AMOUNTS.map(([product]) => product));
   founding: { total: number; left: number; shown: boolean } | null = { total: 500, left: 500, shown: true };
@@ -48,14 +55,15 @@ export class StandInBilling {
 
   prices(): PriceList {
     return {
-      currency: 'EUR', currencies: ['EUR'], items: [],
-      prices: AMOUNTS.filter(([product]) => this.onSale.has(product)).map(([product, period, minor]) => ({
+      currency: 'EUR', currencies: ['EUR'], items: this.byUse ? USE_ITEMS.map(([product, name, unit_minor]) => ({ product, name, unit_minor })) : [],
+      prices: [...AMOUNTS.filter(([product]) => this.onSale.has(product)).map(([product, period, minor]) => ({
         id: this.priceId(product, period), product, period, amount_minor: minor, amount: minor / 100,
-        places: product === 'founding' && this.founding ? { ...this.founding, sold_out: this.founding.left === 0 } : null, buyers: 'people', by_use: false,
-      })),
+        places: product === 'founding' && this.founding ? { ...this.founding, sold_out: this.founding.left === 0 } : null, buyers: 'people' as const, by_use: false,
+      })), ...(this.byUse ? [{ id: this.priceId(USE_PLAN, 'month'), product: USE_PLAN, period: 'month' as const, amount_minor: 0, amount: 0, places: null, buyers: 'companies' as const, by_use: true }] : [])],
     };
   }
   private priceOf(id: unknown): { product: string; period: Price['period']; minor: number } | null {
+    if (this.byUse && id === this.priceId(USE_PLAN, 'month')) return { product: USE_PLAN, period: 'month', minor: 0 };
     const hit = AMOUNTS.find(([product, period]) => this.priceId(product, period) === id && this.onSale.has(product));
     return hit ? { product: hit[0], period: hit[1], minor: hit[2] } : null;
   }
@@ -110,6 +118,12 @@ export class StandInBilling {
     held.details = true;
     const payment = `pay_${open.id}`;
     const events: BillingEvent[] = [];
+    if (price.product === USE_PLAN) {
+      // Nothing is charged, and nothing invoiced, before a month is over.
+      this.hold(ref, { plan: USE_PLAN, interval: 'month' });
+      held.use = { from: this.iso(), ceiling: open.ceiling!, key: null, lines: [] };
+      return [this.changed(ref, ['started'])];
+    }
     if (price.period === 'once') {
       held.once.unshift({ payment, addon: open.addon ?? price.product, name: '100 more pages', at: this.iso(), minor: price.minor, used: null, withdrawnAt: null });
       events.push(this.event('payment.succeeded', { customer: ref, payment, bought: { kind: 'addon', addon: open.addon ?? price.product, quantity: 1 } }));
@@ -124,6 +138,35 @@ export class StandInBilling {
     events.push(this.event('invoice.made', { customer: ref, number, credit: false, reason: price.period === 'once' ? 'once' : 'purchase', what, total_minor: price.minor, currency: 'EUR', next_payment: this.customer(ref).next_payment, after_withdrawal: false }));
     return events;
   }
+
+  /** The month of a plan billed by use, as it stands or with other lines. */
+  useBill(ref: string, lines?: UseLine[]): UseBill {
+    const { use, subscription } = this.of(ref);
+    const priced = (lines ?? use!.lines).map(l => { const [, name, unit_minor] = USE_ITEMS.find(([p]) => p === l.product)!; return { ...l, name, unit_minor, total_minor: unit_minor * l.quantity }; });
+    const total = priced.reduce((sum, l) => sum + l.total_minor, 0);
+    return { period: { from: use!.from, to: subscription!.current_period_end! }, currency: 'EUR', lines: priced, total_minor: total, ceiling_minor: use!.ceiling, state: use!.key === null ? 'none' : total > use!.ceiling ? 'over_ceiling' : 'ready' } as UseBill;
+  }
+  /** The month is over: the app is asked what was used. */
+  monthOver(ref: string): BillingEvent {
+    const { period } = this.useBill(ref);
+    return this.event('use.needed', { customer: ref, plan: USE_PLAN, period_from: period.from, period_end: period.to });
+  }
+  /** What was told of it is charged, and the next month begins; or, above the most the buyer agreed to, it waits for them. */
+  chargeUse(ref: string): BillingEvent[] {
+    const held = this.of(ref), bill = this.useBill(ref);
+    if (bill.state === 'none') throw new Error('nothing was told of the month');
+    if (bill.state === 'over_ceiling') return [this.event('use.over_ceiling', { customer: ref, plan: USE_PLAN, period_end: bill.period.to, total_minor: bill.total_minor, ceiling_minor: bill.ceiling_minor, currency: 'EUR' })];
+    held.use = { from: bill.period.to, ceiling: held.use!.ceiling, key: null, lines: [] };
+    held.subscription = { ...held.subscription!, status: 'active', current_period_end: this.iso(Date.parse(bill.period.to) + 30 * DAY), updated_at: this.iso() };
+    const renewed = this.changed(ref, ['renewed'] as SubscriptionChange[]);
+    if (bill.total_minor === 0) return [renewed];
+    const number = `TST-${String(held.invoices.length + 1).padStart(4, '0')}`;
+    held.invoices.unshift({ ref: `inv_use_${held.invoices.length + 1}`, number, at: this.iso(), credit_note: false, what: 'Spine for clinics', total_minor: bill.total_minor, currency: 'EUR', pdf: Buffer.from('%PDF-1.4\n% an invented invoice\n%%EOF\n') });
+    return [renewed, this.event('payment.succeeded', { customer: ref, payment: `pay_${number}`, bought: { kind: 'plan', plan: USE_PLAN } }),
+      this.event('invoice.made', { customer: ref, number, credit: false, reason: 'renewal', what: 'Spine for clinics', total_minor: bill.total_minor, currency: 'EUR', next_payment: null, after_withdrawal: false })];
+  }
+  /** The buyer agrees, on the service's page and by its mail, to another most. */
+  agree(ref: string, ceiling: number): void { this.of(ref).use!.ceiling = ceiling; }
 
   /** The buyer withdraws on the page, from the plan (`payment` null) or from a thing bought once: what the service then holds, and the events it sends. */
   withdraw(ref: string, payment: string | null = null): BillingEvent[] {
@@ -179,11 +222,23 @@ export class StandInBilling {
         if (!price) return this.refuse(400, 'plan_not_offered');
         if (price.period !== 'once' && running) return this.refuse(409, 'plan_just_paid');
         if (price.product === 'founding' && this.founding && this.founding.left < 1) return this.refuse(409, 'sold_out');
+        if (price.product === USE_PLAN && !(Number(body.ceiling_minor) > 0)) return this.refuse(400, 'ceiling_needed');
         held.email = String(body.email);
         const id = createHash('sha256').update(`${ref}:${this.checkouts.length}`).digest('hex').slice(0, 16);
-        this.checkouts.push({ id, ref, price: String(body.price), addon: (body.addon as string | undefined) ?? null, email: String(body.email), language: (body.language as string | null | undefined) ?? null, ...(body.name ? { name: String(body.name) } : {}), top: body.top === true });
+        this.checkouts.push({ id, ref, price: String(body.price), addon: (body.addon as string | undefined) ?? null, email: String(body.email), language: (body.language as string | null | undefined) ?? null, ...(body.name ? { name: String(body.name) } : {}), top: body.top === true, ...(body.ceiling_minor === undefined ? {} : { ceiling: Number(body.ceiling_minor) }) });
         return says<'checkout'>({ url: `${this.origin}/pay/${id}` });
       }
+      case 'PUT /use': {
+        if (!running) return this.refuse(409, 'no_subscription');
+        if (!held.use) return this.refuse(409, 'not_by_use');
+        const said = { key: String(body.key), lines: body.lines as UseLine[] };
+        if (Date.parse(String(body.period_end)) !== Date.parse(sub.current_period_end!)) return this.refuse(409, Date.parse(String(body.period_end)) < Date.parse(sub.current_period_end!) ? 'month_settled' : 'other_period');
+        if (said.key === held.use.key && JSON.stringify(said.lines) !== JSON.stringify(held.use.lines)) return this.refuse(409, 'use_key_reused');
+        held.use = { ...held.use, ...said };
+        return says<'sendUse'>(this.useBill(ref));
+      }
+      case 'POST /use/preview': return running && held.use ? says<'previewUse'>(this.useBill(ref, body.lines as UseLine[] | undefined)) : this.refuse(409, running ? 'not_by_use' : 'no_subscription');
+      case 'POST /use/page': return running && held.use ? says<'usePage'>({ url: `${this.origin}/use/${encodeURIComponent(ref)}` }) : this.refuse(409, running ? 'not_by_use' : 'no_subscription');
       case 'POST /change/preview':
       case 'POST /change': {
         const price = this.priceOf(body.price);

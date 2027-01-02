@@ -1544,6 +1544,16 @@ A developer opens `/developers`, reads the guides there, points their coding ass
 
 Status: auto (`server/src/__tests__/developers.test.ts`, the keys in `apps.test.ts` and `web/src/crypto/app-keys.test.ts`, the counts in `server/src/__tests__/apps.test.ts` and `backbone.test.ts`, `core/src/__tests__/practice-store.test.ts` on SQLite and Postgres, the page in `web/src/pages/public-pages.test.tsx`, the guides' Markdown in `web/src/components/LegalText.test.tsx`).
 
+### 20.8b Whoever builds a clinic's app pays for its clinics
+A developer whose app keeps three clinics' records opens `/clinic-apps` and sees, for each clinic, the patients treated this month, what it keeps and what that costs, what the month comes to, and until when it is free. They set a maximum, give the company's details and a card on the billing service's page, and nothing is charged that day.
+
+- The cheapest size is worked out for each clinic when its month is over; one invoice covers them all, and is on the app's card.
+- A month above the maximum is not charged: the developer is mailed, and agrees to the sum or sets a higher maximum.
+- The developer is mailed two weeks before the free months end, and when something is owed. Thirty days later the clinics stop adding (`unpaid`) and go on reading, exporting and deleting; paying ends it at once. Billing that was stopped leaves no such days, and one that ended with a month unpaid is set up again only once support has that month paid.
+- Only the app's developer sees this; Spine's support job sees how the app stands, without the sums. A developer who deletes their account leaves the billing service, and the app waits for its next developer.
+
+Status: auto (`core/src/__tests__/clinic-plans.test.ts`, `clinic-billing-store.test.ts` on SQLite and Postgres, `server/src/__tests__/clinic-billing.test.ts`, the refusals also in `patient-copies.test.ts` and `patient-deposits.test.ts`, the card in `web/src/components/ClinicBilling.test.tsx`, the whole in a browser in `check:buy-flow`).
+
 ### 20.9 Whoever builds a clinic's app tries it on a test copy of Spine
 A developer runs Spine on their own machine with no AI service, makes invented people with one command, registers their app there, opens it with another, signs a patient in to it and sends a visit, and reads the mail the copy would have sent in a file.
 

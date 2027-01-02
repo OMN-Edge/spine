@@ -580,6 +580,8 @@ export interface Operator { name: string; ids: string[]; address: string | null;
 export interface EnrolmentOffer { id: string; state: 'offered' | 'requested' | 'approved' | 'denied'; expires_at: string; requested_at: string | null; requester_agent: string | null; requester_country: string | null }
 
 /** What every list the server pages says beside its rows: how many there are in all, and the page and the page size it used (the server's `routes/paging.ts`). */
+/** One invoice or credit note: its number and day, and, where the document was kept, what it is for and its total, tax included (a credit note's is below nought). */
+export type InvoiceRow = { ref: string; number: string; at: string; credit_note: boolean; what?: string | null; total_minor?: number | null; currency?: string | null };
 export interface Paged { total: number; page: number; limit: number }
 
 /** Premium by the year is sold at the founding price: how many places are left of how many, or null where their number is not limited. Absent or null once it is not sold. */
@@ -587,7 +589,7 @@ export interface FoundingOffer { places: { left: number; total: number } | null 
 /** What each plan costs, as the billing service says; a plan the operator does not sell is absent. Nothing here is written in the app. */
 export interface Prices { currency: string; essential?: { year: number; month: number }; premium: { year: number; month: number }; founding: { year: number }; family?: { year: number; month: number }; /** What the things bought once cost, for the ones sold here. */ addons?: { page_topup?: number } }
 /** `prices` is null while the billing service cannot say what they are: the screens then show no amount and offer no purchase. */
-export interface Pricing { enabled: boolean; /** Plans are on sale (no prices with it means the billing service could not be read just now). */ on_sale?: boolean; prices?: Prices | null; founding?: FoundingOffer | null; /** Essential is sold here. */ essential?: boolean; /** The family plan is sold here. */ family?: boolean; /** Who sells: the operator, and the operator's name. */ seller?: 'operator'; seller_name?: string | null }
+export interface Pricing { enabled: boolean; /** Plans are on sale (no prices with it means the billing service could not be read just now). */ on_sale?: boolean; prices?: Prices | null; founding?: FoundingOffer | null; /** Essential is sold here. */ essential?: boolean; /** The family plan is sold here. */ family?: boolean; /** Who sells: the operator, and the operator's name. */ seller?: 'operator'; seller_name?: string | null; /** What an app pays for each of its clinics, in the minor unit; null where clinic plans are not on sale. */ clinics?: { currency: string; prices: Record<'small' | 'medium' | 'large' | 'storage', number> } | null }
 /** What is bought: a plan for a period (`founding` where the founding price was the one shown), or the pages bought once. */
 export type Purchase = { plan: 'essential' | 'premium' | 'family'; interval: 'month' | 'year'; founding?: boolean } | { addon: 'page_topup' };
 /** One meter of the plan: pages for reading, messages for chat, pages for translation. `own_*` only on a plan whose seats are shared. */

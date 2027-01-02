@@ -17,6 +17,7 @@ import { pathOf, proofKey } from '../apps/dpop.js';
 import { clinicsClaim } from '../backbone/members.js';
 import { inboxFields, OPEN_INBOXES_LIMIT } from './inboxes.js';
 import { certificateNow } from './deposits.js';
+import { stopsAt } from '../billing/clinics.js';
 import { countUse, monthOf, usageSince } from '../apps/usage.js';
 import { windowCounter } from '../rate-limit.js';
 
@@ -618,8 +619,9 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
   app.get('/api/admin/clinic-apps', { preHandler: [requireAuth, deskLook] }, async (_req, reply) => {
     const listed = [...await store().apps.waiting(), ...await store().apps.opened()];
     const owners = await Promise.all(listed.map(a => (a.user_id ? store().users.findById(a.user_id) : null)));
+    const pays = await Promise.all(listed.map(a => store().clinicBilling.get(a.id)));
     // One with no developer (its developer's account was deleted) waits to be given to another account, below.
-    return reply.header('Cache-Control', 'no-store').send({ apps: listed.map((a, i) => ({ ...appOut(a), owner_email: owners[i]?.email ?? null, needs_developer: a.user_id === null })) });
+    return reply.header('Cache-Control', 'no-store').send({ apps: listed.map((a, i) => ({ ...appOut(a), owner_email: owners[i]?.email ?? null, needs_developer: a.user_id === null, billing: pays[i] && { free_until: pays[i].free_until, status: pays[i].status, unpaid_since: pays[i].unpaid_since, stops_at: stopsAt(pays[i]) } })) });
   });
 
   // An app whose developer's account was deleted, given to another account (docs/integrations.md, "When its developer's account is deleted").

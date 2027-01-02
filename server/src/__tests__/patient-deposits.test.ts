@@ -931,6 +931,23 @@ describe('deposits from patients', () => {
   });
 
   // Last: replacing the keys moves the app's version on, which the consents above name as it was (0).
+  it('is refused while the app’s clinics have been owed for too long, and still read (docs/billing.md, "Clinics")', async () => {
+    const { clinicBilling } = getAccountsStore();
+    const long = new Date(Date.now() - 31 * 86_400_000).toISOString();
+    const { c, d, o } = await clinic();
+    const waiting = (await deposit('pat-owed', d, 1000)).id;
+    vi.stubEnv('SPINE_BILLING', 'on');
+    await clinicBilling.start(appId, long);
+    await clinicBilling.setUnpaid(appId, long);
+    try {
+      const r = await start('pat-owed', d, 1000);
+      expect([r.statusCode, r.json().code]).toEqual([402, 'unpaid']);
+      // One that waits already is read and accepted: the patient sent it.
+      expect((await bb(o, 'GET', `${c}/deposits/${waiting}/object`)).statusCode).toBe(200);
+      expect((await bb(o, 'POST', `${c}/deposits/${waiting}/accept`, { file: 'f-owed', key_version: 1, record: b64(200) })).statusCode).toBe(200);
+    } finally { await clinicBilling.setUnpaid(appId, null); vi.unstubAllEnvs(); }
+  });
+
   it('says a drop box needs a new version once the app’s keys are replaced, and hands no patient the certificate of the old key', async () => {
     const { c, id, d, ids, o } = await clinic();
     const s = getAccountsStore();
