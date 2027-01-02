@@ -24,6 +24,7 @@
 
 ### For people who use Spine
 
+- Reading the text of a scanned page on the device goes on when its text reader crashes (seen in Safari's engine): the page is read again with a fresh one, and later pages are not read with the one that crashed.
 - Withdrawing from a purchase in its fourteen days is one button on your account page, for a plan and now for extra pages too: it shows your name, the purchase and where the confirmation goes before you confirm, and the confirmation says all of it with the day and the time. For extra pages you get back what you paid for those you have not used.
 - "Choose" on the plans page opens the page where you pay over the one you are on, so your records stay open. It asks for the invoice's details, a discount code and your card in one place. Cancelling a plan, and keeping it after all, is one press in your account.
 - 100 more pages can be bought from the account page on every paid plan at any time, not only when the month's pages are nearly used, and paid with the card your plan is paid with.
