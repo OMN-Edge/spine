@@ -1,11 +1,12 @@
 import { sealedBody } from './helpers/sealed.js';
-import { auth, codeOf, openSession, redeemClinic } from './helpers/dpop.js';
+import { auth } from './helpers/dpop.js';
+import { signInStaff } from './helpers/staff.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob } from './helpers/seed.js';
-import { deleteAccount } from '../identity/index.js';
+import { erasePerson } from '../backbone/erase.js';
 import { objects } from '../objects/index.js';
 
 /**
@@ -43,23 +44,15 @@ describe('the clinic backbone', () => {
   });
   afterAll(async () => { await app.close(); });
 
-  /** Signs a person in to an app with Spine, as the app does, and makes a backbone session of the access token. */
-  const signIn = async (who: string, appName = 'Clinica Exemplu', scope = ['openid', 'clinic']) => {
-    const verifier = b64(48);
-    const consent = (await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies[who] }, payload: { version: 0, client_id: apps[appName], redirect_uri: BACK, scope, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null } })).json();
-    const code = codeOf(consent.redirect);
-    const tokens = (await redeemClinic(app, { code, client_id: apps[appName], redirect_uri: BACK, code_verifier: verifier })).tokens;
-    return openSession(app, tokens.access_token);
-  };
+  /** Someone of a clinic, signed in inside the app. */
+  const signIn = async (who: string, appName = 'Clinica Exemplu') => (await signInStaff(app, apps[appName], `${who}-bb@example.com`)).session;
   const bb = async (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) =>
     app.inject({ method, url, headers: { ...auth(sessions[who], method, url), origin: 'https://clinic-app.example', ...headers }, ...(payload !== undefined ? { payload: (await sealedBody(method, url, payload)) as Record<string, unknown> } : {}) });
 
-  it('makes a session only from an open app’s access token with the clinic scope', async () => {
-    expect((await signIn('ana', 'Clinica Exemplu', ['openid'])).statusCode).toBe(401);
-    expect((await openSession(app, 'x.y.z')).statusCode).toBe(401);
-    sessions.ana = (await signIn('ana')).json().session;
-    sessions.bogdan = (await signIn('bogdan')).json().session;
-    sessions.anaOther = (await signIn('ana', 'Another app')).json().session;
+  it('keeps each of a person’s apps apart, and answers nobody without a session', async () => {
+    sessions.ana = await signIn('ana');
+    sessions.bogdan = await signIn('bogdan');
+    sessions.anaOther = await signIn('ana', 'Another app');
     expect(sessions.ana).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect((await bb('ana', 'GET', '/api/backbone/clinics')).json().clinics).toEqual([]);
     expect((await app.inject({ method: 'GET', url: '/api/backbone/clinics' })).statusCode).toBe(401);
@@ -125,29 +118,24 @@ describe('the clinic backbone', () => {
     expect((await bb('ana', 'PUT', `/api/backbone/clinics/${clinicId}/me/key`, { public_key: b64(32), wrapped: [{ version: 1, wrapped: b64(80) }, { version: 2, wrapped: b64(80) }] })).statusCode).toBe(200);
   });
 
-  it('lets no admin overwrite what was sealed to the owner, and ends the sessions when the person ends what they allowed the app', async () => {
+  it('lets no admin overwrite what was sealed to the owner, and ends one session of a person without the others', async () => {
     const { code } = (await bb('ana', 'POST', `/api/backbone/clinics/${clinicId}/invites`, { role: 'admin' })).json();
     const admin = (await bb('bogdan', 'POST', '/api/backbone/invites/accept', { code, public_key: b64(32) })).json().me.id;
     const owner = (await bb('ana', 'GET', `/api/backbone/clinics/${clinicId}`)).json().me.id;
     expect((await bb('bogdan', 'PUT', `/api/backbone/clinics/${clinicId}/members/${owner}/keys`, { version: 1, wrapped: b64(80) })).statusCode).toBe(404);
     expect((await bb('ana', 'PUT', `/api/backbone/clinics/${clinicId}/members/${owner}/keys`, { version: 1, wrapped: b64(80) })).json().code).toBe('has_key');
     expect((await bb('ana', 'PUT', `/api/backbone/clinics/${clinicId}/members/${admin}/keys`, { version: 2, wrapped: b64(80) })).statusCode).toBe(200);
-    // Ending the grant under Account ends the backbone session made from it.
-    const s2 = (await signIn('ana')).json().session;
-    sessions.ana2 = s2;
+    // Signing out on one device ends that session alone.
+    sessions.ana2 = await signIn('ana');
     expect((await bb('ana2', 'GET', '/api/backbone/clinics')).statusCode).toBe(200);
-    const grant = (await app.inject({ method: 'GET', url: '/api/app-grants', headers: { cookie: cookies.ana } })).json().grants.find((g: { app: { name: string } }) => g.app.name === 'Clinica Exemplu');
-    await app.inject({ method: 'POST', url: `/api/app-grants/${grant.id}/end`, headers: { cookie: cookies.ana } });
+    expect((await bb('ana2', 'POST', '/api/backbone/people/sign-out')).statusCode).toBe(200);
     expect((await bb('ana2', 'GET', '/api/backbone/clinics')).statusCode).toBe(401);
-    expect((await bb('ana', 'GET', '/api/backbone/clinics')).statusCode).toBe(401);
-    sessions.ana = (await signIn('ana')).json().session;
+    expect((await bb('ana', 'GET', '/api/backbone/clinics')).statusCode).toBe(200);
   });
 
   it('lets no removed admin back in with an invitation they made before they were removed (S-156)', async () => {
     for (const who of ['vlad', 'zoe']) {
-      await createTestUser(`${who}-bb@example.com`);
-      cookies[who] = await loginAs(app, `${who}-bb@example.com`);
-      sessions[who] = (await signIn(who)).json().session;
+      sessions[who] = await signIn(who);
     }
     const made = (await bb('vlad', 'POST', '/api/backbone/clinics', { name: 'Cabinet Exemplu', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) })).json();
     const c = `/api/backbone/clinics/${made.clinic.id}`;
@@ -164,7 +152,7 @@ describe('the clinic backbone', () => {
   });
 
   it('opens a patient’s care file to its care team (and the admins, as the owner chose), and to the front desk only when they ask and are given some hours', async () => {
-    for (const who of CARE) sessions[who] = (await signIn(who)).json().session;
+    for (const who of CARE) sessions[who] = await signIn(who);
     const clinic = (await bb('olga', 'POST', '/api/backbone/clinics', { name: 'Cabinet Probă', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) })).json().clinic;
     expect(clinic.access).toBe('care_team_and_admins');
     const c = `/api/backbone/clinics/${clinic.id}`;
@@ -296,24 +284,23 @@ describe('the clinic backbone', () => {
     const actions = (await bb('olga', 'GET', `${c}/log`)).json().log.map((e: { action: string }) => e.action);
     expect(actions).toEqual(expect.arrayContaining(['file_created', 'asked', 'ask_given', 'care_added', 'care_removed', 'file_rotated', 'access_changed']));
 
-    // The admin's account deleted: what was sealed to them goes, and the file waits for a key without them.
-    await deleteAccount((await getAccountsStore().users.findByEmail('toma-bb@example.com'))!.id);
+    // The admin's sign-in deleted: what was sealed to them goes, and the file waits for a key without them.
+    await erasePerson((await getAccountsStore().clinicPeople.byEmail(apps['Clinica Exemplu'], 'toma-bb@example.com'))!.id);
     expect((await bb('petra', 'GET', `${c}/files/${cf}`)).json().file.stale).toBe(true);
 
     // Nor can a clinic be made that way.
     expect((await bb('radu', 'POST', '/api/backbone/clinics', { name: 'Cabinet Deschis', access: 'everyone', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) })).statusCode).toBe(400);
   });
 
-  it('passes the clinic on when its owner’s account is deleted, and removes one with nobody else in it, with its records', async () => {
+  it('passes the clinic on when its owner deletes their sign-in, and removes one with nobody else in it, with its records', async () => {
     const alone = (await bb('bogdan', 'POST', '/api/backbone/clinics', { name: 'Cabinet Bogdan', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) })).json().clinic.id;
     const r = (await bb('bogdan', 'POST', `/api/backbone/clinics/${alone}/files/f-1/records`, randomBytes(100), { 'content-type': 'application/octet-stream', 'x-key-version': '1' })).json().record.id;
-    const s = getAccountsStore();
-    await deleteAccount((await s.users.findByEmail('ana-bb@example.com'))!.id);
+    await erasePerson((await getAccountsStore().clinicPeople.byEmail(apps['Clinica Exemplu'], 'ana-bb@example.com'))!.id);
     const after = (await bb('bogdan', 'GET', `/api/backbone/clinics/${clinicId}`)).json();
     expect(after.me).toMatchObject({ role: 'owner' });
     expect(after.recovery).toBeDefined();
-    expect((await bb('bogdan', 'GET', `/api/backbone/clinics/${clinicId}/log`)).json().log.map((e: { action: string }) => e.action)).toEqual(expect.arrayContaining(['owner_changed', 'account_deleted']));
-    await deleteAccount((await s.users.findByEmail('bogdan-bb@example.com'))!.id);
+    expect((await bb('bogdan', 'GET', `/api/backbone/clinics/${clinicId}/log`)).json().log.map((e: { action: string }) => e.action)).toEqual(expect.arrayContaining(['owner_changed', 'person_deleted']));
+    await erasePerson((await getAccountsStore().clinicPeople.byEmail(apps['Clinica Exemplu'], 'bogdan-bb@example.com'))!.id);
     expect(await objects().get(`backbone/${alone}/${r}`)).toBeNull();
     expect(await objects().get(`backbone/${clinicId}/${recordId}`)).toBeNull();
   });

@@ -4,7 +4,8 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob } from './helpers/seed.js';
 import { sealedBody } from './helpers/sealed.js';
-import { auth, codeOf, openSession, redeemClinic } from './helpers/dpop.js';
+import { auth } from './helpers/dpop.js';
+import { signInStaff } from './helpers/staff.js';
 import { standInBilling, tell } from './helpers/billing.js';
 import { runCli } from '../cli.js';
 import { deleteAccount } from '../identity/index.js';
@@ -56,7 +57,8 @@ describe('paying for an app’s clinics', () => {
   /** A clinic of the app with one patient treated now, kept straight in the store. */
   const clinicOf = async (appId: string, name = 'Clinica Nord', size = 1000, when = new Date().toISOString()) => {
     const id = b64(16), member = b64(16), file = b64(16);
-    await store().backbone.createClinic((await store().users.findByEmail('cb-ana@spine.test'))!.id, { id, app_id: appId, name, recovery_key: 'rk', access: 'care_team_and_admins', recovery_wrapped: 'rw', recovery_mark: 'rm', member: { id: member, public_key: 'pk', wrapped: 'w', start_mark: 'sm' } }, ago(300));
+    const owner = (await store().clinicPeople.byEmail(appId, 'cb-ana@spine.test')) ?? (await store().clinicPeople.create({ id: b64(16), app_id: appId, email: 'cb-ana@spine.test', name: 'Ana', language: null, created_at: when }))!;
+    await store().backbone.createClinic(owner.id, { id, app_id: appId, name, recovery_key: 'rk', access: 'care_team_and_admins', recovery_wrapped: 'rw', recovery_mark: 'rm', member: { id: member, public_key: 'pk', wrapped: 'w', start_mark: 'sm', key_slot: 'slot' } }, ago(300));
     await store().backbone.createCareFile(id, { file_id: file, created_by: member, care_team: [member], keys: [{ member_id: member, public_key: 'pk', wrapped: 'w' }], recovery_wrapped: 'r', stale: false }, ago(300));
     await store().backbone.putRecord(id, { id: b64(16), clinic_id: id, file_id: file, key_version: 1, size, created_by: member, created_at: when }, 1e13, 'care');
     return id;
@@ -74,7 +76,8 @@ describe('paying for an app’s clinics', () => {
     await clinicOf(id); await clinicOf(id, 'Clinica Sud', 60 * GB);
     const view = (await ask('dev', 'GET', at(id))).json();
     expect(view).toMatchObject({ enabled: true, currency: 'EUR', prices: { small: 1900, medium: 4900, large: 9900, storage: 1500 }, total_minor: 1900 + 3400, subscription: null, had_plan: false, unpaid_since: null, stopped: false, period: { free: true } });
-    expect(view.clinics).toEqual([expect.objectContaining({ name: 'Clinica Nord', treated: 1, patients: 1, charge: { plan: 'small', extra: 0, total_minor: 1900 } }), expect.objectContaining({ name: 'Clinica Sud', charge: { plan: 'small', extra: 1, total_minor: 3400 } })]);
+    // Two made in the same millisecond come in either order.
+    expect([...view.clinics].sort((x: { name: string }, y: { name: string }) => x.name.localeCompare(y.name))).toEqual([expect.objectContaining({ name: 'Clinica Nord', treated: 1, patients: 1, charge: { plan: 'small', extra: 0, total_minor: 1900 } }), expect.objectContaining({ name: 'Clinica Sud', charge: { plan: 'small', extra: 1, total_minor: 3400 } })]);
     const free = Date.parse(view.free_until) - Date.now();
     expect(free).toBeGreaterThan(88 * DAY); expect(free).toBeLessThan(93 * DAY);
     await reviewClinicApps(store());
@@ -205,9 +208,7 @@ describe('paying for an app’s clinics', () => {
   it('refuses what a clinic adds once something is owed for thirty days, and nothing else; setting billing up opens it again', async () => {
     const id = await newApp();
     await ask('dev', 'GET', at(id));
-    const verifier = b64(48);
-    const consent = (await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies.boris! }, payload: { version: 0, client_id: id, redirect_uri: BACK, scope: ['openid', 'clinic'], code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null } })).json();
-    const session = (await openSession(app, (await redeemClinic(app, { code: codeOf(consent.redirect), client_id: id, redirect_uri: BACK, code_verifier: verifier })).tokens.access_token)).json().session;
+    const session = (await signInStaff(app, id, 'cb-boris@spine.test')).session;
     const bb = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) =>
       app.inject({ method, url, headers: { ...auth(session, method, url), origin: 'https://clinic-app.example', ...headers }, ...(payload !== undefined ? { payload: (await sealedBody(method, url, payload)) as Record<string, unknown> } : {}) });
     const clinicBody = () => ({ name: 'Clinica Exemplu', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) });

@@ -18,7 +18,7 @@ const ROWS = [
   `INSERT INTO users (id, email, password_hash, created_at) VALUES ('dev', 'dev@spine.test', 'x', '${AT}')`,
   `INSERT INTO users (id, email, password_hash, created_at) VALUES ('pat', 'pat@spine.test', 'x', '${AT}')`,
   `INSERT INTO clinic_apps (id, user_id, name, sign_key, box_key, state, version, created_at, updated_at) VALUES ('app-old-0000000000001', 'dev', 'Clinica Veche', 'sk', 'bk', 'open', 3, '${AT}', '${AT}')`,
-  `INSERT INTO app_grants (id, user_id, app_id, created_at, updated_at) VALUES ('grant-1', 'pat', 'app-old-0000000000001', '${AT}', '${AT}')`,
+  `INSERT INTO app_grants (id, user_id, app_id, scopes, created_at, updated_at) VALUES ('grant-1', 'pat', 'app-old-0000000000001', '["openid"]', '${AT}', '${AT}')`,
 ];
 
 describe('the account of a clinic app, in a database from before an app could have none', () => {

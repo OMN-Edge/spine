@@ -1,13 +1,13 @@
 import { sealedBody } from './helpers/sealed.js';
-import { auth, codeOf, openSession as openStaffSession, redeemClinic } from './helpers/dpop.js';
+import { auth } from './helpers/dpop.js';
+import { signInStaff } from './helpers/staff.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHash, randomBytes, type KeyObject } from 'node:crypto';
 import { APP_FEED_KINDS, APP_LOG_KINDS } from 'spine-core/store/types.js';
 import { appKeys, assertionOf, dropboxCertificateOf } from './helpers/app-keys.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { resolveDataDir } from 'spine-core/config.js';
-import { deleteAccount } from '../identity/index.js';
-import { depositKey, recordKey, sweepDeposits } from '../backbone/erase.js';
+import { depositKey, recordKey, sweepDeposits, erasePerson } from '../backbone/erase.js';
 import { createFilesystemObjects } from '../objects/filesystem.js';
 import { createObjects, objects, useObjects, type ObjectStore } from '../objects/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
@@ -34,15 +34,7 @@ describe('deposits from patients', () => {
   const keys = { main: appKeys(), other: appKeys() };
   let issuer = '';
 
-  // The consent route allows thirty an hour from one address: each person comes from an address of their own, as they would.
-  let from = 0;
-  const consent = async (who: string, client: string, scope: string[]) => {
-    const verifier = b64(48);
-    const done = (await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies[who], 'x-forwarded-for': `10.9.${Math.floor(++from / 250)}.${1 + (from % 250)}` }, payload: { version: 0, client_id: client, redirect_uri: BACK, scope, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null } })).json();
-    const code = codeOf(done.redirect);
-    return (await redeemClinic(app, { code, client_id: client, redirect_uri: BACK, code_verifier: verifier })).tokens.access_token as string;
-  };
-  const staffSession = async (who: string, client: string) => (await openStaffSession(app, await consent(who, client, ['openid', 'clinic']))).json().session as string;
+  const staffSession = async (who: string, client: string) => (await signInStaff(app, client, `${who}-dep@example.com`)).session;
   /** The app's server opens a drop-box session for one of its clinics, proving itself with its key. */
   const openSession = (clinicId: string, client = appId, key = keys.main, proof = assertionOf(key.privateKey, client, issuer, '/api/backbone/deposits/sessions')) =>
     app.inject({ method: 'POST', url: '/api/backbone/deposits/sessions', headers: { authorization: `Bearer ${proof}` }, payload: { clinic: clinicId } });
@@ -235,8 +227,8 @@ describe('deposits from patients', () => {
     expect((await openSession(id, appId, keys.main, assertionOf(keys.other.privateKey, appId, issuer, path))).statusCode).toBe(401);
     expect((await openSession(id, otherAppId, keys.other)).statusCode).toBe(404);
     expect((await openSession(b64(16))).statusCode).toBe(404);
-    // The way a patient's own sign-in opened one is gone: an access token in the body opens nothing.
-    const token = await consent('dual', appId, ['openid', 'clinic']);
+    // The way a patient's own sign-in opened one is gone: a session in the body opens nothing.
+    const token = await staffSession('dual', appId);
     expect((await app.inject({ method: 'POST', url: path, payload: { access_token: token } })).statusCode).toBe(401);
     // The session is the clinic's it was opened for, and none of the clinic's people's routes.
     const session = first.json().session as string;
@@ -622,8 +614,6 @@ describe('deposits from patients', () => {
 
   it('removes a clinic’s deposits with the clinic, accepted or waiting', async () => {
     // A clinic whose owner leaves with nobody else in it goes, with every deposit's bytes, accepted or waiting.
-    await createTestUser('solo-dep@example.com');
-    cookies.solo = await loginAs(app, 'solo-dep@example.com');
     sessions.solo = await staffSession('solo', appId);
     const made = (await bb('solo', 'POST', '/api/backbone/clinics', { name: 'Singur', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) })).json();
     const sc = `/api/backbone/clinics/${made.clinic.id}`;
@@ -632,8 +622,7 @@ describe('deposits from patients', () => {
     const kept = await deposit('pat4', sd, 1000);
     const left = await deposit('pat4', sd, 2 * UNIT);
     expect((await bb('solo', 'POST', `${sc}/deposits/${kept.id}/accept`, { file: 'solo-1', key_version: 1, record: b64(40) })).statusCode).toBe(200);
-    const solo = await getAccountsStore().users.findByEmail('solo-dep@example.com');
-    await deleteAccount(solo!.id);
+    await erasePerson((await getAccountsStore().clinicPeople.byEmail(appId, 'solo-dep@example.com'))!.id);
     expect(await objects().get(depositKey(made.clinic.id, kept.id))).toBeNull();
     expect(await objects().get(depositKey(made.clinic.id, left.id))).toBeNull();
     expect(await getAccountsStore().backbone.depositsIn(made.clinic.id)).toEqual([]);

@@ -347,7 +347,7 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     if (done !== 'ok') return reply.status(409).send({ error: done === 'stale' ? 'not the next version' : 'not every member who may review, or someone else', code: done });
     await c.log(found.clinic.id, found.member.id, 'dropbox_keyed');
     // Told to the owner and to everyone it was sealed to, by Spine and not the app: a key someone keeps for themselves is seen (M-62).
-    await tellKeyChange(req.log, 'dropbox_keyed', found.clinic, req.backbone!.userId, list.map(w => w.member_id));
+    await tellKeyChange(req.log, 'dropbox_keyed', found.clinic, req.backbone!.personId, list.map(w => w.member_id));
     return reply.send({ ok: true, version });
   });
 

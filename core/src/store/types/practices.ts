@@ -347,18 +347,12 @@ export interface ClinicAppRecord {
   updated_at: string;
 }
 
-/**
- * What a person allowed an app, in two parts: as a patient (the scopes, whose records it sends to, and the inbox made for it), and as someone of a clinic
- * (`clinic_scopes`). A dentist can be both at one app, so an approval of one part leaves the other as it was; ending the app ends both.
- */
+/** What a person allowed an app: the scopes, whose records it sends to, and the inbox made for it. */
 export interface AppGrantRecord {
   id: string;
   user_id: string;
   app_id: string;
-  /** What they allowed as a patient; none for someone who only works at a clinic. */
   scopes: string[];
-  /** What they allowed as someone of a clinic, `clinic` among them; none for a patient. */
-  clinic_scopes: string[];
   profile_id: string | null;
   inbox_id: string | null;
   state: 'open' | 'ended';
@@ -379,18 +373,16 @@ export interface AppGrantRecord {
  * device took that in), `inbox_ended` (the person disconnected the inbox, sign-in still works) and `ended` (the person ended all of it, or deleted
  * their account).
  */
-export const APP_EVENT_KINDS = ['allowed', 'signed_in', 'sent', 'taken', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'inbox_ended', 'ended', 'dropbox_keyed', 'clinic_created', 'recovery_replaced', 'member_rekeyed', 'member_added', 'member_role', 'member_removed', 'member_key'] as const;
+export const APP_EVENT_KINDS = ['allowed', 'signed_in', 'sent', 'taken', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'inbox_ended', 'ended', 'member_added', 'member_role', 'member_removed', 'member_key', 'member_suspended'] as const;
 export type AppEventKind = typeof APP_EVENT_KINDS[number];
 /** The kinds an app reads in its feed: what it cannot learn otherwise. */
-export const APP_FEED_KINDS: readonly AppEventKind[] = ['taken', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'inbox_ended', 'ended', 'member_added', 'member_role', 'member_removed', 'member_key'];
+export const APP_FEED_KINDS: readonly AppEventKind[] = ['taken', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'inbox_ended', 'ended', 'member_added', 'member_role', 'member_removed', 'member_key', 'member_suspended'];
 /** Who works at which of the app's clinics, as it changes (SECURITY.md M-62): the app gives and takes its own data's access by them. In the feed, never in the person's log. */
-export const APP_MEMBER_KINDS: readonly AppEventKind[] = ['member_added', 'member_role', 'member_removed', 'member_key'];
+export const APP_MEMBER_KINDS: readonly AppEventKind[] = ['member_added', 'member_role', 'member_removed', 'member_key', 'member_suspended'];
 /** The kinds the person reads in their log: what the app did, and what they did about it. */
-export const APP_LOG_KINDS: readonly AppEventKind[] = ['allowed', 'signed_in', 'sent', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'inbox_ended', 'ended', 'dropbox_keyed', 'clinic_created', 'recovery_replaced', 'member_rekeyed'];
-/** The kinds the person is shown beside the app without opening its log: a key of one of their clinics changed (SECURITY.md M-62). */
-export const APP_ALERT_KINDS: readonly AppEventKind[] = ['dropbox_keyed', 'clinic_created', 'recovery_replaced', 'member_rekeyed'];
-/** What an event adds to its kind, coarse and never content: a study's id, why a delivery was refused, how many files were not taken in, when a window ends, for a key change the clinic's name and who made it, and for a change of who works at a clinic the member's id, their role and why they left (the clinic's id is the event's `ref`). */
-export type AppEventDetail = Partial<Record<'study' | 'reason' | 'until' | 'clinic' | 'by' | 'member' | 'role', string>> & Partial<Record<'skipped', number>>;
+export const APP_LOG_KINDS: readonly AppEventKind[] = ['allowed', 'signed_in', 'sent', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'inbox_ended', 'ended'];
+/** What an event adds to its kind, coarse and never content: a study's id, why a delivery was refused, how many files were not taken in, when a window ends, and for a change of who works at a clinic the member's id, their role and why they left (the clinic's id is the event's `ref`). */
+export type AppEventDetail = Partial<Record<'study' | 'reason' | 'until' | 'member' | 'role', string>> & Partial<Record<'skipped', number>>;
 export interface AppEventRecord { id: string; app_id: string; grant_id: string; sub: string; inbox_id: string | null; kind: AppEventKind; ref: string | null; detail?: AppEventDetail | null; at: string }
 
 /** A sign-in's one-time code, by its hash. */

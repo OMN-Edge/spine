@@ -112,8 +112,35 @@ export async function copyRoutes(app: FastifyInstance, c: CopyContext): Promise<
     const f = FILE.test(req.params.file) ? await store().backbone.file(found.clinic.id, req.params.file) : null;
     if (f && !(await c.accessTo(found.clinic, found.member, f))) return reply.status(403).send({ error: 'ask to open this care file', code: 'ask' });
     await c.log(found.clinic.id, found.member.id, 'list', { file: req.params.file });
-    const copies = f ? await store().backbone.copiesOf(found.clinic.id, f.file_id) : [];
-    return reply.send({ copies: copies.map(x => ({ id: x.id, file_id: x.file_id, version_id: x.version_id, created_by: x.created_by, created_at: x.created_at })) });
+    const copies = f ? await store().backbone.copiesOf(found.clinic.id, f.file_id) : [], shared = f ? await store().backbone.itemsOfFile(found.clinic.id, f.file_id) : {};
+    return reply.send({ copies: copies.map(x => ({ id: x.id, file_id: x.file_id, version_id: x.version_id, created_by: x.created_by, created_at: x.created_at, records: shared[x.id] ?? [], items_version: x.items_version })) });
+  });
+
+  // The records of the care file the patient may read besides the copy: exactly those listed from now on, each a record sealed under a key of its own, which the copy carries sealed to the
+  // patient. What is in a visit and what is not Spine cannot tell: that is the clinic's page to say. What the patient read before one is taken off, they have read.
+  const ITEMS = 2000, ITEMS_AN_HOUR = 4000;
+  const itemsAsked = windowCounter('records shared with copies');
+  app.put<{ Params: { id: string; file: string; copy: string }; Body: { records?: unknown; replaces?: unknown } | undefined }>('/api/backbone/clinics/:id/files/:file/copies/:copy/items', { onRequest: c.session, config: { rateLimit: { max: 1200, timeWindow: '1 minute' }, perSession: { max: 120, windowMs: MINUTE } } }, async (req, reply) => {
+    const found = await c.member(req);
+    if ('error' in found) return c.refuse(reply, found.error);
+    const records = req.body?.records, from = req.body?.replaces;
+    if (!Array.isArray(records) || records.length > ITEMS || !records.every(r => typeof r === 'string' && ID.test(r))) return reply.status(400).send({ error: `records: the ids of the records the patient may read, ${ITEMS} at most`, code: 'invalid' });
+    if (!Number.isSafeInteger(from) || (from as number) < 0) return reply.status(400).send({ error: 'replaces: the items_version of the list this takes the place of, as read', code: 'invalid' });
+    const f = await writable(found, req.params.file, reply);
+    if (!f) return reply;
+    // Each record shared or ended is a line of the clinic's log, so they are counted and not the calls alone: a page cannot bury the log under them.
+    if ((await itemsAsked.add(`${found.member.id}`, HOUR, 0)) > ITEMS_AN_HOUR) return reply.status(429).send({ error: 'too many records shared and held back, try again later', code: 'rate_limited' });
+    const done = COPY.test(req.params.copy) ? await store().backbone.setCopyItems(found.clinic.id, req.params.copy, f.file_id, records as string[], from as number, found.member.id, new Date().toISOString()) : 'gone';
+    if (done === 'changed') {
+      const now = await store().backbone.copy(req.params.copy);
+      return reply.status(409).send({ error: 'what is shared with this copy changed meanwhile: read it again', code: 'changed', items_version: now?.items_version ?? 0, records: await store().backbone.copyItems(req.params.copy) });
+    }
+    if (done === 'gone') return reply.status(404).send({ error: 'no such copy of this care file', code: 'not_found' });
+    if (done === 'records') return reply.status(400).send({ error: 'only records of this care file are shared with its copy', code: 'records' });
+    await itemsAsked.add(`${found.member.id}`, HOUR, done.added.length + done.ended.length);
+    for (const r of done.added) await c.log(found.clinic.id, found.member.id, 'item_shared', { target: req.params.copy, file: f.file_id, record: r });
+    for (const r of done.ended) await c.log(found.clinic.id, found.member.id, 'item_ended', { target: req.params.copy, file: f.file_id, record: r });
+    return reply.send({ records: await store().backbone.copyItems(req.params.copy), items_version: (from as number) + 1 });
   });
 
   // Ends a copy with every version: its id reads nothing from then on, and its room is given back.
@@ -207,6 +234,15 @@ export async function copyRoutes(app: FastifyInstance, c: CopyContext): Promise<
     // A version is read through its own copy: a record of the clinic that is not one of this copy's versions is none.
     const r = ID.test(req.params.version) ? await store().backbone.copyVersion(found.copy.id, req.params.version) : null;
     if (!r) return reply.status(404).send({ error: 'no such version of this copy', code: 'not_found' });
+    return send(req, reply, found, r);
+  });
+
+  // A record the clinic shared with this copy: a visit's document or X-ray, read in parts as a viewer asks (`Range`), and opened with the key the copy carries for it.
+  app.get<{ Params: { copy: string; record: string } }>('/api/backbone/copies/:copy/items/:record', { config: { rateLimit: { max: 600, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const found = await readable(req, reply);
+    if (!found) return reply;
+    const r = ID.test(req.params.record) ? await store().backbone.copyItem(found.copy.id, req.params.record) : null;
+    if (!r) return reply.status(404).send({ error: 'not shared with this copy', code: 'not_found' });
     return send(req, reply, found, r);
   });
 }

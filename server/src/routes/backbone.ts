@@ -7,7 +7,7 @@ import { depositRoutes } from './deposits.js';
 import { copyRoutes } from './patient-copies.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import type { BackboneAccess, BackboneClinic, BackboneFile, BackboneKeyLink, BackboneMember, BackboneRecord, BackboneRole, BackboneUpload, BackboneSealedTo } from 'spine-core/store/types.js';
-import { hashOf, signerFrom } from '../apps/tokens.js';
+import { hashOf } from '../apps/tokens.js';
 import { objects } from '../objects/index.js';
 import { RangeNotSatisfiable, spanOf } from '../objects/types.js';
 import { bytesSent, rangeAsked, rangeRefused, streamedHeaders } from '../ranges.js';
@@ -20,17 +20,18 @@ import { backboneReadBytesPerHour, readBudget } from '../read-budget.js';
 import { spaceFor } from '../disk-space.js';
 import { countUse } from '../apps/usage.js';
 import { clinicLimits, countClinicRead } from '../billing/clinics.js';
-import { pathOf, proofKey } from '../apps/dpop.js';
+import { pathOf } from '../apps/dpop.js';
 import { tellKeyChange, tellRoleChange } from '../backbone/notify.js';
-import { secondFactorMethod } from '../identity/index.js';
+import { isRecent, personSession, RECENT } from '../backbone/session.js';
+import { newRecoveryTry, recoveryProved } from '../backbone/recovery-proof.js';
 import { membersOf, tellMember } from '../backbone/members.js';
 import { appOfAssertion } from '../apps/assertion.js';
 import { bodyHash, keepAnswers, onlyOnce } from '../idempotency.js';
 
 /**
  * The clinic backbone (docs/clinic-backbone.md, SECURITY.md **M-62**): a clinic's app keeps the clinic's own records here, sealed on the staff's
- * devices with the clinic's key, which Spine never holds. A person of the clinic signs in to the app with Spine (scope `clinic`); their page (never the
- * app's server) redeems the code with a key it made and cannot export, exchanges the access token for a session of twelve hours bound to that key, and
+ * devices with the clinic's key, which Spine never holds. A person of the clinic signs in inside the app (`routes/clinic-people.ts`): their page (never the
+ * app's server) holds a session of twelve hours bound to a key it made and cannot export, and
  * calls these routes with it, each call proved by the key (DPoP, `apps/dpop.ts`). The server keeps who is in which clinic and with what role, each
  * member's public key, the clinic's key sealed to each of them and to the clinic's recovery key, the sealed records with their sizes and times, and a
  * log of who opened or wrote what, which the clinic's owner and admins read. Every route checks the session, that its app is still open, and that
@@ -41,7 +42,6 @@ const FILE = /^[A-Za-z0-9_-]{1,64}$/;
 const B64 = /^[A-Za-z0-9_-]+$/;
 const KEY = /^[A-Za-z0-9_-]{43}$/;
 const WRAPPED = 200;
-const SESSION_MS = 12 * 3_600_000;
 const INVITE_MS = 7 * 86_400_000;
 const RECORD_BYTES = 20 * 1024 * 1024;
 const ROLES: BackboneRole[] = ['admin', 'doctor', 'desk'];
@@ -65,9 +65,10 @@ const openToApps = (reply: FastifyReply) => reply.header('Access-Control-Allow-O
 const clinicIdOf = (made: string[]) => createHash('blake2b512').update(['spine-clinic-id:v1', ...made].join('\n')).digest().subarray(0, 16).toString('base64url');
 const clinicOut = (c: BackboneClinic) => ({ id: c.id, name: c.name, key_version: c.key_version, access: c.access, bytes: c.bytes, created_at: c.created_at, recovery_key: c.recovery_key, recovery_set: c.recovery_set });
 const uploadOut = (u: BackboneUpload, received: number) => ({ id: u.id, file_id: u.file_id, record_id: u.record_id, key_version: u.key_version, size: u.size, received, expires_at: u.expires_at });
-// `key_kept`: whether the member keeps their key in their Spine account (made there on each device they sign in on) rather than on one device alone.
-const memberOut = (m: BackboneMember) => ({ id: m.id, role: m.role, public_key: m.public_key, state: m.state, created_at: m.created_at, removed_at: m.removed_at, key_kept: m.key_slot !== null });
-/** The label of a key kept in a Spine account: 16 to 32 random bytes the app's page made, base64url. */
+const memberOut = (m: BackboneMember) => ({ id: m.id, role: m.role, public_key: m.public_key, state: m.state, created_at: m.created_at, removed_at: m.removed_at });
+/** The person's own place, with what their device makes their key for this clinic from (`key_slot`, beside the secret only they have) and checks the clinic's key with. */
+const meOut = (m: BackboneMember) => ({ ...memberOut(m), key_slot: m.key_slot, start_mark: m.start_mark });
+/** The label a member's key is made from, with the person's secret: 16 to 32 random bytes the app's page made, base64url. */
 const SLOT = /^[A-Za-z0-9_-]{22,43}$/;
 
 const MINUTE = 60_000;
@@ -75,7 +76,7 @@ const HOUR = 3_600_000;
 /** Requests refused for want of a session or a token, from one address: counted before any body is read, so none sends heavy bodies without one. */
 const REFUSALS: WindowLimit = { max: 60, windowMs: MINUTE };
 declare module 'fastify' {
-  interface FastifyRequest { backbone?: { userId: string; appId: string; tokenHash: string } }
+  interface FastifyRequest { backbone?: { personId: string; appId: string; tokenHash: string; jkt: string; signedInAt: string } }
   interface FastifyContextConfig {
     /** A backbone route's limit for one session, counted once the session is known (each route's `rateLimit` is then the address's, ten times it). */
     perSession?: WindowLimit;
@@ -83,8 +84,6 @@ declare module 'fastify' {
 }
 
 export interface BackboneRouteOptions {
-  /** The secret "Sign in with Spine" signs with (`routes/apps.ts`): the access tokens a session is made from are checked with it. */
-  secret: string;
   maxClinicBytes?: number;
   /** What one file's current state may be, in bytes: `SPINE_BACKBONE_STATE_KB` unless a test sets it. */
   maxStateBytes?: number;
@@ -92,9 +91,8 @@ export interface BackboneRouteOptions {
   deposits?: Partial<DepositLimits>;
 }
 
-export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOptions) {
+export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOptions = {}) {
   const store = () => getAccountsStore();
-  const signer = signerFrom(opts.secret);
   /**
    * How much a clinic of this app may keep, before it writes; null where its clinics may add nothing, what they used being owed for too long, and that was answered (docs/billing.md, "Clinics").
    * Asked where something is added, and nowhere else: reading, exporting, keys, members and deleting go on.
@@ -118,29 +116,21 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   const perSession = windowCounter('backbone session calls');
   /** The session the request carries, for an app that is still open; 401 otherwise. */
   const session = async (req: FastifyRequest, reply: FastifyReply) => {
-    const m = typeof req.headers.authorization === 'string' ? /^DPoP ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization) : null;
-    const found = m ? await store().backbone.session(hashOf(m[1]), new Date().toISOString()) : null;
-    // Every call proves the key the session was made with, by the person's page (SECURITY.md M-62): a session copied anywhere else opens nothing, and
-    // one made before calls were proved (no key) opens nothing either.
-    const s = found && found.jkt !== '' && (await proofKey(req.headers.dpop, req.method, pathOf(req), m![1])) === found.jkt ? found : null;
-    // The session lasts only while what the person allowed does (they can end it under Account), and while the app is open: one waiting for a
-    // person after a change keeps its clinics, so they are not cut off by an edit; one closed or deleted is not.
-    const grant = s ? await store().apps.grantOf(s.user_id, s.app_id) : null;
-    const state = s ? (await store().apps.byId(s.app_id))?.state : undefined;
-    // Only a clinic's people's session (a drop-box session is another table's, and an old patient's one of kind `deposit` is none of theirs): it opens nothing else here.
-    if (!s || s.kind !== 'clinic' || !grant || grant.id !== s.grant_id || grant.state !== 'open' || !grant.clinic_scopes.includes('clinic') || (state !== 'open' && state !== 'review')) {
+    // A person of the app's, signed in inside it (`routes/clinic-people.ts`). A drop-box session is another table's, and opens nothing here.
+    const s = await personSession(req);
+    if (!s) {
       // Checked before the body is read (`onRequest`), and counted for the address: made-up sessions cannot send bodies, nor be tried without end.
       if (await refusals.over(`ip:${req.ip}`, REFUSALS)) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
       return reply.status(401).send({ error: 'sign in again', code: 'session' });
     }
-    req.backbone = { userId: s.user_id, appId: s.app_id, tokenHash: hashOf(m![1]) };
+    req.backbone = { personId: s.person.id, appId: s.app.id, tokenHash: s.tokenHash, jkt: s.jkt, signedInAt: s.signedInAt };
     // Each person's calls are counted for their session: a clinic's whole staff behind one address do not share one count.
     const limit = req.routeOptions.config?.perSession;
     if (limit && (await perSession.over(`${req.backbone.tokenHash}:${req.routeOptions.url}`, limit))) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
   };
   /** The person's membership of the clinic named in the address, with one of the roles a step needs; 404 for a clinic they are not in. */
   const member = async (req: FastifyRequest<{ Params: { id: string } }>, roles: BackboneRole[] = ['owner', 'admin', 'doctor', 'desk']) => {
-    const found = ID.test(req.params.id) ? await store().backbone.memberOf(req.backbone!.userId, req.params.id) : null;
+    const found = ID.test(req.params.id) ? await store().backbone.memberOf(req.backbone!.personId, req.params.id) : null;
     if (!found || found.clinic.app_id !== req.backbone!.appId) return { error: 404 as const };
     if (!roles.includes(found.member.role)) return { error: 403 as const };
     return found;
@@ -188,48 +178,21 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   const KEY_CHANGED = { error: 'someone’s public key is not the one this was sealed to: read the clinic again, check their new key with them, and seal to it', code: 'changed' };
   const sameSet = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
   /**
-   * A key kept in a Spine account is as safe as the account (docs/clinic-backbone.md, "A member's key in their Spine account"): only for one with a second step
-   * at sign-in, as the developer's key file (SECURITY.md M-61), so a password alone does not open a clinic.
-   */
-  const secondStep = async (userId: string) => {
-    const user = await store().users.findById(userId);
-    return !!user && !!(await secondFactorMethod(user));
-  };
-  const SECOND_STEP = { error: 'keeping a clinic’s key in a Spine account needs a second step at sign-in: turn one on under Account first', code: 'second_step' };
-  /**
    * `recovery_set` as sent with a key sealed to the recovery key: the one the writer sealed to, so a write that crossed a new recovery key is refused (`409 recovery_changed`:
    * seal to the new one, as the owner's page kept it) rather than filed under the new one. Absent: taken as it comes, as before recovery keys could be replaced.
    */
   const setOf = (v: unknown): number | undefined | null => (v === undefined ? undefined : Number.isInteger(v) && (v as number) >= 1 ? (v as number) : null);
   const RECOVERY_CHANGED = { error: 'the clinic’s recovery key was replaced meanwhile: seal to the new one as the clinic’s owner gave it, never to one read here alone', code: 'recovery_changed' };
-  /** `key_slot` as sent: absent or null (a key kept on a device), a label, or not in the form. */
-  const slotOf = (v: unknown): string | null | undefined => (v === undefined || v === null ? null : typeof v === 'string' && SLOT.test(v) ? v : undefined);
-
-  // ---- A session, from a "Sign in with Spine" access token with the clinic scope ----
-
-  // Made by the person's page, never by the app's server: the access token is bound to the key the page redeemed it with (`cnf.jkt`), and the request
-  // carries a proof by that key. The session is bound to the same key, and every call with it proves it again.
-  app.post<{ Body: { access_token?: unknown } }>('/api/backbone/sessions', { config: { rateLimit: { max: 600, timeWindow: '1 minute' }, perSession: { max: 60, windowMs: MINUTE } } }, async (req, reply) => {
-    const token = req.body?.access_token;
-    const claims = typeof token === 'string' ? signer.verify(token, 'at+jwt') : null;
-    const bound = claims?.cnf && typeof (claims.cnf as Record<string, unknown>).jkt === 'string' ? (claims.cnf as Record<string, string>).jkt : null;
-    if (!claims || !bound || (await proofKey(req.headers.dpop, 'POST', pathOf(req), token as string)) !== bound) return reply.status(401).send({ error: 'an access token the person’s page redeemed, with a proof by its key', code: 'proof' });
-    const grant = claims && typeof claims.gid === 'string' ? await store().apps.grantById(claims.gid) : null;
-    const a = grant ? await store().apps.byId(grant.app_id) : null;
-    // The token's own scope too, not only the grant's: a token made for `openid` alone (the silent sign-in gives no more) does not open one, even where the person's approval holds `clinic` (S-151).
-    const tokenScopes = typeof claims?.scope === 'string' ? claims.scope.split(' ') : [];
-    if (!grant || grant.state !== 'open' || grant.app_id !== claims?.client_id || a?.state !== 'open' || !grant.clinic_scopes.includes('clinic') || !tokenScopes.includes('clinic')) return reply.status(401).send({ error: 'an access token of an open app, with the clinic scope', code: 'token' });
-    const value = randomBytes(32).toString('base64url');
-    const now = new Date();
-    await store().backbone.putSession(grant.user_id, { token_hash: hashOf(value), app_id: a.id, grant_id: grant.id, jkt: bound, expires_at: new Date(now.getTime() + SESSION_MS).toISOString(), created_at: now.toISOString() });
-    return reply.send({ session: value, expires_at: new Date(now.getTime() + SESSION_MS).toISOString() });
-  });
+  /** `key_slot` as sent. Required: a key made from anything but the person's secret would be gone with the device it was made on. */
+  const slotOf = (v: unknown): string | undefined => (typeof v === 'string' && SLOT.test(v) ? v : undefined);
 
   // ---- Clinics ----
 
   app.get('/api/backbone/clinics', { onRequest: session }, async (req, reply) => {
-    const mine = (await store().backbone.clinicsOf(req.backbone!.userId)).filter(x => x.clinic.app_id === req.backbone!.appId);
-    return reply.send({ clinics: mine.map(x => ({ ...clinicOut(x.clinic), me: memberOut(x.member) })) });
+    const mine = (await store().backbone.clinicsOf(req.backbone!.personId, true)).filter(x => x.clinic.app_id === req.backbone!.appId);
+    const [inside, out] = [mine.filter(x => x.member.state === 'active'), mine.filter(x => x.member.state === 'suspended')];
+    // `waiting`: the clinics that have yet to let this person back in since they began again. Their name and the person's role there, to say so; nothing of them opens.
+    return reply.send({ clinics: inside.map(x => ({ ...clinicOut(x.clinic), me: meOut(x.member) })), waiting: out.map(x => ({ id: x.clinic.id, name: x.clinic.name, member: x.member.id, role: x.member.role })) });
   });
 
   // A new clinic: the person's device made the clinic's key, sealed it to its own new key pair and to the public half of the key pair a recovery key
@@ -237,27 +200,25 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   app.post<{ Body: { name?: unknown; public_key?: unknown; wrapped?: unknown; recovery_key?: unknown; recovery_wrapped?: unknown; access?: unknown; key_slot?: unknown; start_mark?: unknown; recovery_mark?: unknown } }>('/api/backbone/clinics', { onRequest: session, config: { rateLimit: { max: 100, timeWindow: '1 hour' }, perSession: { max: 10, windowMs: HOUR } } }, async (req, reply) => {
     const { name, public_key: pk, wrapped, recovery_key: recoveryKey, recovery_wrapped: recovery, access: chosen } = req.body ?? {};
     const slot = slotOf(req.body?.key_slot);
-    if (slot === undefined) return reply.status(400).send({ error: 'key_slot: the label of a key kept in the account, 22 to 43 characters of base64url', code: 'invalid' });
-    if (slot && !(await secondStep(req.backbone!.userId))) return reply.status(403).send(SECOND_STEP);
+    if (slot === undefined) return reply.status(400).send({ error: 'key_slot: the label your key for this clinic is made from, 22 to 43 characters of base64url', code: 'invalid' });
     const access = chosen === undefined ? 'care_team_and_admins' : ACCESS.find(a => a === chosen);
     if (!access) return reply.status(400).send({ error: `access: one of ${ACCESS.join(', ')}` });
     const n = typeof name === 'string' && name.trim().length > 0 && name.length <= 120 && !/[\u0000-\u001f]/.test(name) ? name.trim() : null;
     if (!n || typeof pk !== 'string' || !KEY.test(pk) || !wrappedOk(wrapped) || typeof recoveryKey !== 'string' || !KEY.test(recoveryKey) || !wrappedOk(recovery)) return reply.status(400).send({ error: 'a name, your public key, the clinic’s key sealed to it, the recovery key’s public half and the clinic’s key sealed to it', code: 'invalid' });
     const { start_mark: mark, recovery_mark: paperMark } = req.body ?? {};
     if (!markOk(mark) || !markOk(paperMark)) return reply.status(400).send({ error: 'start_mark and recovery_mark: the clinic’s check code under your key and under the recovery key', code: 'mark' });
-    if ((await store().backbone.clinicsOf(req.backbone!.userId)).filter(x => x.member.role === 'owner').length >= 5) return reply.status(409).send({ error: 'five clinics at most', code: 'too_many' });
+    if ((await store().backbone.clinicsOf(req.backbone!.personId)).filter(x => x.member.role === 'owner').length >= 5) return reply.status(409).send({ error: 'five clinics at most', code: 'too_many' });
     if ((await roomOf(reply, req.backbone!.appId)) === null) return reply;
     const id = clinicIdOf([pk, wrapped, recoveryKey, recovery]);
     const memberId = randomBytes(16).toString('base64url');
-    const kept = await store().backbone.createClinic(req.backbone!.userId, { id, app_id: req.backbone!.appId, name: n, recovery_key: recoveryKey, access, recovery_wrapped: recovery, recovery_mark: paperMark, member: { id: memberId, public_key: pk, wrapped, key_slot: slot, start_mark: mark } }, new Date().toISOString());
+    const kept = await store().backbone.createClinic(req.backbone!.personId, { id, app_id: req.backbone!.appId, name: n, recovery_key: recoveryKey, access, recovery_wrapped: recovery, recovery_mark: paperMark, member: { id: memberId, public_key: pk, wrapped, key_slot: slot, start_mark: mark } }, new Date().toISOString());
     if (!kept) return reply.status(409).send({ error: 'this clinic was made already: it is in your list', code: 'exists' });
     await log(id, memberId, 'created', { after: 'owner' });
-    if (slot) await log(id, memberId, 'key_kept', { target: memberId });
-    // Told to the owner by Spine, by mail and under Account: a clinic made from a session they did not hold is seen (M-62).
+    // Told to the owner by Spine, by mail: a clinic made from a session they did not hold is seen (M-62).
     const made = await store().backbone.clinicById(id);
-    if (made) await tellKeyChange(req.log, 'clinic_created', made, req.backbone!.userId);
-    if (made) await tellMember(req.log, 'member_added', made, { id: memberId, user_id: req.backbone!.userId, role: 'owner' });
-    return reply.send({ clinic: { id, name: n, key_version: 1, access }, member: { id: memberId, role: 'owner', key_kept: !!slot } });
+    if (made) await tellKeyChange(req.log, 'clinic_created', made, req.backbone!.personId);
+    if (made) await tellMember(req.log, 'member_added', made, { id: memberId, person_id: req.backbone!.personId, role: 'owner' });
+    return reply.send({ clinic: { id, name: n, key_version: 1, access }, member: { id: memberId, role: 'owner' } });
   });
 
   app.get<{ Params: { id: string } }>('/api/backbone/clinics/:id', { onRequest: session }, async (req, reply) => {
@@ -268,14 +229,14 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     // Every member sees who else is in the clinic, with their public keys: a care file's key is sealed to its care team by whoever makes it, the
     // front desk included.
     return reply.send({
-      clinic: clinicOut(found.clinic), me: { ...memberOut(found.member), start_mark: found.member.start_mark }, keys: await s.backbone.keysOf(found.member.id),
+      clinic: clinicOut(found.clinic), me: meOut(found.member), keys: await s.backbone.keysOf(found.member.id),
       // Who does not hold every version of the clinic's key, of those this member may give it to: an admin gives doctors and the desk, the owner anyone.
       ...(MANAGERS.includes(found.member.role) ? { missing: (await s.backbone.lackingKeys(found.clinic.id)).filter(id => found.member.role === 'owner' || people.some(m => m.id === id && !MANAGERS.includes(m.role))) } : {}),
       members: people.filter(m => m.state === 'active' || MANAGERS.includes(found.member.role)).map(memberOut),
       // Each version sealed to the recovery key, for the owner's new device: it opens them with the printed key, and nobody else can.
       // `recovery_made_by_another`: the printed key was made by someone other than the owner now (the clinic was handed over): a new one should be made, with the
       // old paper if it was handed over too, so every care file is sealed to it at once.
-      ...(found.member.role === 'owner' ? { recovery: await s.backbone.recoveryOf(found.clinic.id), recovery_mark: found.clinic.recovery_mark, recovery_made_by_another: found.clinic.recovery_by !== '' && found.clinic.recovery_by !== found.clinic.user_id } : {}),
+      ...(found.member.role === 'owner' ? { recovery: await s.backbone.recoveryOf(found.clinic.id), recovery_mark: found.clinic.recovery_mark, recovery_made_by_another: found.clinic.recovery_by !== '' && found.clinic.recovery_by !== found.clinic.person_id } : {}),
     });
   });
 
@@ -296,22 +257,58 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   app.post<{ Body: { code?: unknown; public_key?: unknown; key_slot?: unknown; start_mark?: unknown } }>('/api/backbone/invites/accept', { onRequest: session, config: { rateLimit: { max: 200, timeWindow: '1 hour' }, perSession: { max: 20, windowMs: HOUR } } }, async (req, reply) => {
     const { code, public_key: pk } = req.body ?? {};
     const slot = slotOf(req.body?.key_slot);
-    if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{24}$/.test(code) || typeof pk !== 'string' || !KEY.test(pk) || slot === undefined) return reply.status(400).send({ error: 'the invitation’s code and your public key', code: 'invalid' });
+    if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{24}$/.test(code) || typeof pk !== 'string' || !KEY.test(pk) || slot === undefined) return reply.status(400).send({ error: 'the invitation’s code, your public key and the label it is made from (key_slot)', code: 'invalid' });
     // The check code the invitation was handed over with, under the member's own key: the code itself is never sent here.
     const mark = req.body?.start_mark;
     if (!markOk(mark)) return reply.status(400).send({ error: 'start_mark: the clinic’s check code from the invitation, under your key', code: 'mark' });
-    if (slot && !(await secondStep(req.backbone!.userId))) return reply.status(403).send(SECOND_STEP);
     const now = new Date().toISOString();
     // An invitation of a clinic set up through another app is not this app's to accept: refused before it is spent.
     const invited = await store().backbone.invitedTo(hashOf(code), now);
     if (!invited || invited.app_id !== req.backbone!.appId) return reply.status(404).send({ error: 'no such invitation, or it ended', code: 'not_found' });
-    const m = await store().backbone.accept(req.backbone!.userId, hashOf(code), { id: randomBytes(16).toString('base64url'), public_key: pk, key_slot: slot, start_mark: mark }, now);
-    const found = m ? await store().backbone.memberOf(req.backbone!.userId, m.clinic_id) : null;
+    const m = await store().backbone.accept(req.backbone!.personId, hashOf(code), { id: randomBytes(16).toString('base64url'), public_key: pk, key_slot: slot, start_mark: mark }, now);
+    const found = m ? await store().backbone.memberOf(req.backbone!.personId, m.clinic_id) : null;
     if (!m || !found) return reply.status(404).send({ error: 'no such invitation, or it ended, or you are in this clinic already', code: 'not_found' });
     await log(m.clinic_id, m.id, 'joined', { after: m.role });
-    if (slot) await log(m.clinic_id, m.id, 'key_kept', { target: m.id });
     await tellMember(req.log, 'member_added', found.clinic, m);
     return reply.send({ clinic: clinicOut(found.clinic), me: memberOut(m) });
+  });
+
+  // Someone who began again with a new secret is let back in as they were let in: by a code the clinic hands them itself, so a mailbox alone never opens a clinic. It is good for that
+  // member and nobody else, and they keep their role and their care teams; the clinic's keys are then sealed to their new key pair, as to anyone who joins.
+  app.post<{ Params: { id: string; mid: string } }>('/api/backbone/clinics/:id/members/:mid/invite', { onRequest: session, config: { rateLimit: { max: 300, timeWindow: '1 hour' }, perSession: { max: 30, windowMs: HOUR } } }, async (req, reply) => {
+    const found = await member(req, ['owner', 'admin']);
+    if ('error' in found) return refuse(reply, found.error);
+    const target = (await store().backbone.members(found.clinic.id)).find(m => m.id === req.params.mid && m.state === 'suspended');
+    if (!target || target.role === 'owner' || (target.role === 'admin' && found.member.role !== 'owner')) return reply.status(404).send({ error: 'no such member you may let back in', code: 'not_found' });
+    const code = randomBytes(18).toString('base64url'), now = new Date(), expires_at = new Date(now.getTime() + INVITE_MS).toISOString();
+    await store().backbone.invite(found.clinic.id, { code_hash: hashOf(code), role: target.role, member_id: target.id, created_by: found.member.id, expires_at, created_at: now.toISOString() });
+    await log(found.clinic.id, found.member.id, 'invited_back', { target: target.id });
+    return reply.send({ code, expires_at });
+  });
+
+  /** The clinic this person owns and is out of, since they began again. */
+  const ownerOut = async (req: FastifyRequest<{ Params: { id: string } }>) =>
+    (await store().backbone.clinicsOf(req.backbone!.personId, true)).find(x => x.clinic.id === req.params.id && x.clinic.app_id === req.backbone!.appId && x.member.state === 'suspended' && x.member.role === 'owner');
+
+  // An owner who began again has nobody above them to let them back in: they prove the printed recovery key (`recovery-proof.ts`). What the key opens is given with the try, sealed to it.
+  app.post<{ Params: { id: string } }>('/api/backbone/clinics/:id/me/recovery', { onRequest: session, config: { rateLimit: { max: 100, timeWindow: '1 hour' }, perSession: { max: 20, windowMs: HOUR } } }, async (req, reply) => {
+    const found = await ownerOut(req);
+    if (!found) return refuse(reply, 404);
+    return reply.send({ ...newRecoveryTry(found.clinic.id, found.member.id, req.backbone!.jkt), member: found.member.id, key_version: found.clinic.key_version, recovery: await store().backbone.recoveryOf(found.clinic.id), recovery_mark: found.clinic.recovery_mark });
+  });
+  app.put<{ Params: { id: string }; Body: { challenge?: unknown; proof?: unknown; public_key?: unknown; key_slot?: unknown; start_mark?: unknown; wrapped?: unknown } }>('/api/backbone/clinics/:id/me/recovery', { onRequest: session, config: { rateLimit: { max: 100, timeWindow: '1 hour' }, perSession: { max: 20, windowMs: HOUR } } }, async (req, reply) => {
+    const found = await ownerOut(req);
+    if (!found) return refuse(reply, 404);
+    const { challenge, proof, public_key: pk, start_mark: mark, wrapped } = req.body ?? {};
+    const slot = slotOf(req.body?.key_slot);
+    const list = versionList(wrapped, found.clinic.key_version, await store().backbone.versionsNeeded(found.clinic.id, '', found.clinic.key_version));
+    if (typeof challenge !== 'string' || !markOk(proof) || typeof pk !== 'string' || !KEY.test(pk) || slot === undefined || !markOk(mark) || !list) return reply.status(400).send({ error: 'the challenge, its proof, your new public key and its label (key_slot), the clinic’s check code under it, and every version of the clinic’s key sealed to it', code: 'invalid' });
+    if (!(await recoveryProved({ clinicId: found.clinic.id, memberId: found.member.id, jkt: req.backbone!.jkt, challenge, proof, newPublicKey: pk, recoveryKey: found.clinic.recovery_key }))) return reply.status(403).send({ error: 'the recovery key was not proved: check the paper, and ask for a new challenge', code: 'recovery' });
+    if (await store().backbone.rekey(found.clinic.id, found.member.id, { public_key: pk, start_mark: mark, key_slot: slot, wrapped: list, files: [] }, true) !== 'ok' || !(await store().backbone.ownerBack(found.clinic.id, found.member.id))) return reply.status(409).send({ error: 'the clinic’s people changed meanwhile; read your clinics again', code: 'changed' });
+    await log(found.clinic.id, found.member.id, 'recovered', { target: found.member.id });
+    await tellKeyChange(req.log, 'owner_back', found.clinic, req.backbone!.personId);
+    await tellMember(req.log, 'member_added', found.clinic, found.member);
+    return reply.send({ ok: true });
   });
 
   // An owner's or admin's device seals the clinic's key to a member who joined.
@@ -332,7 +329,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   app.delete<{ Params: { id: string; mid: string } }>('/api/backbone/clinics/:id/members/:mid', { onRequest: session }, async (req, reply) => {
     const found = await member(req, ['owner', 'admin']);
     if ('error' in found) return refuse(reply, found.error);
-    const target = (await store().backbone.members(found.clinic.id)).find(m => m.id === req.params.mid && m.state === 'active');
+    const target = (await store().backbone.members(found.clinic.id)).find(m => m.id === req.params.mid && m.state !== 'removed');
     // An admin removes doctors and the desk; the owner removes anyone but themselves.
     if (!target || target.role === 'owner' || (found.member.role === 'admin' && MANAGERS.includes(target.role))) return reply.status(404).send({ error: 'no such member you may remove', code: 'not_found' });
     if (!(await store().backbone.remove(found.clinic.id, target.id, new Date().toISOString()))) return reply.status(404).send({ error: 'no such member you may remove', code: 'not_found' });
@@ -370,7 +367,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     if (!before) return reply.status(409).send({ error: 'their role changed meanwhile; read the clinic again', code: 'changed' });
     await log(found.clinic.id, found.member.id, 'role_changed', { target: target.id, before, after: role });
     await tellMember(req.log, 'member_role', found.clinic, { ...target, role });
-    await tellRoleChange(req.log, found.clinic, target.user_id, before, role, req.backbone!.userId);
+    await tellRoleChange(req.log, found.clinic, target.person_id, before, role, req.backbone!.personId);
     // The clinic's key stays (every member holds it); a move down may leave care files and the drop box stale, which the clinic's reads show.
     return reply.send({ ok: true, role });
   });
@@ -396,9 +393,8 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     return reply.send({ ok: true, key_version: version });
   });
 
-  // A member's new key pair (docs/clinic-backbone.md, steps 8 and 11): the owner on a new device after every other was lost (the printed key opened the
-  // clinic's keys there), or any member moving their key into their Spine account or back onto a device. The clinic's key of each version they hold, and
-  // the keys of the care files they hold, are sealed to it by their own device; a care file not sent again is sealed to them again by those who open it.
+  // A member's new key pair, made from their secret under a new label, when they think their key for this clinic was seen. The clinic's key of each version they hold, and the keys of
+  // the care files they hold, are sealed to it by their own device; a care file not sent again is sealed to them again by those who open it.
   app.put<{ Params: { id: string }; Body: { public_key?: unknown; wrapped?: unknown; files?: unknown; key_slot?: unknown; start_mark?: unknown } }>('/api/backbone/clinics/:id/me/key', { onRequest: session, config: { rateLimit: { max: 50, timeWindow: '1 hour' }, perSession: { max: 5, windowMs: HOUR } } }, async (req, reply) => {
     const found = await member(req);
     if ('error' in found) return refuse(reply, found.error);
@@ -408,23 +404,20 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     const list = Array.isArray(wrapped) && wrapped.length <= latest && wrapped.every(w => w && Number.isInteger(w.version) && w.version >= 1 && w.version <= latest && wrappedOk(w.wrapped)) ? wrapped as Array<{ version: number; wrapped: string }> : null;
     const fileList = files === undefined ? [] : Array.isArray(files) && files.length <= 2000 && files.every(f => f && typeof f.file_id === 'string' && FILE.test(f.file_id) && Array.isArray(f.keys) && f.keys.length >= 1 && f.keys.length <= MAX_FILE_VERSIONS && f.keys.every((k: { version?: unknown; wrapped?: unknown }) => k && Number.isInteger(k.version) && (k.version as number) >= 1 && wrappedOk(k.wrapped))) && new Set(files.map(f => f.file_id)).size === files.length ? files as Array<{ file_id: string; keys: Array<{ version: number; wrapped: string }> }> : null;
     const owner = found.member.role === 'owner';
-    if (typeof pk !== 'string' || !KEY.test(pk) || !list || (owner && list.length < 1) || !fileList || slot === undefined) return reply.status(400).send({ error: 'your new public key, the clinic’s keys sealed to it, and the care files’ keys you hold, sealed to it', code: 'invalid' });
+    if (typeof pk !== 'string' || !KEY.test(pk) || !list || (owner && list.length < 1) || !fileList || slot === undefined) return reply.status(400).send({ error: 'your new public key and its label (key_slot), the clinic’s keys sealed to it, and the care files’ keys you hold, sealed to it', code: 'invalid' });
     // A new key pair needs a new mark, or the member's devices would have nothing to check the clinic's key with.
     const mark = req.body?.start_mark;
     if (!markOk(mark)) return reply.status(400).send({ error: 'start_mark: the clinic’s check code under your new key', code: 'mark' });
-    // A key kept in the account, and any member's new key pair but the owner's recovery: whoever holds a session could otherwise put a key of their own in a member's
-    // place, and the clinic's people would seal to it what that member may open.
-    if ((slot || !owner) && !(await secondStep(req.backbone!.userId))) return reply.status(403).send(SECOND_STEP);
+    // Only soon after signing in: whoever holds a session could otherwise put a key of their own in a member's place, and the clinic's people would seal to it what that member may open.
+    if (!isRecent(req.backbone!.signedInAt)) return reply.status(403).send(RECENT);
     const done = await store().backbone.rekey(found.clinic.id, found.member.id, { public_key: pk, start_mark: mark, key_slot: slot, wrapped: list, files: fileList }, owner);
     if (done === 'not_found') return refuse(reply, 404);
     if (done !== 'ok') return reply.status(409).send({ error: done === 'versions' ? 'a version of the clinic’s key you do not hold, or one twice' : 'not each version you hold of a care file’s key, or a file you hold none of', code: done });
-    const was = found.member.key_slot;
-    // What the log says: the key moved into the account, or back onto a device, or (neither) the owner's way back with the printed key, or a new pair.
-    await log(found.clinic.id, found.member.id, slot && !was ? 'key_kept' : !slot && was ? 'key_released' : owner ? 'recovered' : 'rekeyed', { target: found.member.id });
+    await log(found.clinic.id, found.member.id, 'rekeyed', { target: found.member.id });
     // Told by Spine to the member and the owner, and to the app's feed (`member_key`): an app asks before its people seal to a key that just changed.
-    await tellKeyChange(req.log, 'member_rekeyed', found.clinic, req.backbone!.userId, [found.member.id]);
+    await tellKeyChange(req.log, 'member_rekeyed', found.clinic, req.backbone!.personId, [found.member.id]);
     await tellMember(req.log, 'member_key', found.clinic, found.member);
-    return reply.send({ ok: true, key_kept: !!slot });
+    return reply.send({ ok: true });
   });
 
   // ---- The owner hands the clinic on, and replaces the printed recovery key ----
@@ -434,19 +427,20 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   app.post<{ Params: { id: string }; Body: { member_id?: unknown } }>('/api/backbone/clinics/:id/owner', { onRequest: session, config: { rateLimit: { max: 50, timeWindow: '1 hour' }, perSession: { max: 5, windowMs: HOUR } } }, async (req, reply) => {
     const found = await member(req, ['owner']);
     if ('error' in found) return refuse(reply, found.error);
+    if (!isRecent(req.backbone!.signedInAt)) return reply.status(403).send(RECENT);
     const to = (await store().backbone.members(found.clinic.id)).find(m => m.id === req.body?.member_id && m.state === 'active');
     if (!to || to.role !== 'admin') return reply.status(404).send({ error: 'an active admin of the clinic', code: 'not_found' });
     // They run the clinic from their own keys: one who does not hold every version cannot give it to anyone, nor check it.
     if ((await store().backbone.lackingKeys(found.clinic.id)).includes(to.id)) return reply.status(409).send({ error: 'they do not hold every version of the clinic’s key yet: seal it to them first', code: 'no_key' });
-    if ((await store().backbone.clinicsOf(to.user_id)).filter(x => x.member.role === 'owner').length >= 5) return reply.status(409).send({ error: 'they own five clinics already', code: 'too_many' });
-    if (!(await store().backbone.passOwnership(found.clinic.id, found.member.id, to.id, to.user_id, new Date().toISOString()))) return reply.status(409).send({ error: 'the clinic’s people changed meanwhile; read the clinic again', code: 'changed' });
+    if ((await store().backbone.clinicsOf(to.person_id)).filter(x => x.member.role === 'owner').length >= 5) return reply.status(409).send({ error: 'they own five clinics already', code: 'too_many' });
+    if (!(await store().backbone.passOwnership(found.clinic.id, found.member.id, to.id, to.person_id, new Date().toISOString()))) return reply.status(409).send({ error: 'the clinic’s people changed meanwhile; read the clinic again', code: 'changed' });
     await log(found.clinic.id, found.member.id, 'owner_changed', { target: to.id, before: 'admin', after: 'owner' });
     await log(found.clinic.id, found.member.id, 'role_changed', { target: found.member.id, before: 'owner', after: 'admin' });
     const clinic = (await store().backbone.clinicById(found.clinic.id)) ?? found.clinic;
     await tellMember(req.log, 'member_role', clinic, { ...to, role: 'owner' });
     await tellMember(req.log, 'member_role', clinic, { ...found.member, role: 'admin' });
-    await tellRoleChange(req.log, clinic, to.user_id, 'admin', 'owner', req.backbone!.userId);
-    await tellRoleChange(req.log, clinic, found.member.user_id, 'owner', 'admin', req.backbone!.userId);
+    await tellRoleChange(req.log, clinic, to.person_id, 'admin', 'owner', req.backbone!.personId);
+    await tellRoleChange(req.log, clinic, found.member.person_id, 'owner', 'admin', req.backbone!.personId);
     return reply.send({ ok: true, owner: to.id });
   });
 
@@ -455,16 +449,18 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   app.put<{ Params: { id: string }; Body: { recovery_key?: unknown; wrapped?: unknown; recovery_mark?: unknown } }>('/api/backbone/clinics/:id/recovery', { onRequest: session, config: { rateLimit: { max: 50, timeWindow: '1 hour' }, perSession: { max: 5, windowMs: HOUR } } }, async (req, reply) => {
     const found = await member(req, ['owner']);
     if ('error' in found) return refuse(reply, found.error);
+    // The paper proves who the owner is when they come back (`me/recovery`): a page left open is not enough to change it.
+    if (!isRecent(req.backbone!.signedInAt)) return reply.status(403).send(RECENT);
     const { recovery_key: recoveryKey, wrapped } = req.body ?? {};
     const list = versionList(wrapped, found.clinic.key_version, await store().backbone.versionsNeeded(found.clinic.id, '', found.clinic.key_version));
     if (typeof recoveryKey !== 'string' || !KEY.test(recoveryKey) || !list) return reply.status(400).send({ error: 'the new recovery key’s public half, and every version of the clinic’s key sealed to it', code: 'invalid' });
     const mark = req.body?.recovery_mark;
     if (!markOk(mark)) return reply.status(400).send({ error: 'recovery_mark: the clinic’s check code under the new recovery key', code: 'mark' });
-    const done = await store().backbone.replaceRecovery(found.clinic.id, req.backbone!.userId, recoveryKey, mark, list, new Date().toISOString());
+    const done = await store().backbone.replaceRecovery(found.clinic.id, req.backbone!.personId, recoveryKey, mark, list, new Date().toISOString());
     if (typeof done !== 'number') return done === 'not_found' ? refuse(reply, 404) : reply.status(409).send({ error: done === 'changed' ? 'the clinic’s key moved on meanwhile; read the clinic again' : 'not every version, once', code: done });
     await log(found.clinic.id, found.member.id, 'recovery_replaced', { target: String(done) });
     const clinic = (await store().backbone.clinicById(found.clinic.id)) ?? found.clinic;
-    await tellKeyChange(req.log, 'recovery_replaced', clinic, req.backbone!.userId);
+    await tellKeyChange(req.log, 'recovery_replaced', clinic, req.backbone!.personId);
     return reply.send({ ok: true, recovery_set: done });
   });
 
@@ -728,7 +724,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     const asked = rangeAsked(req.headers, o.etag);
     const span = asked ? spanOf(asked, o.size) : undefined;
     if (span === null) return rangeRefused(reply, o.size);
-    const release = readSlots.take(`backbone:${req.backbone!.userId}`);
+    const release = readSlots.take(`backbone:${req.backbone!.personId}`);
     if (!release) return reply.status(429).send({ error: 'too many reads are open at once; try again in a moment', code: 'too_many_reads' });
     let opened: Awaited<ReturnType<ReturnType<typeof objects>['stream']>>;
     try { opened = await objects().stream(o.key, span ?? undefined); } catch (err) {
@@ -890,16 +886,15 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     return u && u.clinic_id === found.clinic.id && u.member_id === found.member.id && u.expires_at > new Date().toISOString() ? u : null;
   };
   /**
-   * Whoever started the upload may still send it: still a member of the clinic, still allowing the app with the clinic scope, the app still open.
-   * The token proves the upload, not the person: a member removed, or who ended what they allowed, sends nothing more.
+   * Whoever started the upload may still send it: still a member of the clinic, the app still open.
+   * The token proves the upload, not the person: a member removed, or out until the clinic lets them back in, sends nothing more.
    */
   const stillSending = async (u: BackboneUpload): Promise<boolean> => {
     const m = (await store().backbone.members(u.clinic_id)).find(x => x.id === u.member_id && x.state === 'active');
-    const found = m ? await store().backbone.memberOf(m.user_id, u.clinic_id) : null;
+    const found = m ? await store().backbone.memberOf(m.person_id, u.clinic_id) : null;
     if (!m || !found) return false;
-    const grant = await store().apps.grantOf(m.user_id, found.clinic.app_id);
     const state = (await store().apps.byId(found.clinic.app_id))?.state;
-    return !!grant && grant.state === 'open' && grant.clinic_scopes.includes('clinic') && (state === 'open' || state === 'review');
+    return state === 'open' || state === 'review';
   };
 
   app.post<{ Params: { id: string; file: string }; Body: { size?: unknown; key_version?: unknown } }>('/api/backbone/clinics/:id/files/:file/uploads', { onRequest: session, config: { rateLimit: { max: 1200, timeWindow: '1 minute' }, perSession: { max: 120, windowMs: MINUTE } } }, async (req, reply) => {

@@ -5,10 +5,10 @@ import { backboneSchema } from './backbone-schema.js';
  * SQLite and Postgres read the same rows. Each schema file puts it at its end.
  */
 /**
- * A clinic sign-in's approval kept before the two parts of a grant were apart, moved to its own part: it held no patient's scope and no inbox. Run at each start; once moved,
- * nothing is left to move, since `clinic` is never written to the patient's part.
+ * What a person allowed an app as someone of a clinic, from when a clinic's people signed in with their Spine account: they sign in inside the app now (docs/clinic-backbone.md), so an
+ * approval that held nothing else has ended, and one that held a patient's part too keeps that part. Run at each start, before the column it was kept in goes.
  */
-export const moveClinicScopes = `UPDATE app_grants SET clinic_scopes = scopes, scopes = '[]', approved_version = NULL WHERE scopes LIKE '%"clinic"%' AND inbox_id IS NULL`;
+export const endStaffApprovals = `UPDATE app_grants SET state = 'ended', ended_at = COALESCE(ended_at, updated_at), scopes = '[]' WHERE state = 'open' AND inbox_id IS NULL AND (scopes = '[]' OR scopes LIKE '%"clinic"%')`;
 
 export const practiceSchema = `
 -- A doctor's practice, beside their own records in the same account: the public profile a patient reads before connecting (meant to be
@@ -243,9 +243,6 @@ CREATE TABLE IF NOT EXISTS app_grants (
   copy_key_version INTEGER NOT NULL DEFAULT 1,
   -- The app's signing key as the person's device pinned it at the approval, sealed under their account key: Spine keeps it and cannot change it (SECURITY.md M-62).
   app_pin TEXT,
-  -- What the person allowed as someone of a clinic (scope clinic), apart from what they allowed as a patient (scopes, profile_id, inbox_id and approved_version):
-  -- an approval of one replaces nothing of the other. Ending the app ends both.
-  clinic_scopes TEXT NOT NULL DEFAULT '[]',
   UNIQUE (user_id, app_id)
 );
 CREATE INDEX IF NOT EXISTS idx_app_grants_app ON app_grants(app_id);
@@ -334,8 +331,8 @@ export const UNSERVED_APPS = `SELECT a.id FROM clinic_apps a WHERE a.user_id = $
   AND NOT EXISTS (SELECT 1 FROM app_events x WHERE x.app_id = a.id)
   AND NOT EXISTS (SELECT 1 FROM clinic_inboxes x WHERE x.app_id = a.id)
   AND NOT EXISTS (SELECT 1 FROM backbone_clinics x WHERE x.app_id = a.id)
-  AND NOT EXISTS (SELECT 1 FROM backbone_sessions x WHERE x.app_id = a.id)
-  AND NOT EXISTS (SELECT 1 FROM backbone_deposit_sessions x WHERE x.app_id = a.id)`;
+  AND NOT EXISTS (SELECT 1 FROM backbone_deposit_sessions x WHERE x.app_id = a.id)
+  AND NOT EXISTS (SELECT 1 FROM clinic_patients x WHERE x.app_id = a.id)`;
 
 /**
  * The links patients shared with practice `$1`, ended at `$2` as the owner's own revoke of a share ends one (and the keys kept for visitors waiting on them
@@ -359,23 +356,12 @@ export const PRACTICE_ERASE = [
   `DELETE FROM oauth_codes WHERE app_id IN (${UNSERVED_APPS})`,
   `DELETE FROM app_usage_people WHERE app_id IN (${UNSERVED_APPS})`,
   `DELETE FROM app_billing WHERE app_id IN (${UNSERVED_APPS})`,
+  // People who began to sign in to it and are in no clinic (a clinic counts as use, above), with their ways in and the codes mailed to them.
+  `DELETE FROM clinic_codes WHERE app_id IN (${UNSERVED_APPS})`,
+  `DELETE FROM clinic_sessions WHERE person_id IN (SELECT id FROM clinic_people WHERE app_id IN (${UNSERVED_APPS}))`,
+  `DELETE FROM clinic_ways WHERE person_id IN (SELECT id FROM clinic_people WHERE app_id IN (${UNSERVED_APPS}))`,
+  `DELETE FROM clinic_people WHERE app_id IN (${UNSERVED_APPS})`,
   `DELETE FROM clinic_apps WHERE id IN (${UNSERVED_APPS})`,
-  // The clinic backbone (docs/clinic-backbone.md): the server first passes each clinic the account owns to its next member, or deletes one with nobody
-  // else with its records' files (`server/src/backbone/erase.ts`); what is left is the account's own memberships and sessions.
-  'DELETE FROM backbone_sessions WHERE user_id = $1',
-  // Large records the account was sending (the server discards them first, with their bytes: `server/src/backbone/erase.ts`); any row left, and its room.
-  'UPDATE backbone_clinics SET pending = CASE WHEN pending >= (SELECT COALESCE(SUM(u.size), 0) FROM backbone_uploads u WHERE u.clinic_id = backbone_clinics.id AND u.member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)) THEN pending - (SELECT COALESCE(SUM(u.size), 0) FROM backbone_uploads u WHERE u.clinic_id = backbone_clinics.id AND u.member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)) ELSE 0 END',
-  'DELETE FROM backbone_uploads WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
-  // The drop box's keys sealed to the account's memberships: a reviewer who leaves takes theirs, and the drop box waits for a new version without them.
-  'UPDATE backbone_clinics SET dropbox_stale = 1 WHERE EXISTS (SELECT 1 FROM backbone_dropbox_keys k WHERE k.clinic_id = backbone_clinics.id AND k.member_id IN (SELECT id FROM backbone_members WHERE user_id = $1))',
-  'DELETE FROM backbone_dropbox_keys WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
-  'DELETE FROM backbone_keys WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
-  // A care file whose key the account held is stale: its next record waits for a new version of the key, without them.
-  'UPDATE backbone_files SET stale = 1 WHERE EXISTS (SELECT 1 FROM backbone_file_keys k WHERE k.clinic_id = backbone_files.clinic_id AND k.file_id = backbone_files.file_id AND k.holder IN (SELECT id FROM backbone_members WHERE user_id = $1))',
-  'DELETE FROM backbone_file_keys WHERE holder IN (SELECT id FROM backbone_members WHERE user_id = $1)',
-  'DELETE FROM backbone_care WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
-  'DELETE FROM backbone_asks WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
-  'DELETE FROM backbone_members WHERE user_id = $1',
   // The apps it registered outlive it: each keeps its keys, grants, clinics, inboxes and counts, and waits for the support job to give it to another account
   // (docs/integrations.md, "When its developer's account is deleted"). Only the account goes from it, with the key file sealed under that account's key,
   // which nobody else could open.

@@ -1,12 +1,13 @@
 import { sealedBody } from './helpers/sealed.js';
-import { auth, codeOf, openSession, redeemClinic } from './helpers/dpop.js';
+import { auth } from './helpers/dpop.js';
+import { signInStaff } from './helpers/staff.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import { deleteAccount } from '../identity/index.js';
+import { erasePerson } from '../backbone/erase.js';
 import { maxConcurrentReads, readSlots } from '../read-slots.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
@@ -47,13 +48,7 @@ describe('large records', () => {
       await app.inject({ method: 'POST', url: `/api/admin/clinic-apps/${made.app.id}/decision`, headers: { cookie: cookies.desk }, payload: { decision: 'open' } });
       if (name === 'Clinica Mare') appId = made.app.id; else otherAppId = made.app.id;
     }
-    signIn = async (who: string, client: string) => {
-      const verifier = b64(48);
-      const consent = (await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies[who] }, payload: { version: 0, client_id: client, redirect_uri: BACK, scope: ['openid', 'clinic'], code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null } })).json();
-      const code = codeOf(consent.redirect);
-      const tokens = (await redeemClinic(app, { code, client_id: client, redirect_uri: BACK, code_verifier: verifier })).tokens;
-      return (await openSession(app, tokens.access_token)).json().session as string;
-    };
+    signIn = async (who: string, client: string) => (await signInStaff(app, client, `${who}-lr@example.com`)).session;
     sessions.ana = await signIn('ana', appId);
     sessions.bogdan = await signIn('bogdan', appId);
     sessions.anaOther = await signIn('ana', otherAppId);
@@ -210,7 +205,7 @@ describe('large records', () => {
     const half = (await bb('carol', 'POST', `/api/backbone/clinics/${own.id}/files/scan-c/uploads`, { size: 2 * UNIT, key_version: 1 })).json().upload;
     await piece(half, `bytes 0-${UNIT - 1}/${2 * UNIT}`, randomBytes(UNIT));
     expect(await disk().received(recordKey(own.id, half.record_id))).toBe(UNIT);
-    await deleteAccount((await getAccountsStore().users.findByEmail('carol-lr@example.com'))!.id);
+    await erasePerson((await getAccountsStore().clinicPeople.byEmail(appId, 'carol-lr@example.com'))!.id);
     expect(await disk().received(recordKey(own.id, half.record_id))).toBe(0);
     expect(await objects().list(`backbone/${own.id}/`)).toEqual([]);
   });
@@ -286,7 +281,7 @@ describe('large records', () => {
     const read = await bb('ana', 'GET', `${c}/records/${rec.id}`);
     expect(read.rawPayload.equals(body)).toBe(true);
     // Every slot of Ana's taken: a read waits its turn.
-    const anaUser = (await getAccountsStore().users.findByEmail('ana-lr@example.com'))!.id;
+    const anaUser = (await getAccountsStore().clinicPeople.byEmail(appId, 'ana-lr@example.com'))!.id;
     const n = readSlots.acquireAll(`backbone:${anaUser}`);
     try { expect((await bb('ana', 'GET', `${c}/records/${rec.id}`)).json().code).toBe('too_many_reads'); } finally { readSlots.releaseAll(`backbone:${anaUser}`, n); }
     // A session reads so many bytes an hour: here a megabyte, and the record is more than half of one.
@@ -301,7 +296,7 @@ describe('large records', () => {
     const c = firstClinic;
     const { up } = await filled(c, 'scan-unlogged');
     const rec = (await bb('ana', 'POST', `${c}/uploads/${up.id}/finish`)).json().record;
-    const anaUser = (await getAccountsStore().users.findByEmail('ana-lr@example.com'))!.id;
+    const anaUser = (await getAccountsStore().clinicPeople.byEmail(appId, 'ana-lr@example.com'))!.id;
     const failing = vi.spyOn(getAccountsStore().backbone, 'log').mockRejectedValue(new Error('the database went away'));
     try {
       for (let n = 0; n < maxConcurrentReads() + 1; n++) expect((await bb('ana', 'GET', `${c}/records/${rec.id}`)).statusCode).toBe(500);

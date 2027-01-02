@@ -16,8 +16,8 @@ export type BackboneAccess = 'care_team_and_admins' | 'care_team';
 
 export interface BackboneClinic {
   id: string;
-  /** The owner's account. */
-  user_id: string;
+  /** Its owner, one of the app's people. */
+  person_id: string;
   app_id: string;
   name: string;
   key_version: number;
@@ -32,7 +32,7 @@ export interface BackboneClinic {
   deposit_confirm_mb: number;
   created_at: string;
   updated_at: string;
-  /** Which printed recovery key the clinic has now, from 1 (`recovery_key` is its public half), and whose account made it ('' for one made before it was kept). */
+  /** Which printed recovery key the clinic has now, from 1 (`recovery_key` is its public half), and who made it ('' for one made before it was kept). */
   recovery_set: number;
   recovery_by: string;
   /** The clinic's check code under a key only the printed recovery key makes; null for a clinic from before there were any. */
@@ -49,15 +49,16 @@ export interface BackboneSealedTo { member_id: string; public_key: string; wrapp
 export interface BackboneMember {
   id: string;
   clinic_id: string;
-  user_id: string;
+  person_id: string;
   role: BackboneRole;
   public_key: string;
-  state: 'active' | 'removed';
+  /** `suspended`: they began again with a new secret, and open nothing until the clinic lets them back in. */
+  state: 'active' | 'suspended' | 'removed';
   created_at: string;
   removed_at: string | null;
   /**
-   * The label of the member's key when they keep it in their Spine account: their device makes the key from the account's own key and this, so any device
-   * they sign in on has it, and Spine, which has the label and not the account's key, cannot. Null for a key kept on a device alone.
+   * The label of the member's key: their device makes the key from the person's own secret and this, so any device they sign in on has it, and Spine, which has the label and not the
+   * secret, cannot. Null only for someone who has yet to come back since a clinic's people had Spine accounts.
    */
   key_slot: string | null;
   /** The clinic's check code under a key made from the member's private key, which their devices check version 1 of the clinic's key with; null from before there were any. */
@@ -101,7 +102,7 @@ export interface BackboneDeposit {
  */
 export interface DepositCaps { maxBytes: number; sessionBytes: number; sessionCount: number; clinicBytes: number; sessionUploading: number; uploadingBytes: number }
 /** A patient's copy of what a care file holds (docs/clinic-backbone.md, "A patient's copy"): its id is what the patient's browser reads it by. */
-export interface BackboneCopy { id: string; clinic_id: string; file_id: string; version_id: string; created_by: string; created_at: string }
+export interface BackboneCopy { id: string; clinic_id: string; file_id: string; version_id: string; created_by: string; created_at: string; items_version: number }
 /**
  * An entry of the clinic's log. `role_before` and `role_after` are the role of whom it is about, for the entries that give or change one: `created` and
  * `joined` (after only), `role_changed` and `owner_changed` (both); none on the others, and none on entries written before roles were logged.
@@ -114,25 +115,19 @@ export interface BackbonePageEdge { at: string; id: string }
 export interface BackboneLogEntry { id: string; clinic_id: string; member_id: string; action: string; target_id: string | null; file_id: string | null; record_id: string | null; at: string; role_before?: BackboneRole | null; role_after?: BackboneRole | null }
 
 export interface BackboneRepository {
-  // Sessions of the clinic's app, made from a "Sign in with Spine" access token: each names the grant it was made from.
-  putSession(userId: string, s: { token_hash: string; app_id: string; grant_id: string; jkt: string; expires_at: string; created_at: string }): Promise<void>;
-  /** The session a token's hash names, if it has not passed its time (exception: before there is an acting user, as `apps.takeCode`). */
-  session(tokenHash: string, now: string): Promise<{ user_id: string; app_id: string; grant_id: string; kind: 'clinic' | 'deposit'; jkt: string } | null>;
   /** A drop-box session an app's server opened for one of its clinics: no account is named. Those past their time go at the same moment. */
   putDepositSession(s: { token_hash: string; app_id: string; clinic_id: string; expires_at: string; created_at: string }): Promise<void>;
   /** The drop-box session a token's hash names, if it has not passed its time. */
   depositSession(tokenHash: string, now: string): Promise<{ app_id: string; clinic_id: string } | null>;
-  /** Ends every session made from a grant: the person ended what they allowed the app. */
-  endSessions(userId: string, grantId: string): Promise<void>;
 
   // Clinics and members.
-  createClinic(userId: string, c: Pick<BackboneClinic, 'id' | 'app_id' | 'name' | 'recovery_key' | 'access'> & { recovery_wrapped: string; recovery_mark: string; member: { id: string; public_key: string; wrapped: string; start_mark: string; key_slot?: string | null } }, now: string): Promise<boolean>;
+  createClinic(personId: string, c: Pick<BackboneClinic, 'id' | 'app_id' | 'name' | 'recovery_key' | 'access'> & { recovery_wrapped: string; recovery_mark: string; member: { id: string; public_key: string; wrapped: string; start_mark: string; key_slot: string } }, now: string): Promise<boolean>;
   /** A clinic by its id, for a patient's deposit (no membership asked: the route checks the clinic is its app's). */
   clinicById(clinicId: string): Promise<BackboneClinic | null>;
-  /** The clinics this account is an active member of, with its membership. */
-  clinicsOf(userId: string): Promise<Array<{ clinic: BackboneClinic; member: BackboneMember }>>;
-  /** This account's membership of a clinic, and the clinic, if it is an active member. */
-  memberOf(userId: string, clinicId: string): Promise<{ clinic: BackboneClinic; member: BackboneMember } | null>;
+  /** The clinics this person is an active member of, with their membership; with `suspended`, those that wait to let them back in too. */
+  clinicsOf(personId: string, suspended?: boolean): Promise<Array<{ clinic: BackboneClinic; member: BackboneMember }>>;
+  /** This person's membership of a clinic, and the clinic, if they are an active member. */
+  memberOf(personId: string, clinicId: string): Promise<{ clinic: BackboneClinic; member: BackboneMember } | null>;
   /** The clinic's key of each version, as sealed to this member. */
   keysOf(memberId: string): Promise<BackboneSealedVersion[]>;
   /** The active members who do not hold every version of the clinic's key: someone who holds it gives them what they lack. */
@@ -142,32 +137,36 @@ export interface BackboneRepository {
   /** Each version of the clinic's key sealed to the recovery key, for the owner's new device. */
   recoveryOf(clinicId: string): Promise<BackboneSealedVersion[]>;
   members(clinicId: string): Promise<BackboneMember[]>;
-  invite(clinicId: string, i: { code_hash: string; role: BackboneRole; created_by: string; expires_at: string; created_at: string }): Promise<void>;
+  invite(clinicId: string, i: { code_hash: string; role: BackboneRole; /** The suspended member it lets back in, and nobody else. */ member_id?: string | null; created_by: string; expires_at: string; created_at: string }): Promise<void>;
   /** Which clinic an invitation is for, without taking it: so one of another app's clinic is refused before it is spent. */
   invitedTo(codeHash: string, now: string): Promise<{ clinic_id: string; app_id: string } | null>;
-  /** Takes an invitation once, and makes the account a member waiting for the key; null when there is none, it ended, or the account is a member already. */
-  accept(userId: string, codeHash: string, m: { id: string; public_key: string; start_mark: string; key_slot?: string | null }, now: string): Promise<BackboneMember | null>;
+  /** Takes an invitation once, and makes the person a member waiting for the key; null when there is none, it ended, it is not theirs, or they are a member already. */
+  accept(personId: string, codeHash: string, m: { id: string; public_key: string; start_mark: string; key_slot: string }, now: string): Promise<BackboneMember | null>;
   /**
    * Keeps the clinic's key of a version sealed to an active member who has none of that version yet: what was sealed to someone is never replaced
    * here, so no admin can overwrite the owner's.
    */
   giveKey(clinicId: string, version: number, k: BackboneSealedTo): Promise<boolean>;
   /**
-   * A member's new key pair (docs/clinic-backbone.md, step 8 and "A member's key in their Spine account"): their new public key and where it is kept (`key_slot`, null
-   * for a device), the clinic's key of versions they hold sealed to it (one they cannot open left out, to be given again; the owner, who opens every version with the printed key, any versions), and the
+   * A member's new key pair (docs/clinic-backbone.md, "People"): their new public key and the label it is made from (`key_slot`), the clinic's key of versions they hold sealed to it (one they cannot open left out, to be given again; the owner, who opens every version with the printed key, any versions), and the
    * keys of the care files they hold sealed to it, each with every version they hold; a care file not sent goes from them, to be sealed to them again. Their keys of
    * the drop box go, and it waits for a new version. `versions` and `files` when what is sent is not what they hold.
    */
-  rekey(clinicId: string, memberId: string, k: { public_key: string; start_mark: string; key_slot: string | null; wrapped: Array<{ version: number; wrapped: string }>; files: Array<{ file_id: string; keys: Array<{ version: number; wrapped: string }> }> }, owner: boolean): Promise<'ok' | 'not_found' | 'versions' | 'files'>;
-  /** The account's memberships of an app's clinics whose key it keeps in the account, with their labels: what its device makes the keys from. */
-  memberKeySlots(userId: string, appId: string): Promise<Array<{ clinic_id: string; member_id: string; key_slot: string }>>;
+  rekey(clinicId: string, memberId: string, k: { public_key: string; start_mark: string; key_slot: string; wrapped: Array<{ version: number; wrapped: string }>; files: Array<{ file_id: string; keys: Array<{ version: number; wrapped: string }> }> }, owner: boolean): Promise<'ok' | 'not_found' | 'versions' | 'files'>;
+  /**
+   * Suspends the person in every clinic they work at, since they began again with a new secret: nothing is read, written or managed until each clinic lets them back in, and what was
+   * sealed to their old keys goes. Their places on care teams stay.
+   */
+  suspend(personId: string): Promise<Array<{ clinic_id: string; member_id: string }>>;
+  /** A suspended owner back, once the route saw the printed recovery key proved. */
+  ownerBack(clinicId: string, memberId: string): Promise<boolean>;
   /** The owner hands the clinic to an active admin, who becomes its owner while the owner becomes an admin; false when either changed meanwhile. */
-  passOwnership(clinicId: string, fromMemberId: string, toMemberId: string, toUserId: string, now: string): Promise<boolean>;
+  passOwnership(clinicId: string, fromMemberId: string, toMemberId: string, toPersonId: string, now: string): Promise<boolean>;
   /**
    * A new printed recovery key: its public half, and every version of the clinic's key sealed to it, in place of those sealed to the old one. The next set's number,
    * or why not: `versions` (not every version, once), `changed` (the clinic's key or recovery key moved on meanwhile).
    */
-  replaceRecovery(clinicId: string, userId: string, recoveryKey: string, mark: string, wrapped: Array<{ version: number; wrapped: string }>, now: string): Promise<number | 'not_found' | 'versions' | 'changed'>;
+  replaceRecovery(clinicId: string, personId: string, recoveryKey: string, mark: string, wrapped: Array<{ version: number; wrapped: string }>, now: string): Promise<number | 'not_found' | 'versions' | 'changed'>;
   /** A care file's key of each version as sealed to a recovery key, with which one (`recovery_set`): the present one's, or an earlier one's until the file is sealed again. */
   fileRecoveryOf(clinicId: string, fileId: string): Promise<Array<BackboneSealedVersion & { recovery_set: number }>>;
   /** Every version of a care file's key sealed to the clinic's present recovery key; what an earlier one held of the file then goes. */
@@ -260,7 +259,7 @@ export interface BackboneRepository {
   expiredUploads(now: string): Promise<BackboneUpload[]>;
   uploadsOf(clinicId: string): Promise<BackboneUpload[]>;
   /** Every upload this account started, in any clinic: what goes with the account or its membership. */
-  uploadsBy(userId: string): Promise<BackboneUpload[]>;
+  uploadsBy(personId: string): Promise<BackboneUpload[]>;
   /** Removes a record's row and its bytes from the clinic's count: a large record whose bytes could not be put in place after its row was kept. */
   dropRecord(clinicId: string, recordId: string): Promise<void>;
   /** The files this member may open (shared ones, care files they are on or were given for now, and every care file when `allCare`), in order. */
@@ -330,7 +329,17 @@ export interface BackboneRepository {
   copyVersion(copyId: string, recordId: string): Promise<BackboneRecord | null>;
   /** A copy's versions, the current one first, 500 at a time before an edge. */
   copyVersions(copyId: string, before: BackbonePageEdge | null): Promise<BackboneRecord[]>;
-  /** Removes a copy with every version: their record ids, whose bytes are the caller's to remove (their room is given back here). Empty when it had gone. */
+  /**
+   * Which records of the care file the copy's reader may read besides the copy: exactly these from now on, and which were added and ended. `records`, and nothing changed, when one is not a
+   * record of this file in its own right (its state and a copy's version are not); `gone` when the copy is not this file's.
+   */
+  setCopyItems(clinicId: string, copyId: string, fileId: string, records: readonly string[], from: number, by: string, at: string): Promise<{ added: string[]; ended: string[] } | 'changed' | 'records' | 'gone'>;
+  /** The ids of those records, in the order they were shared. */
+  copyItems(copyId: string): Promise<string[]>;
+  /** The same for every copy of a care file, by the copy's id. */
+  itemsOfFile(clinicId: string, fileId: string): Promise<Record<string, string[]>>;
+  /** One of them, or null for a record not shared with this copy. */
+  copyItem(copyId: string, recordId: string): Promise<BackboneRecord | null>;
   /**
    * A file deleted with everything it holds (docs/clinic-backbone.md, "Deleting a file"): its records, states and copies' versions, its care team, its
    * keys and asks, and the deposits accepted into it, the bytes they held given back to the clinic's room. Null when it had gone already. The caller
@@ -339,6 +348,7 @@ export interface BackboneRepository {
   deleteFile(clinicId: string, fileId: string): Promise<{ records: string[]; deposits: BackboneDeposit[] } | null>;
   /** Whether this id was a file of the clinic that was deleted: a late write to it is told so, rather than that it never was. */
   wasDeleted(clinicId: string, fileId: string): Promise<boolean>;
+  /** Removes a copy with every version, and what it shared: the versions' record ids, whose bytes are the caller's to remove (their room is given back here). Empty when it had gone. */
   endCopy(clinicId: string, copyId: string): Promise<string[]>;
 
   // The log.
@@ -348,7 +358,7 @@ export interface BackboneRepository {
 
   // An owner's account deleted: each clinic passes to its next member (an admin with a key first, then whoever has one, then the oldest); one with
   // nobody else is given back to be deleted. `memberships` are the clinics the account was a member of, for the log.
-  handOver(userId: string, now: string): Promise<{ passed: Array<{ clinic_id: string; from: string; to: string; role: BackboneRole }>; alone: string[]; memberships: Array<{ clinic_id: string; member_id: string }> }>;
+  handOver(personId: string, now: string): Promise<{ passed: Array<{ clinic_id: string; from: string; to: string; role: BackboneRole }>; alone: string[]; memberships: Array<{ clinic_id: string; member_id: string }> }>;
   /** Removes a clinic and every row of it; its records' bytes are the caller's to remove. */
   deleteClinic(clinicId: string): Promise<string[]>;
 }

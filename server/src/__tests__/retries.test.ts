@@ -1,5 +1,6 @@
 import { sealedBody } from './helpers/sealed.js';
-import { auth, codeOf, openSession, redeemClinic } from './helpers/dpop.js';
+import { auth } from './helpers/dpop.js';
+import { signInStaff } from './helpers/staff.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
@@ -34,11 +35,7 @@ describe('a write sent again', () => {
     const made = (await app.inject({ method: 'POST', url: '/api/clinic-apps', headers: { cookie: cookies.dev }, payload: { name: 'Clinica Mare', redirect_uris: [BACK], sign_key: b64(32), box_key: b64(32) } })).json();
     await app.inject({ method: 'POST', url: `/api/admin/clinic-apps/${made.app.id}/decision`, headers: { cookie: cookies.desk }, payload: { decision: 'open' } });
     for (const who of ['ana', 'bogdan']) {
-      const verifier = b64(48);
-      const consent = (await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies[who] }, payload: { version: 0, client_id: made.app.id, redirect_uri: BACK, scope: ['openid', 'clinic'], code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null } })).json();
-      const code = codeOf(consent.redirect);
-      const tokens = (await redeemClinic(app, { code, client_id: made.app.id, redirect_uri: BACK, code_verifier: verifier })).tokens;
-      sessions[who] = (await openSession(app, tokens.access_token)).json().session;
+      sessions[who] = (await signInStaff(app, made.app.id, `${who}-rt@example.com`)).session;
     }
     const clinic = (await bb('ana', 'POST', '/api/backbone/clinics', { name: 'Clinica Mare', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) })).json().clinic;
     c = `/api/backbone/clinics/${clinic.id}`;

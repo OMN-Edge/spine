@@ -7,8 +7,9 @@
  * Idempotent `CREATE TABLE IF NOT EXISTS`, applied at every start under an advisory lock (two instances starting together must not both
  * run it). It cannot alter a table: a column added later is added with `ADD COLUMN IF NOT EXISTS` in `postgres/store.ts`, before this runs.
  */
-import { fillRecordRoles } from '../backbone-schema.js';
-import { moveClinicScopes, practiceSchema } from '../practice-schema.js';
+import { clinicPeopleSchema, fillRecordRoles } from '../backbone-schema.js';
+import { movePeoplePostgres } from '../clinics-to-people.js';
+import { endStaffApprovals, practiceSchema } from '../practice-schema.js';
 export const accountsSchema = `
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
@@ -527,7 +528,8 @@ CREATE TABLE IF NOT EXISTS family_left (
   organizer_id TEXT NOT NULL,
   left_at TEXT NOT NULL
 );
-${practiceSchema}
+-- A clinic's people are its app's own, with no Spine account (\`clinics-to-people.ts\`): before the schema, which names them.
+${clinicPeopleSchema}${movePeoplePostgres}${practiceSchema}
 -- A clinic app outlives the account that registered it: \`user_id\` is emptied when that account is deleted, until the support job gives the app to another.
 ALTER TABLE clinic_apps ALTER COLUMN user_id DROP NOT NULL;
 ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS pending BIGINT NOT NULL DEFAULT 0;
@@ -537,11 +539,11 @@ ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS deposit_roles TEXT NOT NUL
 ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS deposit_confirm_mb INTEGER NOT NULL DEFAULT 100;
 ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS recovery_set INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS recovery_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE backbone_copies ADD COLUMN IF NOT EXISTS items_version INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE backbone_members ADD COLUMN IF NOT EXISTS key_slot TEXT;
 ALTER TABLE backbone_members ADD COLUMN IF NOT EXISTS start_mark TEXT;
 ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS recovery_mark TEXT;
-ALTER TABLE backbone_sessions ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'clinic';
-ALTER TABLE backbone_sessions ADD COLUMN IF NOT EXISTS jkt TEXT NOT NULL DEFAULT '';
+ALTER TABLE backbone_invites ADD COLUMN IF NOT EXISTS member_id TEXT;
 ALTER TABLE backbone_records ADD COLUMN IF NOT EXISTS copy_id TEXT;
 ALTER TABLE backbone_records ADD COLUMN IF NOT EXISTS created_by_role TEXT;
 ALTER TABLE backbone_log ADD COLUMN IF NOT EXISTS role_before TEXT;
@@ -565,8 +567,8 @@ ALTER TABLE app_grants ADD COLUMN IF NOT EXISTS approved_version INTEGER;
 ALTER TABLE app_grants ADD COLUMN IF NOT EXISTS copy_key_version INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE oauth_codes ADD COLUMN IF NOT EXISTS page_sealed TEXT;
 ALTER TABLE app_grants ADD COLUMN IF NOT EXISTS app_pin TEXT;
-ALTER TABLE app_grants ADD COLUMN IF NOT EXISTS clinic_scopes TEXT NOT NULL DEFAULT '[]';
-${moveClinicScopes};
+${endStaffApprovals};
+ALTER TABLE app_grants DROP COLUMN IF EXISTS clinic_scopes;
 -- Patients' keys are no longer made on an app's server from a half Spine kept: the halves, the addresses an app asked for them from and their count go.
 ALTER TABLE clinic_apps DROP COLUMN IF EXISTS share_from;
 DROP TABLE IF EXISTS backbone_key_shares;

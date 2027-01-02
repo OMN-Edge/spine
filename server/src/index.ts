@@ -27,6 +27,8 @@ import { developerRoutes } from './routes/developers.js';
 import { lookUpCmsr } from './practices/register.js';
 import { billingRoutes } from './routes/billing.js';
 import { clinicBillingRoutes } from './routes/clinic-billing.js';
+import { clinicPatientRoutes } from './routes/clinic-patients.js';
+import { clinicPeopleRoutes } from './routes/clinic-people.js';
 import { retiredSettings } from './billing/settings.js';
 import { operatorKnown } from './operator.js';
 import { familyRoutes } from './routes/family.js';
@@ -97,7 +99,7 @@ if (roomWarning) console.warn(`warning: ${roomWarning}`);
 
 const app = Fastify({
   // A credit note of part of a payment has an id of two of Stripe's, over the hundred letters a part of an address may have by default.
-  routerOptions: { maxParamLength: 300 },
+  routerOptions: { maxParamLength: 1400 },
   logger: { serializers: { req: loggedRequest } },
   trustProxy: trustProxySetting(), // nginx sits in front, on this host, the proxy named in SPINE_TRUSTED_PROXIES, or the platform's hops (SPINE_TRUSTED_HOPS) (S-31)
 });
@@ -182,8 +184,10 @@ await app.register(delegationRoutes);
 await app.register(inboxRoutes);
 // "Sign in with Spine" for clinic apps (SECURITY.md M-61): tokens signed with a key derived from SPINE_OIDC_SECRET, else SESSION_SECRET.
 await app.register(appRoutes, { secret: appSecret() });
-// The clinic backbone (SECURITY.md M-62): a clinic's own records, sealed by its app; sessions made from a "Sign in with Spine" access token.
-await app.register(backboneRoutes, { secret: appSecret() });
+// The clinic backbone (SECURITY.md M-62): a clinic's own records, sealed by its app, and how its people and its patients sign in to them inside the app.
+await app.register(backboneRoutes);
+await app.register(clinicPeopleRoutes, { secret: appSecret() });
+await app.register(clinicPatientRoutes);
 await app.register(developerRoutes);
 await app.register(practiceRoutes, { lookUp: process.env.SPINE_REGISTER_LOOKUP === 'off' ? null : number => lookUpCmsr(number) });
 await app.register(relayRoutes);

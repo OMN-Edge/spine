@@ -15,7 +15,7 @@ import { openPglite } from '../testing/pglite-pool.js';
  * gives. A database from before fills the role of its records where the log can tell it, on its next start. Names and keys are invented.
  */
 const T = (m: number) => new Date(Date.UTC(2026, 11, 10, 8, m)).toISOString();
-const user = (id: string) => ({ id, email: `${id}@example.com`, passwordHash: 'x', createdAt: T(0), verifiedAt: T(0), consent: undefined });
+const person = (id: string) => ({ id, app_id: 'app-1', email: `${id}@example.com`, name: id, language: null, created_at: T(0) });
 
 for (const engine of ['sqlite', 'postgres'] as const) {
   describe(`a record's writer's role: ${engine}`, () => {
@@ -23,11 +23,11 @@ for (const engine of ['sqlite', 'postgres'] as const) {
     beforeEach(async () => {
       if (engine === 'postgres') usePool(openPglite);
       store = createAccountsStore({ adapter: engine, location: engine === 'postgres' ? 'postgres://pglite/record-roles' : ':memory:' });
-      for (const id of ['ana', 'bogdan', 'carmen']) await store.users.create(user(id));
-      await store.backbone.createClinic('ana', { id: 'c1', app_id: 'app-1', name: 'Clinica Exemplu', recovery_key: 'rk', access: 'care_team_and_admins', recovery_wrapped: 'rw1', recovery_mark: 'rm1', member: { id: 'm-ana', public_key: 'pk-ana', wrapped: 'k1-ana', start_mark: 'sm' } }, T(1));
+      for (const id of ['ana', 'bogdan', 'carmen']) await store.clinicPeople.create(person(id));
+      await store.backbone.createClinic('ana', { id: 'c1', app_id: 'app-1', name: 'Clinica Exemplu', recovery_key: 'rk', access: 'care_team_and_admins', recovery_wrapped: 'rw1', recovery_mark: 'rm1', member: { id: 'm-ana', public_key: 'pk-ana', wrapped: 'k1-ana', start_mark: 'sm', key_slot: 'slot' } }, T(1));
       for (const [code, who, role, mid] of [['h1', 'bogdan', 'doctor', 'm-bog'], ['h2', 'carmen', 'desk', 'm-car']] as const) {
         await store.backbone.invite('c1', { code_hash: code, role, created_by: 'm-ana', expires_at: T(60), created_at: T(2) });
-        await store.backbone.accept(who, code, { id: mid, public_key: `pk-${who}`, start_mark: 'sm' }, T(3));
+        await store.backbone.accept(who, code, { id: mid, public_key: `pk-${who}`, start_mark: 'sm', key_slot: 'slot' }, T(3));
       }
     });
     afterEach(async () => { await store.close(); if (engine === 'postgres') usePool(null); });
@@ -79,11 +79,11 @@ for (const engine of ['sqlite', 'postgres'] as const) {
 
 /** A clinic from before roles were kept: each writer's story in the log decides whether their records get a role. */
 const ROWS = [
-  ...['ana', 'bogdan', 'carmen', 'dan'].map(u => `INSERT INTO users (id, email, password_hash, created_at) VALUES ('${u}', '${u}@spine.test', 'x', '${T(0)}')`),
-  `INSERT INTO backbone_clinics (id, user_id, app_id, name, recovery_key, created_at, updated_at) VALUES ('c1', 'ana', 'app-1', 'Clinica Veche', 'rk', '${T(0)}', '${T(0)}')`,
+  ...['ana', 'bogdan', 'carmen', 'dan'].map(u => `INSERT INTO clinic_people (id, app_id, email, created_at) VALUES ('${u}', 'app-1', '${u}@spine.test', '${T(0)}')`),
+  `INSERT INTO backbone_clinics (id, person_id, app_id, name, recovery_key, created_at, updated_at) VALUES ('c1', 'ana', 'app-1', 'Clinica Veche', 'rk', '${T(0)}', '${T(0)}')`,
   // Ana owns it; Bogdan was a doctor, moved to the desk; Carmen was removed and came back; Dan never changed.
   ...[['m-ana', 'ana', 'owner', 'active'], ['m-bog', 'bogdan', 'desk', 'active'], ['m-car', 'carmen', 'doctor', 'active'], ['m-dan', 'dan', 'doctor', 'removed']]
-    .map(([id, u, role, state]) => `INSERT INTO backbone_members (id, clinic_id, user_id, role, public_key, state, created_at) VALUES ('${id}', 'c1', '${u}', '${role}', 'pk', '${state}', '${T(1)}')`),
+    .map(([id, u, role, state]) => `INSERT INTO backbone_members (id, clinic_id, person_id, role, public_key, state, created_at) VALUES ('${id}', 'c1', '${u}', '${role}', 'pk', '${state}', '${T(1)}')`),
   ...[['l1', 'm-ana', 'created', null, 1], ['l2', 'm-bog', 'joined', null, 2], ['l3', 'm-ana', 'role_changed', 'm-bog', 3], ['l4', 'm-car', 'joined', null, 2], ['l5', 'm-ana', 'removed', 'm-car', 4], ['l6', 'm-car', 'joined', null, 5], ['l7', 'm-dan', 'joined', null, 2], ['l8', 'm-ana', 'removed', 'm-dan', 6]]
     .map(([id, by, action, target, m]) => `INSERT INTO backbone_log (id, clinic_id, member_id, action, target_id, at) VALUES ('${id}', 'c1', '${by}', '${action}', ${target ? `'${target}'` : 'NULL'}, '${T(m as number)}')`),
   // One record each, and one by someone whose membership went with their account.

@@ -14,6 +14,8 @@
 // pointed at spinevault.eu, at a Pi's public address or at any server someone runs. What it measures is NOT production: the machine here, a database
 // that is SQLite unless the copy was started on Postgres, a single process, and traffic from one address. Use it to find what breaks first, and for a
 // comparison before and after a change, not as a number to promise.
+import sodium from 'libsodium-wrappers-sumo';
+import { askCode, backboneCall, beginAs, memberKey, newClinic, newKeySlot, pageKey, recordReader } from '@omn-edge/spine-client';
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -77,6 +79,9 @@ async function main() {
     note(route, performance.now() - t, res.status < 400);
     return res;
   };
+  /** The client package's `fetch`, through the same count: its addresses are whole ones of this copy. */
+  const timed = route => async (url, init) => (await call(route, String(url).slice(base.length), init)) ?? new Response('{}', { status: 599 });
+  await sodium.ready;
   const json = (cookie, method, body, extra = {}) => ({ method, headers: { 'content-type': 'application/json', origin: base, ...(cookie ? { cookie } : {}), ...extra }, body: body === undefined ? undefined : JSON.stringify(body) });
 
   // The invented people: signed up, confirmed by the link in the outbox, signed in, as the guide's flow has them.
@@ -108,8 +113,8 @@ async function main() {
   for (const p of people) if (!(await signIn(p))) throw new Error(`signing in ${p.email} failed`);
   console.log(`${people.length} invented people signed up, confirmed and signed in on ${base}`);
 
-  // One clinic app, registered by the first person, opened with OPEN_APP_CMD; every person then allows it (the backbone and visits), which gives each a clinic
-  // session and an inbox, and the app's feed is asked about once a minute with an assertion signed by its own key.
+  // One clinic app, registered by the first person, opened with OPEN_APP_CMD; every person then allows it (visits), which gives each an inbox, and begins as a person of a clinic
+  // inside it (a code from the outbox and a password), with a clinic of their own, and the app's feed is asked about once a minute with an assertion signed by its own key.
   const owner = people[0];
   const appKeys = generateKeyPairSync('ed25519');
   const appSignKey = appKeys.publicKey.export({ format: 'jwk' }).x;
@@ -130,19 +135,23 @@ async function main() {
       const inboxToken = b64(32);
       p.inbox = { id: b64(18), token: inboxToken };
       const consent = await call('allow app', '/api/oauth/consent', json(p.cookie, 'POST', {
-        client_id: appId, version, redirect_uri: REDIRECT, scope: ['openid', 'clinic', 'visits'], code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null,
+        client_id: appId, version, redirect_uri: REDIRECT, scope: ['openid', 'visits'], code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null,
         inbox: { id: p.inbox.id, profile_id: 'profile-1', public_key: b64(32), sealed_private_key: b64(40), token_hash: createHash('sha256').update(inboxToken).digest('hex'), clinic_pin: b64(32) },
       }));
-      const code = consent?.ok ? new URL((await consent.json()).redirect).searchParams.get('code') : null;
-      const token = code && await call('token', '/api/oauth/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: appId, redirect_uri: REDIRECT, code_verifier: verifier }).toString() });
-      const access = token?.ok ? (await token.json()).access_token : null;
-      const session = access && await call('backbone session', '/api/backbone/sessions', json(null, 'POST', { access_token: access }));
-      p.session = session?.ok ? (await session.json()).session : null;
-      if (!p.session) continue;
-      const clinic = await call('make clinic', '/api/backbone/clinics', json(null, 'POST', { name: 'Clinica Exemplu', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) }, { authorization: `Bearer ${p.session}` }));
-      p.clinic = clinic?.ok ? (await clinic.json()).clinic?.id : null;
+      if (!consent?.ok) p.inbox = null;
+      const page = { url: base, clientId: appId, fetch: timed('clinic sign-in') }, key = await pageKey();
+      try {
+        const codeId = await askCode(page, key, p.email, 'en');
+        const code = () => fs.readFileSync(outbox, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(m => m.to === p.email).map(m => /\b(\d{6})\b/.exec(m.subject)?.[1]).filter(Boolean).at(-1);
+        for (let n = 0; n < 50 && !code(); n++) await new Promise(r => setTimeout(r, 100));
+        const me = await beginAs(sodium, page, key, { codeId, code: code() ?? '', email: p.email, name: 'Ana Exemplu', way: { kind: 'password', password }, language: 'en' });
+        const slot = newKeySlot(sodium), made = newClinic(sodium, 'Clinica Exemplu', { slot, keys: memberKey(sodium, appId, me.secret, slot) });
+        p.at = route => ({ server: base, session: me.session, key, fetch: timed(route) });
+        const clinic = await backboneCall(p.at('make clinic'), 'POST', '/clinics', made.body);
+        p.clinic = clinic.status === 200 ? clinic.body.clinic.id : null;
+      } catch (err) { console.log(`${p.email} did not begin at the clinic: ${err.message}`); }
     }
-    console.log(`${people.filter(p => p.clinic).length} of ${people.length} cabinets set up on the backbone, ${people.filter(p => p.inbox && p.session).length} inboxes made`);
+    console.log(`${people.filter(p => p.clinic).length} of ${people.length} cabinets set up on the backbone, ${people.filter(p => p.inbox).length} inboxes made`);
   }
   const feed = async () => {
     const part = o => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -159,16 +168,15 @@ async function main() {
     while (Date.now() < until) {
       if (clinicOn && first && Date.now() - lastFeed > 60_000) { lastFeed = Date.now(); await feed(); }
       const pick = Math.random();
-      const bearer = { authorization: `Bearer ${p.session}` };
       if (pick < 0.03) await signIn(p);
       else if (pick < 0.32) await call('vault listing', '/api/vault/objects', { headers: { cookie: p.cookie } });
       else if (pick < 0.42) await call('account', '/api/auth/me', { headers: { cookie: p.cookie } });
       else if (pick < 0.52) await call('inbox list', '/api/inboxes', { headers: { cookie: p.cookie } });
       else if (clinicOn && p.clinic && pick < 0.72) {
-        const res = await call('backbone record write', `/api/backbone/clinics/${p.clinic}/files/chart-${(Math.random() * 20) | 0}/records`, { method: 'POST', headers: { ...bearer, 'content-type': 'application/octet-stream', 'x-key-version': '1', 'idempotency-key': b64(18) }, body: randomBytes(2000 + ((Math.random() * 48_000) | 0)) });
-        if (res?.ok) record = (await res.json()).record?.id ?? record;
-      } else if (clinicOn && p.clinic && record && pick < 0.85) await (await call('backbone record read', `/api/backbone/clinics/${p.clinic}/records/${record}`, { headers: bearer }))?.arrayBuffer();
-      else if (clinicOn && p.inbox && p.session) await call('inbox delivery', `/api/inbox/${p.inbox.id}/deliveries`, json(null, 'POST', { body: b64(3000) }, { authorization: `Bearer ${p.inbox.token}` }));
+        const res = await backboneCall(p.at('backbone record write'), 'POST', `/clinics/${p.clinic}/files/chart-${(Math.random() * 20) | 0}/records`, new Uint8Array(randomBytes(2000 + ((Math.random() * 48_000) | 0))), { 'x-key-version': '1', 'idempotency-key': b64(18) });
+        if (res.status === 200) record = res.body.record.id;
+      } else if (clinicOn && p.clinic && record && pick < 0.85) await recordReader(p.at('backbone record read'), p.clinic, record).read(0, 1999);
+      else if (clinicOn && p.inbox) await call('inbox delivery', `/api/inbox/${p.inbox.id}/deliveries`, json(null, 'POST', { body: b64(3000) }, { authorization: `Bearer ${p.inbox.token}` }));
       else await call('account', '/api/auth/me', { headers: { cookie: p.cookie } });
       await new Promise(r => setTimeout(r, 20 + Math.random() * 80));
     }

@@ -5,7 +5,7 @@ import { newSlug } from './practices/slug.js';
 
 /**
  * The invented people of a test copy (docs/integrations.md, "Testing an app"), made by `cli sandbox-people`: whoever builds a clinic's
- * app, two patients to sign in to it, a dentist whose practice is open, and someone at the clinic's front desk. Every name and address is made
+ * app, two patients to sign in to it, and a dentist whose practice is open. A clinic's own people sign in inside its app and need none. Every name and address is made
  * up, under `.test`, which no one can own. Each account's vault is made in the browser at its first sign-in, as everyone's is: nothing here holds
  * a key.
  */
@@ -14,7 +14,6 @@ export const SANDBOX_PEOPLE = [
   { role: 'patient', email: 'ana@example.test' },
   { role: 'patient', email: 'mihai@example.test' },
   { role: 'dentist', email: 'dentist@example.test' },
-  { role: 'front desk', email: 'desk@example.test' },
 ] as const;
 
 /** The dentist's practice, open from the start: on a test copy the person who runs the command is the one who would review it. */

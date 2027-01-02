@@ -1,4 +1,5 @@
-import { auth, codeOf, openSession, redeemClinic } from './helpers/dpop.js';
+import { auth } from './helpers/dpop.js';
+import { signInStaff } from './helpers/staff.js';
 import { appKeys, dropboxCertificateOf } from './helpers/app-keys.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
@@ -38,10 +39,7 @@ describe('the versions of a clinic’s keys', () => {
     await app.inject({ method: 'POST', url: `/api/admin/clinic-apps/${made.app.id}/decision`, headers: { cookie: cookies.desk }, payload: { decision: 'open' } });
     appId = made.app.id;
     for (const who of ['ana', 'bogdan', 'carmen']) {
-      await getAccountsStore().users.setEmailSecondFactor(user[who], true);
-      const verifier = b64(48);
-      const consent = (await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies[who] }, payload: { version: 0, client_id: appId, redirect_uri: BACK, scope: ['openid', 'clinic'], code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null } })).json();
-      sessions[who] = (await openSession(app, (await redeemClinic(app, { code: codeOf(consent.redirect), client_id: appId, redirect_uri: BACK, code_verifier: verifier })).tokens.access_token)).json().session;
+      sessions[who] = (await signInStaff(app, appId, `${who}-ver@example.com`)).session;
       pk[who] = b64(32);
       mark[who] = b64(32);
     }
@@ -49,7 +47,7 @@ describe('the versions of a clinic’s keys', () => {
   afterAll(async () => { await app.close(); });
 
   it('takes a clinic, and a member, only with their marks, and gives each mark back to its own member alone', async () => {
-    const body = { name: 'Cabinet Versiuni', public_key: pk.ana, wrapped: b64(80), start_mark: mark.ana, recovery_key: b64(32), recovery_wrapped: b64(80), recovery_mark: b64(32) };
+    const body = { name: 'Cabinet Versiuni', public_key: pk.ana, wrapped: b64(80), start_mark: mark.ana, key_slot: b64(16), recovery_key: b64(32), recovery_wrapped: b64(80), recovery_mark: b64(32) };
     for (const m of ['start_mark', 'recovery_mark']) {
       expect(await answer(bb('ana', 'POST', '/api/backbone/clinics', without(body, m)))).toEqual([400, 'mark']);
       expect(await answer(bb('ana', 'POST', '/api/backbone/clinics', { ...body, [m]: 'short' }))).toEqual([400, 'mark']);
@@ -60,9 +58,9 @@ describe('the versions of a clinic’s keys', () => {
     expect(clinic).toBe(createHash('blake2b512').update(['spine-clinic-id:v1', body.public_key, body.wrapped, body.recovery_key, body.recovery_wrapped].join('\n')).digest().subarray(0, 16).toString('base64url'));
     expect(await answer(bb('ana', 'POST', '/api/backbone/clinics', body))).toEqual([409, 'exists']);
     const code = (await bb('ana', 'POST', `${c}/invites`, { role: 'admin' })).json().code;
-    expect(await answer(bb('bogdan', 'POST', '/api/backbone/invites/accept', { code, public_key: pk.bogdan }))).toEqual([400, 'mark']);
+    expect(await answer(bb('bogdan', 'POST', '/api/backbone/invites/accept', { code, public_key: pk.bogdan, key_slot: b64(16) }))).toEqual([400, 'mark']);
     // Refused before it is spent: the invitation still works with the mark.
-    id.bogdan = (await bb('bogdan', 'POST', '/api/backbone/invites/accept', { code, public_key: pk.bogdan, start_mark: mark.bogdan })).json().me.id;
+    id.bogdan = (await bb('bogdan', 'POST', '/api/backbone/invites/accept', { code, public_key: pk.bogdan, start_mark: mark.bogdan, key_slot: b64(16) })).json().me.id;
     const mine = (await bb('bogdan', 'GET', c)).json();
     expect(mine.me.start_mark).toBe(mark.bogdan);
     expect(mine).not.toHaveProperty('recovery_mark');
@@ -113,7 +111,7 @@ describe('the versions of a clinic’s keys', () => {
   it('ties a care file’s versions the same way, and names whoever lacks any of them', async () => {
     const f = `${c}/files/${file}`;
     const code = (await bb('ana', 'POST', `${c}/invites`, { role: 'admin' })).json().code;
-    id.carmen = (await bb('carmen', 'POST', '/api/backbone/invites/accept', { code, public_key: pk.carmen, start_mark: mark.carmen })).json().me.id;
+    id.carmen = (await bb('carmen', 'POST', '/api/backbone/invites/accept', { code, public_key: pk.carmen, start_mark: mark.carmen, key_slot: b64(16) })).json().me.id;
     const next = { version: 2, link: link(1), keys: to('ana', 'bogdan', 'carmen'), recovery_wrapped: b64(80) };
     expect(await answer(bb('bogdan', 'POST', `${f}/keys`, without(next, 'link')))).toEqual([400, 'link']);
     expect(await answer(bb('carmen', 'POST', `${f}/keys`, next))).toEqual([409, 'no_key']);
@@ -144,9 +142,9 @@ describe('the versions of a clinic’s keys', () => {
   });
 
   it('asks a new mark with a new key pair and with a new printed key, and what was sealed to the old pair meanwhile is refused', async () => {
-    const pair = { public_key: b64(32), wrapped: [1, 2].map(version => ({ version, wrapped: b64(80) })) };
+    const pair = { public_key: b64(32), key_slot: b64(16), wrapped: [1, 2].map(version => ({ version, wrapped: b64(80) })) };
     expect(await answer(bb('bogdan', 'PUT', `${c}/me/key`, pair))).toEqual([400, 'mark']);
-    expect((await bb('bogdan', 'PUT', `${c}/me/key`, { ...pair, start_mark: b64(32) })).statusCode).toBe(200);
+    expect((await bb('bogdan', 'PUT', `${c}/me/key`, { ...pair, start_mark: b64(32), key_slot: b64(16) })).statusCode).toBe(200);
     expect((await bb('bogdan', 'GET', c)).json().me.start_mark).not.toBe(mark.bogdan);
     // An owner's page that read the clinic before he changed his key pair: its new version would open for nobody.
     expect(await answer(bb('ana', 'POST', `${c}/keys`, { version: 3, link: link(2), wrapped: to('ana', 'bogdan', 'carmen'), recovery_wrapped: b64(80) }))).toEqual([409, 'changed']);
@@ -170,7 +168,7 @@ describe('the versions of a clinic’s keys', () => {
     for (const [version, follows] of [[3, 2], [4, 2]]) expect((await bb('ana', 'POST', `${c}/keys`, { ...set, version, link: link(follows!), wrapped: to('ana', 'bogdan', 'carmen') })).statusCode).toBe(200);
     // A new key pair with the versions that hold: nothing is missing, and the clinic can be handed to him.
     pk.bogdan = b64(32);
-    expect((await bb('bogdan', 'PUT', `${c}/me/key`, { public_key: pk.bogdan, start_mark: b64(32), wrapped: some(1, 2, 4) })).statusCode).toBe(200);
+    expect((await bb('bogdan', 'PUT', `${c}/me/key`, { public_key: pk.bogdan, start_mark: b64(32), key_slot: b64(16), wrapped: some(1, 2, 4) })).statusCode).toBe(200);
     expect((await all()).missing).toEqual([]);
     const paper = { recovery_key: b64(32), recovery_mark: b64(32) };
     expect(await answer(bb('ana', 'PUT', `${c}/recovery`, { ...paper, wrapped: some(1, 2, 3) }))).toEqual([400, 'invalid']);
@@ -188,7 +186,7 @@ describe('the versions of a clinic’s keys', () => {
     // Spine cannot tell that version 4 was a bad one: its copy, sealed to an earlier paper, stays.
     expect(await papers()).toEqual([[1, 3], [2, 3], [3, 3], [4, 3], [5, 3]]);
     expect((await bb('ana', 'GET', `${c}/recovery/files`)).json().files).toEqual([]);
-    expect((await bb('bogdan', 'PUT', `${c}/me/key`, { public_key: pk.bogdan, start_mark: b64(32), wrapped: some(1, 2, 4), files: [{ file_id: file, keys: some(1, 2, 3, 5) }] })).statusCode).toBe(200);
+    expect((await bb('bogdan', 'PUT', `${c}/me/key`, { public_key: pk.bogdan, start_mark: b64(32), key_slot: b64(16), wrapped: some(1, 2, 4), files: [{ file_id: file, keys: some(1, 2, 3, 5) }] })).statusCode).toBe(200);
     // A new paper again, and the file sealed to it without version 4: what the paper before holds of it is kept, and of the others goes.
     expect((await bb('ana', 'PUT', `${c}/recovery`, { ...paper, recovery_key: b64(32), wrapped: some(1, 2, 4) })).json()).toMatchObject({ recovery_set: 4 });
     expect((await bb('ana', 'GET', c)).json().recovery.map((r: { version: number }) => r.version)).toEqual([1, 2, 3, 4]);
@@ -196,7 +194,7 @@ describe('the versions of a clinic’s keys', () => {
     expect(await papers()).toEqual([[1, 4], [2, 4], [3, 4], [4, 3], [5, 4]]);
     expect((await bb('ana', 'GET', `${c}/recovery/files`)).json().files).toEqual([]);
     // Carmen holds versions 1 to 4; once she holds only the first, she passes over none she was not given.
-    expect((await bb('carmen', 'PUT', `${c}/me/key`, { public_key: pk.carmen, start_mark: b64(32), wrapped: some(1) })).statusCode).toBe(200);
+    expect((await bb('carmen', 'PUT', `${c}/me/key`, { public_key: pk.carmen, start_mark: b64(32), key_slot: b64(16), wrapped: some(1) })).statusCode).toBe(200);
     expect(await answer(bb('carmen', 'POST', `${c}/keys`, { recovery_set: 4, recovery_wrapped: b64(80), version: 5, link: link(1), wrapped: to('ana', 'bogdan', 'carmen') }))).toEqual([409, 'no_key']);
     expect((await bb('ana', 'POST', `${c}/owner`, { member_id: id.bogdan })).statusCode).toBe(200);
   });

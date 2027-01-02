@@ -1,18 +1,22 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createHmac, randomBytes } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   backboneCall, deleteFile, listCopies, makeCopy, newCareFile, newClinic, openCopy, openRecord, patientKeyPair, readCopy, recordReader,
   saveCopy, sealCopy, sealRecord, sealedSize, sendPieces, spineApp, studySource, toB64, type AppConfig, type BackboneAt, type SpineApp,
-  codeFromFragment, finishClinicSignIn, openBackbone, pageKey, startClinicSignIn, clinicsOf,
+  addMyWay, askCode, beginAs, clinicsOf, deleteMe, heldSecret, holdSecret, memberKey, removeMyWay, signInWithPasskey, signMeOut, myWays, newKeySlot, pageKey, recoveryPair, recoveryProof, signInWithPassword, startCheck, type ClinicPage,
   keyPair, setDropbox, depositPlace, sealDepositHeader, startDeposit, depositState, finishDeposit,
   newRecovery, fileRecoveryBody, rekeyBody, fileStart, invitationText, nextFileVersion, nextVersion, openClinicKeys, openFileKeys, readInvitation, sealClinicKeysTo, sealVersionsTo, startMark,
+  beginPatient, openWithPassword, patientWays, patientKeyOf, addPatientWay, removePatientWay, itemKey, openCopyItem, openLargeRecord, sealedSource, setCopyItems, visitItems, type SharedItem,
   type SealedVersion,
 } from '@omn-edge/spine-client';
 import { resolveDataDir } from 'spine-core/config.js';
+import { SoftAuthenticator } from 'spine-core/testing/authenticator.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob } from './helpers/seed.js';
+import { resetMailer, type MailMessage } from '../mail/index.js';
 import { createFilesystemObjects } from '../objects/filesystem.js';
 import { createObjects, useObjects } from '../objects/index.js';
 import { createAccountKeys } from '../../../web/src/crypto/keys.js';
@@ -34,7 +38,8 @@ const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 describe('the client package for clinic apps, against Spine', { timeout: 120_000 }, () => {
   let app: Awaited<ReturnType<typeof buildTestApp>>;
-  let sofia = '', staff = '';
+  let sofia = '';
+  let mails: MailMessage[] = [];
   let issuer = '';
   let s: Sodium;
   let config: AppConfig;
@@ -69,10 +74,19 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     });
     expect(res.statusCode, res.body).toBe(200);
     const back = new URL(res.json().redirect);
-    // A clinic sign-in answers in the fragment, for the person's page; every other in the query, for the app's server.
-    const answer = scope.includes('clinic') ? new URLSearchParams(back.hash.slice(1)) : back.searchParams;
-    expect(answer.get('state')).toBe(q.get('state'));
-    return { code: answer.get('code')!, inbox, hash: back.hash };
+    expect(back.searchParams.get('state')).toBe(q.get('state'));
+    return { code: back.searchParams.get('code')!, inbox };
+  };
+
+  /** Someone of a clinic begins in the app's page, with the code from their mail and a password, and has a key for one clinic; their secret and password stay in the page. */
+  const PASSWORD = 'o parolă inventată pentru probe';
+  const beginStaff = async (email: string, name: string, again = false) => {
+    const page: ClinicPage = { url: issuer, clientId: appId, fetch: bridge }, key = await pageKey();
+    const codeId = await askCode(page, key, email, 'ro');
+    const code = /\b(\d{6})\b/.exec(mails.at(-1)!.subject)![1]!;
+    const me = await beginAs(s, page, key, { codeId, code, email, name, way: { kind: 'password', password: PASSWORD }, language: 'ro', nonce: 'nonce-of-the-app', again });
+    const slot = newKeySlot(s);
+    return { page, key, me, mine: { slot, keys: memberKey(s, appId, me.secret, slot) }, at: { server: issuer, session: me.session, key, fetch: bridge } satisfies BackboneAt };
   };
 
   beforeAll(async () => {
@@ -82,10 +96,11 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     // The app's libsodium: the same build the person's device loads.
     s = await sodium();
     app = await buildTestApp({ admin: { admins: () => new Set([ADMIN]), secondStep: false } });
-    for (const e of [ADMIN, 'dev-sc@example.com', 'sofia-sc@example.com', 'staff-sc@example.com', 'desk-sc@example.com']) await createTestUser(e);
+    for (const e of [ADMIN, 'dev-sc@example.com', 'sofia-sc@example.com', 'desk-sc@example.com']) await createTestUser(e);
     await giveJob('desk-sc@example.com', { support: true }, false);
     const [dev, desk] = await Promise.all(['dev-sc@example.com', 'desk-sc@example.com'].map(e => loginAs(app, e)));
-    [sofia, staff] = await Promise.all(['sofia-sc@example.com', 'staff-sc@example.com'].map(e => loginAs(app, e)));
+    sofia = await loginAs(app, 'sofia-sc@example.com');
+    resetMailer({ enabled: true, async send(m) { mails.push(m); } });
     issuer = (await call('GET', '/.well-known/openid-configuration', null)).json().issuer;
     const sign = s.crypto_sign_keypair(), box = s.crypto_box_keypair();
     const keys = { sign: { public: toB64(s, sign.publicKey), private: toB64(s, sign.privateKey) }, box: { public: toB64(s, box.publicKey), private: toB64(s, box.privateKey) } };
@@ -95,7 +110,7 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     config = { url: issuer, clientId: appId, redirectUri: BACK, name: 'Clinica Exemplu', keys, sodium: s, fetch: bridge };
     spine = spineApp(config);
   });
-  afterAll(async () => { useObjects(() => createObjects()); await app.close(); rmSync(dir, { recursive: true, force: true }); });
+  afterAll(async () => { resetMailer(); useObjects(() => createObjects()); await app.close(); rmSync(dir, { recursive: true, force: true }); });
 
   let person: Awaited<ReturnType<typeof createAccountKeys>>['unlocked'];
   let inbox: NonNullable<Awaited<ReturnType<typeof allow>>['inbox']>;
@@ -158,24 +173,21 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
   });
 
   let at: BackboneAt;
+  let owner: Awaited<ReturnType<typeof beginStaff>>;
   let clinicId = '', ownerId = '';
   let clinic: ReturnType<typeof newClinic>;
+  /** The printed recovery key as it is now. */
+  let paper: Uint8Array;
 
   it('opens a clinic\'s area for a person of the clinic, and keeps a record the package seals, read back in parts and opened', async () => {
     // The person's page, never the app's server: the app's server will not even start it.
     await expect(spine.start({ scope: ['openid', 'clinic'] })).rejects.toThrow(/page/);
-    const page = { url: issuer, clientId: appId, redirectUri: BACK, fetch: bridge };
-    const started = await startClinicSignIn(page);
-    const staffKeys = (await createAccountKeys('another long enough master password', FAST)).unlocked;
-    const allowed = await allow(staff, staffKeys, started, false);
-    const key = await pageKey();
-    const tokens = await finishClinicSignIn(page, codeFromFragment(page, allowed.hash, started.state), started.verifier, key);
+    const ana = owner = await beginStaff('ana-sc@cabinet.example', 'Ana Exemplu');
     // The app's server is handed the ID token alone, and checks it: it names the person's clinics of this app (none yet).
-    const staffClaims = await spine.checkIdToken(tokens.idToken, started.nonce);
+    const staffClaims = await spine.checkIdToken(ana.me.idToken, 'nonce-of-the-app');
     expect(clinicsOf(staffClaims)).toEqual([]);
-    const { session } = await openBackbone(page, tokens.accessToken, key);
-    at = { server: issuer, session, key, fetch: bridge };
-    clinic = newClinic(s, 'Cabinet Exemplu');
+    at = ana.at;
+    clinic = newClinic(s, 'Cabinet Exemplu', ana.mine);
     const made = await backboneCall<{ clinic: { id: string }; member: { id: string } }>(at, 'POST', '/clinics', clinic.body);
     expect(made.status, JSON.stringify(made.body)).toBe(200);
     const id = clinicId = made.body.clinic.id;
@@ -258,23 +270,64 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     expect((await makeCopy(at, clinicId, file, sealCopy(s, patient.publicKey, { clinic: clinicId, file }, { chart: 'late' }))).body.code).toBe('deleted');
   });
 
+  it('gives a patient with no Spine account their copy and the visit\'s X-ray, with a password alone, from any browser, and nothing the clinic held back', async () => {
+    // The app signs its patient in as it does; its server opens the session, and the page makes the key. Spine is told no name, and never the public key.
+    const visit = await spine.patientSession();
+    expect(visit.version).toBe(0);
+    const pageOf = (x: { patient: string; session: string }) => ({ url: issuer, clientId: appId, patient: x.patient, session: x.session, fetch: bridge });
+    const maria = await beginPatient(s, pageOf(visit), { kind: 'password', password: PASSWORD }, 'maria');
+    // The care team files an X-ray and a note in pieces, each under a key of its own.
+    const me = { id: ownerId, public_key: clinic.me.publicKey }, checked = { [ownerId]: clinic.me.publicKey };
+    const care = newCareFile(s, [ownerId], [me], checked, { publicKey: clinic.recovery.publicKey, kept: clinic.recovery.publicKey });
+    const file = (await backboneCall<{ file: { file_id: string } }>(at, 'POST', `/clinics/${clinicId}/files`, care.body)).body.file.file_id;
+    const send = async (content: Uint8Array<ArrayBuffer>, name: string, type: string) => {
+      const size = sealedSize(content.length);
+      const up = (await backboneCall<{ upload: { id: string; record_id: string } & Parameters<typeof sendPieces>[0] }>(at, 'POST', `/clinics/${clinicId}/files/${file}/uploads`, { size, key_version: 1 })).body.upload;
+      await sendPieces(up, sealedSource(s, itemKey(s, care.f, up.record_id), s.randombytes_buf(16), new Blob([content]), { clinic: clinicId, file, record: up.record_id, name, type }), { fetch: bridge });
+      const done = await backboneCall<{ record: { id: string } }>(at, 'POST', `/clinics/${clinicId}/uploads/${up.id}/finish`);
+      expect(done.status, JSON.stringify(done.body)).toBe(200);
+      return { record: up.record_id, version: 1, name, type };
+    };
+    const xray = new Uint8Array(randomBytes(5_000_000)), attached = [await send(xray, 'panoramic.dcm', 'application/dicom'), { ...await send(new Uint8Array(randomBytes(40)), 'note.pdf', 'application/pdf'), held: true }];
+    const items = visitItems(s, attached, v => (v === 1 ? care.f : undefined));
+    const made = await makeCopy(at, clinicId, file, sealCopy(s, maria.keys.publicKey, { clinic: clinicId, file }, { chart: 'Control', items }));
+    const copy = made.body.copy.id, place = { clinic: clinicId, file, copy };
+    expect((await setCopyItems(at, clinicId, file, copy, items.map(i => i.record), 0)).body).toEqual({ records: [attached[0]!.record], items_version: 1 });
+    expect((await listCopies(at, clinicId, file)).body.copies).toEqual([expect.objectContaining({ id: copy, records: [attached[0]!.record], items_version: 1 })]);
+    // Another day, another browser: a new session from the app's server, the password, and the same key.
+    const again = pageOf(await spine.patientSession(visit.patient));
+    expect(await patientWays(again)).toMatchObject({ version: 1, ways: [{ kind: 'password' }] });
+    await expect(openWithPassword(s, again, 'not the password')).rejects.toMatchObject({ code: 'password' });
+    const back = await openWithPassword(s, again, PASSWORD);
+    expect(back.keys).toEqual(maria.keys);
+    const reader = { server: issuer, fetch: bridge }, body = openCopy<{ chart: string; items: SharedItem[] }>(s, back.keys, place, (await readCopy(reader, copy)).bytes)!;
+    expect([body.chart, body.items.map(i => i.name)]).toEqual(['Control', ['panoramic.dcm']]);
+    const shown = (await openCopyItem(s, reader, place, body.items[0]!))!;
+    expect(Buffer.from(await shown.read(0, shown.header.size)).equals(Buffer.from(xray))).toBe(true);
+    // What was held back is neither named nor given; the clinic's own people open both.
+    expect(await openCopyItem(s, reader, place, { record: attached[1]!.record, key: toB64(s, itemKey(s, care.f, attached[1]!.record)) })).toBeNull();
+    for (const a of attached) expect((await openLargeRecord(s, at, clinicId, file, a.record, () => care.f))?.header.name).toBe(a.name);
+    // A new password in place of the old opens the same key; every way lost, a new key opens nothing sealed before.
+    await addPatientWay(s, again, back, { kind: 'password', password: 'another long password' }, 'maria');
+    await expect(openWithPassword(s, again, PASSWORD)).rejects.toMatchObject({ code: 'password' });
+    expect((await openWithPassword(s, again, 'another long password')).keys).toEqual(maria.keys);
+    await expect(removePatientWay(again, (await patientWays(again)).ways[0]!.id)).rejects.toMatchObject({ code: 'last' });
+    const fresh = await beginPatient(s, again, { kind: 'password', password: PASSWORD }, 'maria', 1);
+    expect([fresh.version, openCopy(s, fresh.keys, place, (await readCopy(reader, copy)).bytes)]).toEqual([2, null]);
+    expect([await spine.forgetPatient(visit.patient), await spine.forgetPatient(visit.patient)]).toEqual([true, false]);
+  });
+
   it('invites a colleague with the check code, gives them every version, and opens only versions the clinic\'s people made', async () => {
     interface View { clinic: { key_version: number }; me: { start_mark: string }; keys: SealedVersion[]; recovery: SealedVersion[]; recovery_mark: string; missing: string[]; members: Array<{ id: string; public_key: string }> }
     const read = async (as: BackboneAt) => (await backboneCall<View>(as, 'GET', `/clinics/${clinicId}`)).body;
-    const colleagueAccount = await createTestUser('coleg-sc@example.com');
-    const colleague = await loginAs(app, colleagueAccount.email);
-    const page = { url: issuer, clientId: appId, redirectUri: BACK, fetch: bridge };
-    const started = await startClinicSignIn(page);
-    const allowed = await allow(colleague, (await createAccountKeys('one more long enough master password', FAST)).unlocked, started, false);
-    const key = await pageKey();
-    const tokens = await finishClinicSignIn(page, codeFromFragment(page, allowed.hash, started.state), started.verifier, key);
-    const theirs: BackboneAt = { server: issuer, session: (await openBackbone(page, tokens.accessToken, key)).session, key, fetch: bridge };
+    const colleague = await beginStaff('coleg-sc@cabinet.example', 'Coleg Exemplu');
+    const theirs = colleague.at;
 
     // The invitation as it is handed over: Spine's code and the check code, which stays on the colleague's device.
     const { code } = (await backboneCall<{ code: string }>(at, 'POST', `/clinics/${clinicId}/invites`, { role: 'doctor' })).body;
     const handed = readInvitation(invitationText(code, clinic.check))!;
-    const me = keyPair(s);
-    const joined = await backboneCall<{ me: { id: string } }>(theirs, 'POST', '/invites/accept', { code: handed.code, public_key: me.publicKey, start_mark: startMark(s, me, handed.check) });
+    const me = colleague.mine.keys;
+    const joined = await backboneCall<{ me: { id: string } }>(theirs, 'POST', '/invites/accept', { code: handed.code, public_key: me.publicKey, key_slot: colleague.mine.slot, start_mark: startMark(s, me, handed.check) });
     expect(joined.status, JSON.stringify(joined.body)).toBe(200);
     const id = joined.body.me.id;
     const checked = { [ownerId]: clinic.me.publicKey, [id]: me.publicKey };
@@ -369,10 +422,86 @@ describe('the client package for clinic apps, against Spine', { timeout: 120_000
     expect(filed.status, JSON.stringify(filed.body)).toBe(200);
     const file = filed.body.file.file_id;
     expect((await backboneCall(at, 'PUT', `/clinics/${clinicId}/files/${file}/recovery`, fileRecoveryBody(s, [{ version: 1, f: care.f }], { publicKey: fresh.recovery.publicKey, kept: fresh.recovery.publicKey, set: 2 }))).status).toBe(200);
-    // The owner's new key pair: the clinic's key and the care file's sealed to it.
-    const me = keyPair(s);
-    const rekeyed = await backboneCall<{ key_kept: boolean }>(at, 'PUT', `/clinics/${clinicId}/me/key`, rekeyBody(s, me, clinic.check, await versions(), [{ fileId: file, keys: [{ version: 1, f: care.f }] }], null));
+    // The owner's new key pair, from the same secret under a new label: the clinic's key and the care file's sealed to it.
+    const slot = newKeySlot(s), me = memberKey(s, appId, owner.me.secret, slot);
+    const rekeyed = await backboneCall(at, 'PUT', `/clinics/${clinicId}/me/key`, rekeyBody(s, me, clinic.check, await versions(), [{ fileId: file, keys: [{ version: 1, f: care.f }] }], slot));
     expect(rekeyed.status, JSON.stringify(rekeyed.body)).toBe(200);
-    expect(rekeyed.body.key_kept).toBe(false);
+    paper = fresh.r;
+  });
+
+  it('opens the clinic on another browser from the password alone with the mailed code, the key made again from the label Spine keeps', async () => {
+    interface View { me: { public_key: string; key_slot: string; start_mark: string }; clinic: { key_version: number }; keys: SealedVersion[] }
+    const page = owner.page, key = await pageKey(), email = 'ana-sc@cabinet.example';
+    const needed = await signInWithPassword(s, page, key, { email, password: PASSWORD }).then(() => null, (e: { code: string; body: { code_id: string } }) => e);
+    expect(needed?.code).toBe('code_needed');
+    const code = /\b(\d{6})\b/.exec(mails.at(-1)!.subject)![1]!;
+    const me = await signInWithPassword(s, page, key, { email, password: PASSWORD, codeId: needed!.body.code_id, code });
+    await expect(signInWithPassword(s, page, key, { email, password: 'alta parolă', browser: me.browser! })).rejects.toMatchObject({ code: 'password' });
+    expect((await signInWithPassword(s, page, key, { email, password: PASSWORD, browser: me.browser! })).person.email).toBe(email);
+    expect((await myWays(page, key, me)).ways.map(w => w.kind)).toEqual(['password']);
+    const view = (await backboneCall<View>({ server: issuer, session: me.session, key, fetch: bridge }, 'GET', `/clinics/${clinicId}`)).body;
+    const mine = memberKey(s, appId, me.secret, view.me.key_slot);
+    expect(mine.publicKey).toBe(view.me.public_key);
+    expect(openClinicKeys(s, clinicId, mine, view.keys, view.clinic.key_version, view.me.start_mark).latest).not.toBeNull();
+  });
+
+  it('adds a passkey to the same secret and signs in with it alone, takes a way in away, and signs out', async () => {
+    // A phone at the app's own address, whose passkey answers the PRF question as it is used; the browser's calls are stood in for.
+    const phone = new SoftAuthenticator({ rpId: new URL(BACK).hostname, origin: new URL(BACK).origin }), inside = randomBytes(32);
+    type Options = { challenge: string; extensions: { prf: { eval: { first: string } } } };
+    const gives = (json: object, o: Options) => ({ toJSON: () => ({ ...json, clientExtensionResults: { prf: { results: { first: createHmac('sha256', inside).update(o.extensions.prf.eval.first).digest('base64url') } } } }) });
+    vi.stubGlobal('PublicKeyCredential', { parseCreationOptionsFromJSON: (o: unknown) => o, parseRequestOptionsFromJSON: (o: unknown) => o });
+    vi.stubGlobal('navigator', { credentials: { create: async ({ publicKey: o }: { publicKey: Options }) => gives(phone.register(o.challenge), o), get: async ({ publicKey: o }: { publicKey: Options }) => gives(phone.assert(o.challenge), o) } });
+    vi.stubGlobal('location', { hostname: new URL(BACK).hostname });
+    vi.stubGlobal('document', { title: 'Clinica Exemplu' });
+    try {
+      const { page, key, me } = owner;
+      const added = await addMyWay(s, page, key, me, { kind: 'passkey', label: 'Telefon' });
+      expect(added).toMatchObject({ kind: 'passkey', name: 'Telefon' });
+      const other = await pageKey(), back = await signInWithPasskey(s, page, other, { nonce: 'another-nonce' });
+      expect(Buffer.from(back.secret).equals(Buffer.from(me.secret))).toBe(true);
+      expect(clinicsOf(await spine.checkIdToken(back.idToken, 'another-nonce'))).toEqual([{ id: clinicId, member: ownerId, role: 'owner' }]);
+      expect(Buffer.from(await heldSecret(await holdSecret(back.secret))).equals(Buffer.from(me.secret))).toBe(true);
+      await signMeOut(page, other, back);
+      await expect(myWays(page, other, back)).rejects.toMatchObject({ code: 'session' });
+      await removeMyWay(page, key, me, added.id);
+      await expect(signInWithPasskey(s, page, other)).rejects.toMatchObject({ code: 'passkey' });
+      await expect(removeMyWay(page, key, me, (await myWays(page, key, me)).ways[0]!.id)).rejects.toMatchObject({ code: 'last' });
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('makes the guide’s example values (docs/clinic-backbone.md, steps 1 and 10)', () => {
+    const of = (byte: number, n = 32) => new Uint8Array(n).fill(byte), appId = 'AppExample000000000001';
+    expect(memberKey(s, appId, of(4), 'MemberExample000000001').publicKey).toBe('x8rNWCzNCEs2Sz7yOTAKtB7q4VrOpWOz0arXCILzFR8');
+    // From the guide's words alone.
+    expect(toB64(s, s.crypto_generichash(32, s.from_string(`spine-clinic-secret:v1\n${appId}`), of(5)))).toBe('agMynliBV4dxgV0JjPsPi1ybMsvVeaByY-CmcIuwVdY');
+    const root = s.crypto_pwhash(32, s.from_string('parolă de exemplu'.normalize('NFKC')), of(6, 16), 3, 65536 * 1024, s.crypto_pwhash_ALG_ARGON2ID13);
+    expect([1, 2].map(n => toB64(s, s.crypto_kdf_derive_from_key(32, n, n === 1 ? 'spnclkey' : 'spnclaut', root)))).toEqual(['N7-zNhFYHbuP5Qx8QECEVZkRtYgwBFGkGzOQVJyqkyk', '9dPTOtddzNJRM9ps7-RYBNwjFmIrrD3_2kd3Y6hku1E']);
+    // Step 10: a patient's key and wrapping key, and a record's own key.
+    const patient = 'PatientExample00000000000000000000000000001';
+    expect(patientKeyOf(s, appId, patient, of(4)).publicKey).toBe('m_5yIVyMNFC65Z7c522k5YVXHbpt-7Boyl893f0aml4');
+    expect(toB64(s, s.crypto_generichash(32, s.from_string(`spine-patient-secret:v1\n${appId}\n${patient}`), of(5)))).toBe('_dc0dIBDnGjH1uH-fYd_1VPGXG-eOcJlOCaqDLbwTjI');
+    expect(toB64(s, itemKey(s, of(7), 'RecordExample000000001'))).toBe('jtqT8FD57jN_fqL5NhT0q93lNi9JdGTxXVMH5JGWuls');
+  });
+
+  it('lets an owner who lost every way in back with the printed key, and nobody with their mailbox alone', async () => {
+    const again = await beginStaff('ana-sc@cabinet.example', 'Ana Exemplu', true);
+    expect((await backboneCall(again.at, 'GET', `/clinics/${clinicId}`)).status).toBe(404);
+    await expect(deleteMe(again.page, again.key, again.me, { deleteClinics: true })).rejects.toMatchObject({ code: 'owner_out' });
+    interface Attempt { challenge: string; public_key: string; member: string; key_version: number; recovery: SealedVersion[]; recovery_mark: string }
+    const asked = async () => (await backboneCall<Attempt>(again.at, 'POST', `/clinics/${clinicId}/me/recovery`, {})).body;
+    const back = async (attempt: Attempt, printed: ReturnType<typeof recoveryPair>, versions: Array<{ version: number; k: Uint8Array }>, check: string) => backboneCall(again.at, 'PUT', `/clinics/${clinicId}/me/recovery`, {
+      ...rekeyBody(s, again.mine.keys, check, versions, [], again.mine.slot), challenge: attempt.challenge, proof: await recoveryProof(s, clinicId, attempt, printed, again.mine.keys.publicKey),
+    });
+    const attempt = await asked(), printed = recoveryPair(s, paper);
+    const opened = openClinicKeys(s, clinicId, printed, attempt.recovery, attempt.key_version, attempt.recovery_mark);
+    expect(opened.latest).not.toBeNull();
+    const versions = [...opened.keys].map(([version, k]) => ({ version, k })), check = startCheck(s, clinicId, opened.keys.get(1)!);
+    // Another paper, then the right one.
+    expect((await back(attempt, recoveryPair(s, s.randombytes_buf(32)), versions, check)).body.code).toBe('recovery');
+    const done = await back(await asked(), printed, versions, check);
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    const view = (await backboneCall<{ me: { start_mark: string }; clinic: { key_version: number }; keys: SealedVersion[] }>(again.at, 'GET', `/clinics/${clinicId}`)).body;
+    expect(openClinicKeys(s, clinicId, again.mine.keys, view.keys, view.clinic.key_version, view.me.start_mark).latest).toEqual(opened.latest);
   });
 });

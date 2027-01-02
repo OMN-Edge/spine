@@ -1,5 +1,6 @@
 import { sealedBody } from './helpers/sealed.js';
-import { auth, codeOf, openSession, redeemClinic } from './helpers/dpop.js';
+import { auth } from './helpers/dpop.js';
+import { signInStaff } from './helpers/staff.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
@@ -27,14 +28,6 @@ describe('a patient’s copy of a care file', () => {
   const cookies: Record<string, string> = {};
   const sessions: Record<string, string> = {};
   const WHO = ['dev', 'desk', 'owner', 'doc', 'nurse', 'front'];
-  let from = 0;
-
-  const consent = async (who: string, client: string) => {
-    const verifier = b64(48);
-    const done = (await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies[who], 'x-forwarded-for': `10.8.0.${++from}` }, payload: { version: 0, client_id: client, redirect_uri: BACK, scope: ['openid', 'clinic'], code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null } })).json();
-    const code = codeOf(done.redirect);
-    return (await redeemClinic(app, { code, client_id: client, redirect_uri: BACK, code_verifier: verifier })).tokens.access_token as string;
-  };
   const bb = async (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, headers: Record<string, string> = {}) =>
     app.inject({ method, url, headers: { ...auth(sessions[who], method, url), ...headers }, ...(payload !== undefined ? { payload: (await sealedBody(method, url, payload)) as Record<string, unknown> } : {}) });
   const sealed = (who: string, method: 'POST' | 'PUT', url: string, body: Buffer, headers: Record<string, string> = {}) =>
@@ -59,7 +52,7 @@ describe('a patient’s copy of a care file', () => {
       if (name === 'Alta') otherAppId = made.app.id; else appId = made.app.id;
     }
     issuer = (await app.inject({ method: 'GET', url: '/.well-known/openid-configuration' })).json().issuer;
-    for (const who of ['owner', 'doc', 'nurse', 'front']) sessions[who] = (await openSession(app, await consent(who, appId))).json().session;
+    for (const who of ['owner', 'doc', 'nurse', 'front']) sessions[who] = (await signInStaff(app, appId, `${who}-cp@example.com`)).session;
     // A clinic whose care files the care team alone opens: Dr. Doc on this patient's care team, a nurse (a doctor's role) who is not, and the front desk.
     const made = (await bb('owner', 'POST', '/api/backbone/clinics', { name: 'Clinica Dintelui', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80), access: 'care_team' })).json();
     clinicId = made.clinic.id;
@@ -88,7 +81,7 @@ describe('a patient’s copy of a care file', () => {
     expect(got.rawPayload.equals(first)).toBe(true);
     expect(got.headers['access-control-expose-headers']).toContain('X-Copy-Version');
     // Spine keeps nothing that names the patient: the copy's row is its id, its file, its current version, who wrote it and when.
-    expect(Object.keys((await getAccountsStore().backbone.copy(copy.id))!).sort()).toEqual(['clinic_id', 'created_at', 'created_by', 'file_id', 'id', 'version_id']);
+    expect(Object.keys((await getAccountsStore().backbone.copy(copy.id))!).sort()).toEqual(['clinic_id', 'created_at', 'created_by', 'file_id', 'id', 'items_version', 'version_id']);
     // The next version, from the one its writer read; one saved from an older one is refused with the current one's id.
     const second = randomBytes(6000);
     const next = await sealed('doc', 'PUT', `${c}/files/${care}/copies/${copy.id}`, second, { 'x-replaces': copy.version_id });
@@ -110,6 +103,41 @@ describe('a patient’s copy of a care file', () => {
     expect((await bb('owner', 'GET', c)).json().clinic.bytes).toBe(100 + 5000 + 6000);
     // The care team lists the file's copies.
     expect((await bb('doc', 'GET', `${c}/files/${care}/copies`)).json().copies).toEqual([expect.objectContaining({ id: copy.id, version_id: next.json().copy.version_id })]);
+  });
+
+  it('reads the care file’s records the clinic shared with it and no others, until they are taken off, with no session', async () => {
+    const copy = (await sealed('doc', 'POST', `${c}/files/${care}/copies`, randomBytes(100))).json().copy;
+    const record = async (bytes: Buffer) => (await sealed('doc', 'POST', `${c}/files/${care}/records`, bytes, { 'x-key-version': '1' })).json().record.id as string;
+    const xray = randomBytes(4000), ids2 = [await record(xray), await record(randomBytes(50))] as const;
+    const items = `${c}/files/${care}/copies/${copy.id}/items`, item = (r: string) => read(`/api/backbone/copies/${copy.id}/items/${r}`);
+    expect((await item(ids2[0])).statusCode).toBe(404);
+    expect((await bb('doc', 'PUT', items, { records: [ids2[0]], replaces: 0 })).json()).toEqual({ records: [ids2[0]], items_version: 1 });
+    const got = await item(ids2[0]);
+    expect([got.statusCode, got.rawPayload.equals(xray)]).toEqual([200, true]);
+    const part = await app.inject({ method: 'GET', url: `/api/backbone/copies/${copy.id}/items/${ids2[0]}`, headers: { range: 'bytes=10-19', 'x-forwarded-for': '10.7.0.1' } });
+    expect([part.statusCode, part.rawPayload.equals(xray.subarray(10, 20))]).toEqual([206, true]);
+    expect((await item(ids2[1])).statusCode).toBe(404);
+    // Only those who write the file say what is shared; and only records of this file in their own right are: not another file's, a copy's version or something made up.
+    expect((await bb('nurse', 'PUT', items, { records: [], replaces: 1 })).json().code).toBe('ask');
+    expect((await bb('front', 'PUT', items, { records: [], replaces: 1 })).statusCode).toBe(403);
+    const elsewhere = (await bb('doc', 'GET', `${c}/files/${shared}/records`)).json().records[0].id as string;
+    for (const r of [elsewhere, copy.version_id, b64(16)]) expect((await bb('doc', 'PUT', items, { records: [ids2[0], r], replaces: 1 })).json().code).toBe('records');
+    expect((await bb('doc', 'PUT', items, { records: 'all', replaces: 1 })).statusCode).toBe(400);
+    expect((await bb('doc', 'GET', `${c}/files/${care}/copies`)).json().copies.find((x: { id: string }) => x.id === copy.id).records).toEqual([ids2[0]]);
+    // A list in place of the one before: one shared, the other taken off. The log says each, and who read it only that it was the patient's side.
+    expect((await bb('doc', 'PUT', items, { records: [ids2[1]], replaces: 1 })).json()).toEqual({ records: [ids2[1]], items_version: 2 });
+    // A page that read the list before shares nothing again that was held back since; one that says nothing of what it read is refused.
+    const late = await bb('doc', 'PUT', items, { records: [...ids2], replaces: 1 });
+    expect([late.statusCode, late.json()]).toEqual([409, { error: expect.any(String), code: 'changed', items_version: 2, records: [ids2[1]] }]);
+    expect((await bb('doc', 'PUT', items, { records: [...ids2] })).statusCode).toBe(400);
+    expect([(await item(ids2[0])).statusCode, (await item(ids2[1])).statusCode]).toEqual([404, 200]);
+    const log = (await bb('owner', 'GET', `${c}/log`)).json().log as Array<{ action: string; member_id: string; target_id: string; record_id: string }>;
+    expect(log.filter(e => e.target_id === copy.id).map(e => `${e.action} ${e.member_id === 'patient' ? 'patient' : 'doc'} ${ids2.indexOf(e.record_id)}`)).toEqual(expect.arrayContaining(['item_shared doc 0', 'copy_read patient 0', 'item_ended doc 0', 'item_shared doc 1']));
+    // Ending the copy ends what it read; the record stays the clinic's.
+    expect((await bb('doc', 'DELETE', `${c}/files/${care}/copies/${copy.id}`)).statusCode).toBe(200);
+    expect((await item(ids2[1])).statusCode).toBe(404);
+    expect(await getAccountsStore().backbone.copyItems(copy.id)).toEqual([]);
+    expect((await bb('doc', 'GET', `${c}/records/${ids2[1]}`)).statusCode).toBe(200);
   });
 
   it('is never written by the front desk or anyone off the care team, nor of a shared file, and is no bigger than a file’s state', async () => {

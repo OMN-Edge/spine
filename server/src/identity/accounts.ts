@@ -4,7 +4,6 @@ import { removeAllObjects } from '../vault-files.js';
 import { objects } from '../objects/index.js';
 import { removeShare } from '../shared-files.js';
 import { removeCertificateOf } from '../practices/certificates.js';
-import { handOverClinicsOf } from '../backbone/erase.js';
 import { discardStudiesOfUser } from '../inbox-studies.js';
 import { noteAccountGone, noteInboxesWiped } from '../apps/events.js';
 import fs from 'fs';
@@ -219,8 +218,6 @@ export async function deleteAccount(userId: string): Promise<DeletedAccount> {
     await removeFiles(userId);
     // A doctor's certificate goes with the account, unless the practice was declined as a fraud (docs/doctors.md, "What is kept"); starting over keeps it.
     await removeCertificateOf(userId);
-    // A clinic the account owns on the backbone passes to its next member, or goes when nobody else is in it.
-    await handOverClinicsOf(userId);
     // What clinics were sending the account, and what waits for it: the bytes go with the rows. The apps it registered stay, with what waits in their
     // inboxes for other people, until the support job gives them to another account (docs/integrations.md, "When its developer's account is deleted");
     // one that never served anyone goes with the account (`UNSERVED_APPS`), and has no inbox to wait in.

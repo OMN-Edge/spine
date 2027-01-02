@@ -1,20 +1,22 @@
+import { resetMailer, type MailMessage } from '../mail/index.js';
 import { sealedBody } from './helpers/sealed.js';
-import { auth, codeOf, openSession, redeemClinic } from './helpers/dpop.js';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { auth } from './helpers/dpop.js';
+import { signInStaff } from './helpers/staff.js';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob } from './helpers/seed.js';
 
 /**
- * A clinic member's key kept in their Spine account, the clinic handed to an admin, and the printed recovery key replaced (docs/clinic-backbone.md, steps 7, 8
- * and 11; SECURITY.md M-62), played from a clinic app's side through the composed app. The keys are random bytes: the server never opens them. Names are invented.
+ * A clinic member's new key pair, the clinic handed to an admin, and the printed recovery key replaced (docs/clinic-backbone.md, steps 7
+ * and 8; SECURITY.md M-62), played from a clinic app's side through the composed app. The keys are random bytes: the server never opens them. Names are invented.
  */
 const BACK = 'https://clinic-app.example/after-spine';
 const b64 = (n: number) => randomBytes(n).toString('base64url');
 const slot = () => b64(16);
 
-describe('a clinic’s keys: kept in an account, handed over, recovered with a new paper', () => {
+describe('a clinic’s keys: made again, handed over, recovered with a new paper', () => {
   let app: Awaited<ReturnType<typeof buildTestApp>>;
   let appId = '';
   const cookies: Record<string, string> = {};
@@ -29,61 +31,39 @@ describe('a clinic’s keys: kept in an account, handed over, recovered with a n
     await app.inject({ method: 'POST', url: `/api/admin/clinic-apps/${made.app.id}/decision`, headers: { cookie: cookies.desk }, payload: { decision: 'open' } });
     appId = made.app.id;
   });
-  afterAll(async () => { await app.close(); });
+  beforeAll(() => resetMailer({ get enabled() { return true; }, async send(m) { sent.push(m); } }));
+  afterAll(async () => { resetMailer(); await app.close(); });
 
-  const consent = (who: string, extra: Record<string, unknown> = {}) => {
-    const verifier = b64(48);
-    return { verifier, res: app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies[who] }, payload: { version: 0, client_id: appId, redirect_uri: BACK, scope: ['openid', 'clinic'], code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null, ...extra } }) };
-  };
-  const signIn = async (who: string, extra: Record<string, unknown> = {}) => {
-    const { verifier, res } = consent(who, extra);
-    const tokens = (await redeemClinic(app, { code: codeOf((await res).json().redirect), client_id: appId, redirect_uri: BACK, code_verifier: verifier })).tokens;
-    sessions[who] = (await openSession(app, tokens.access_token)).json().session;
-    return tokens as { spine_member_sealed?: string | null; spine_page_sealed?: string | null };
-  };
+  const signIn = async (who: string) => { sessions[who] = (await signInStaff(app, appId, `${who}-keys@example.com`)).session; };
   const bb = async (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown) =>
     app.inject({ method, url, headers: { ...auth(sessions[who], method, url), origin: 'https://clinic-app.example' }, ...(payload !== undefined ? { payload: (await sealedBody(method, url, payload)) as Record<string, unknown> } : {}) });
-  const secondStep = (who: string, on: boolean) => getAccountsStore().users.setEmailSecondFactor(ids[who], on);
   const logOf = async (clinic: string) => (await bb('irina', 'GET', `/api/backbone/clinics/${clinic}/log`)).json().log as Array<{ action: string; member_id: string; target_id: string | null }>;
 
   let clinic = '';
+  const sent: MailMessage[] = [];
   const members: Record<string, string> = {};
 
-  it('keeps a member’s key in their account only with a second step, and says so to the app', async () => {
+  it('keeps the label a member’s key is made from, and gives it back to them alone', async () => {
     await signIn('irina');
     const body = { name: 'Cabinet Irina', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) };
     const irinaSlot = slot();
-    // Without a second step at sign-in, a key kept in the account is refused; the device's own key is not.
-    expect((await bb('irina', 'POST', '/api/backbone/clinics', { ...body, key_slot: irinaSlot })).json()).toMatchObject({ code: 'second_step' });
-    expect((await bb('irina', 'POST', '/api/backbone/clinics', { ...body, key_slot: 'short' })).statusCode).toBe(400);
-    await secondStep('irina', true);
+    // A key made on one device, from nothing a person's other devices have, is refused.
+    for (const key_slot of [null, 'short', 7]) expect((await bb('irina', 'POST', '/api/backbone/clinics', { ...body, key_slot })).statusCode).toBe(400);
     const made = (await bb('irina', 'POST', '/api/backbone/clinics', { ...body, key_slot: irinaSlot })).json();
-    expect(made.member).toMatchObject({ role: 'owner', key_kept: true });
+    expect(made.member).toMatchObject({ role: 'owner' });
     clinic = made.clinic.id;
     members.irina = made.member.id;
+    // On another device, with no more than the sign-in: every clinic's label is there.
+    await signIn('irina');
+    expect((await bb('irina', 'GET', '/api/backbone/clinics')).json().clinics[0].me).toMatchObject({ id: members.irina, key_slot: irinaSlot });
     const read = (await bb('irina', 'GET', `/api/backbone/clinics/${clinic}`)).json();
-    expect(read.me.key_kept).toBe(true);
+    expect(read.me.key_slot).toBe(irinaSlot);
+    expect(read.members[0]).not.toHaveProperty('key_slot');
     expect(read.clinic).toMatchObject({ recovery_key: body.recovery_key, recovery_set: 1 });
     expect(read.recovery_made_by_another).toBe(false);
-    expect((await logOf(clinic)).map(e => e.action)).toEqual(expect.arrayContaining(['created', 'key_kept']));
-
-    // The window asks whether the account may keep keys; the device asks for the labels as it makes the keys, which each clinic's log notes.
-    const member = (who: string, open = false) => app.inject({ method: open ? 'POST' : 'GET', url: `/api/oauth/apps/${appId}/member-keys${open ? '/open' : ''}`, headers: who ? { cookie: cookies[who] } : {} });
-    expect((await member('irina')).json()).toEqual({ second_step: true });
-    expect((await member('matei')).json()).toEqual({ second_step: false });
-    expect((await member('')).statusCode).toBe(401);
-    expect((await member('irina', true)).json()).toEqual({ slots: [irinaSlot] });
-    expect((await member('matei', true)).json()).toMatchObject({ code: 'second_step' });
-    expect((await logOf(clinic)).filter(e => e.action === 'key_opened')).toHaveLength(1);
   });
 
-  it('never carries the member’s keys through Spine’s server: a clinic sign-in’s token has none', async () => {
-    const tokens = await signIn('irina', { member_sealed: b64(300) });
-    expect(tokens).not.toHaveProperty('spine_member_sealed');
-    expect(tokens.spine_page_sealed ?? null).toBeNull();
-  });
-
-  it('lets a member move their key into their account or back onto a device, sealing again exactly what they hold', async () => {
+  it('lets a member make a new key soon after signing in, sealing again exactly what they hold', async () => {
     await signIn('matei');
     await signIn('nora');
     for (const [who, role] of [['matei', 'admin'], ['nora', 'doctor']] as const) {
@@ -94,30 +74,31 @@ describe('a clinic’s keys: kept in an account, handed over, recovered with a n
     // A care file Nora is on.
     const file = (await bb('irina', 'POST', `/api/backbone/clinics/${clinic}/files`, { care_team: [members.nora], keys: [members.irina, members.matei, members.nora].map(m => ({ member_id: m, wrapped: b64(80) })), recovery_wrapped: b64(80) })).json().file.file_id;
     const rekey = (who: string, body: Record<string, unknown>) => bb(who, 'PUT', `/api/backbone/clinics/${clinic}/me/key`, { public_key: b64(32), ...body });
-    // A member's new key pair needs a second step at sign-in, kept in the account or not.
-    expect((await rekey('nora', { wrapped: [{ version: 1, wrapped: b64(80) }] })).json()).toMatchObject({ code: 'second_step' });
-    expect((await rekey('nora', { wrapped: [{ version: 1, wrapped: b64(80) }], key_slot: slot() })).json()).toMatchObject({ code: 'second_step' });
-    await secondStep('nora', true);
+    // Not from a page signed in a while ago: whoever holds the session could put a key of their own in her place.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 11 * 60_000 });
+    try { expect((await rekey('nora', { wrapped: [{ version: 1, wrapped: b64(80) }] })).json()).toMatchObject({ code: 'recent' }); } finally { vi.useRealTimers(); }
     // Versions she holds, each once; a file she holds none of, or not every version she holds of one, is refused; and so is leaving out a file nobody else would open.
     expect((await rekey('nora', { wrapped: [{ version: 1, wrapped: b64(80) }, { version: 1, wrapped: b64(80) }] })).statusCode).toBe(400);
     expect((await rekey('nora', { wrapped: [{ version: 1, wrapped: b64(80) }], files: [{ file_id: 'not-hers', keys: [{ version: 1, wrapped: b64(80) }] }] })).json()).toMatchObject({ code: 'files' });
-    expect((await rekey('nora', { wrapped: [{ version: 1, wrapped: b64(80) }], files: [{ file_id: file, keys: [{ version: 1, wrapped: b64(80) }] }], key_slot: slot() })).json()).toEqual({ ok: true, key_kept: true });
+    expect((await rekey('nora', { wrapped: [{ version: 1, wrapped: b64(80) }], files: [{ file_id: file, keys: [{ version: 1, wrapped: b64(80) }] }], key_slot: slot() })).json()).toEqual({ ok: true });
     // Her care file's key was sealed to the new key pair: she holds it still, and nobody waits to give it to her.
     const opened = (await bb('nora', 'GET', `/api/backbone/clinics/${clinic}/files/${file}`)).json();
     expect(opened.keys).toHaveLength(1);
     expect(opened.missing).toEqual([]);
-    // Back onto a device (from a new sign-in: five new key pairs an hour for a session), without sending the file again: it waits to be sealed to her by someone who opens it.
+    // Again (from a new sign-in: five new key pairs an hour for a session), without sending the file: it waits to be sealed to her by someone who opens it.
     await signIn('nora');
-    expect((await rekey('nora', { wrapped: [{ version: 1, wrapped: b64(80) }] })).json()).toEqual({ ok: true, key_kept: false });
+    expect((await rekey('nora', { wrapped: [{ version: 1, wrapped: b64(80) }] })).json()).toEqual({ ok: true });
     expect((await bb('irina', 'GET', `/api/backbone/clinics/${clinic}/files/${file}`)).json().missing).toEqual([members.nora]);
-    expect((await logOf(clinic)).filter(e => e.member_id === members.nora).map(e => e.action)).toEqual(expect.arrayContaining(['key_kept', 'key_released']));
+    expect((await logOf(clinic)).filter(e => e.member_id === members.nora).map(e => e.action)).toContain('rekeyed');
   });
 
   it('tells the member, the owner and the app when a member’s key changes', async () => {
     const feed = await getAccountsStore().apps.feed(appId, ['member_key'], null, '2000-01-01T00:00:00.000Z', '2999-01-01T00:00:00.000Z', 50);
     expect(feed.map(e => e.kind)).toContain('member_key');
-    // The owner and Nora both see it beside the app, naming the clinic.
-    for (const who of ['irina', 'nora']) expect(JSON.stringify((await app.inject({ method: 'GET', url: '/api/app-grants', headers: { cookie: cookies[who] } })).json())).toContain('member_rekeyed');
+    // Irina owns the clinic, and Nora whose key it is: both are told by mail.
+    expect(sent.filter(m => m.to === 'irina-keys@example.com').length).toBeGreaterThan(0);
+    expect(sent.filter(m => m.to === 'nora-keys@example.com').length).toBeGreaterThan(0);
+    expect(sent.every(m => m.text.includes('Cabinet Irina'))).toBe(true);
   });
 
   it('hands the clinic to an admin who holds its latest key, and tells the new owner the printed key is the old owner’s', async () => {

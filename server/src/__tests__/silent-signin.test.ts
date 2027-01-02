@@ -1,4 +1,4 @@
-import { codeOf as codeIn, openSession, pageKey, redeemClinic } from './helpers/dpop.js';
+import { codeOf as codeIn } from './helpers/dpop.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
@@ -108,7 +108,7 @@ describe('Signing in again without the window', () => {
 
   it('sends a request for more than was allowed, or for what the device must seal, back to the window: consent_required', async () => {
     // Her grant holds openid, email and visits: a name was never allowed, and visits need an inbox the device makes: the first time shows the window.
-    for (const scope of ['openid email profile', 'openid health', 'openid email visits', 'openid links', 'openid practice', 'openid clinic']) {
+    for (const scope of ['openid email profile', 'openid health', 'openid email visits', 'openid links', 'openid practice']) {
       expect(w.answer(await w.silent(w.sofia, { scope })).searchParams.get('error'), scope).toBe('consent_required');
     }
     expect(w.answer(await w.silent(w.sofia, { scope: 'openid email profile' })).searchParams.get('code')).toBeNull();
@@ -304,10 +304,7 @@ describe('Signing in again without the window, a grant that holds every scope', 
   beforeAll(async () => {
     w = await world('sa');
     // Made directly: visits and links need an inbox the device makes, which is not what is looked at here.
-    // Both parts of what a person can allow: everything of a patient's, and a clinic sign-in's.
-    for (const scopes of [SCOPES.filter(x => x !== 'clinic'), ['openid', 'email', 'clinic']]) {
-      await getAccountsStore().apps.allow(w.sofiaId, { id: randomUUID(), app_id: w.appId, scopes, profile_id: null, inbox_id: null }, new Date().toISOString());
-    }
+    await getAccountsStore().apps.allow(w.sofiaId, { id: randomUUID(), app_id: w.appId, scopes: [...SCOPES], profile_id: null, inbox_id: null }, new Date().toISOString());
   });
   afterAll(async () => { await w.app.close(); });
 
@@ -325,23 +322,6 @@ describe('what a silent sign-in cannot reach (pass 25)', () => {
   beforeAll(async () => { w = await world('sx'); });
   afterAll(async () => { await w.app.close(); });
   const codeOf = (res: { json: () => { redirect: string } }) => codeIn(res.json().redirect);
-
-  it('opens no clinic session from a token made for openid alone, though the person allowed the clinic scope (S-151)', async () => {
-    const allowed = await w.consent(['openid', 'clinic']);
-    expect(allowed.statusCode).toBe(200);
-    // A token from the window, with the clinic scope, redeemed by the person's page, opens one.
-    const page = await redeemClinic(w.app, { code: codeOf(allowed), client_id: w.appId, redirect_uri: BACK, code_verifier: verifier });
-    expect((await openSession(w.app, page.tokens.access_token, page.key)).statusCode).toBe(200);
-    // Allowed as someone of the clinic alone, they allowed nothing as a patient: the silent route sends them to the window.
-    expect(w.answer(await w.silent(w.sofia, { scope: 'openid' })).searchParams.get('error')).toBe('consent_required');
-    expect((await w.consent(['openid'])).statusCode).toBe(200);
-    // One from the silent route, which gives openid and no more, does not, whatever key the page proves.
-    const quiet = await w.silent(w.sofia, { scope: 'openid' });
-    const tokens = (await w.exchange(codeOf(quiet))).json();
-    expect(tokens.scope).toBe('openid');
-    const refused = await openSession(w.app, tokens.access_token, pageKey());
-    expect([refused.statusCode, refused.json().code]).toEqual([401, 'proof']);
-  });
 
   it('asks the person again in the window once the app changed after they allowed it (S-152)', async () => {
     expect((await w.consent()).statusCode).toBe(200);

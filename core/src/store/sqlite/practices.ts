@@ -1,7 +1,9 @@
 import type { Database, Statement } from './driver.js';
 import type { Query } from '../postgres/query.js';
-import type { AppRepository, BackboneRepository, ClinicBillingRepository, InboxRepository, PracticeRepository } from '../types.js';
+import type { AppRepository, BackboneRepository, ClinicBillingRepository, ClinicPatientsRepository, ClinicPeopleRepository, InboxRepository, PracticeRepository } from '../types.js';
 import { clinicBillingRepository as clinicBillingOver } from '../clinic-billing.js';
+import { clinicPatientsRepository as clinicPatientsOver } from '../clinic-patients.js';
+import { clinicPeopleRepository as clinicPeopleOver } from '../clinic-people.js';
 import { backboneRepository as backboneOver } from '../backbone.js';
 import { appRepository as appsOver, inboxRepository as inboxesOver, practiceRepository as over } from '../practices.js';
 
@@ -44,4 +46,11 @@ export function backboneRepository(db: Database): BackboneRepository {
 
 export function clinicBillingRepository(db: Database): ClinicBillingRepository {
   return clinicBillingOver(asQuery(db));
+}
+
+export function clinicPatientsRepository(db: Database): ClinicPatientsRepository {
+  return clinicPatientsOver(asQuery(db));
+}
+export function clinicPeopleRepository(db: Database): ClinicPeopleRepository {
+  return clinicPeopleOver(asQuery(db));
 }
