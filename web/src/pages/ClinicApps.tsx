@@ -6,6 +6,7 @@ import { useFormat } from '../format';
 import { action } from '../components/buttons';
 import { Loading } from '../components/ui';
 import AppUsage from '../components/AppUsage';
+import ClinicBilling from '../components/ClinicBilling';
 import { keyFileText, newAppKeys, openKeyFile, sealKeyFile, type AppKeyFile } from '../crypto/apps';
 import { vaultState } from '../crypto/vault-state';
 import { saveBlob } from '../save-blob';
@@ -131,6 +132,7 @@ function AppCard({ app, secondStep, onChanged, onSecret }: { app: ClinicApp; sec
       </p>
       {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
       {app.state !== 'review' && <AppUsage load={() => api.apps.usage(app.id)} />}
+      {app.state !== 'declined' && <ClinicBilling appId={app.id} />}
       {open === 'change' && <AppForm app={app} secondStep={secondStep} onDone={() => { setOpen(null); onChanged(); }} />}
       {open === 'keys' && <ReplaceKeys app={app} secondStep={secondStep} onDone={() => { setOpen(null); onChanged(); }} />}
     </li>

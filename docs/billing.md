@@ -66,6 +66,8 @@ The billing service tells Spine what happened by a signed request (`POST /api/bi
 | `withdrawal.requested` | From a plan: notes the request, which holds up another plan and an invitation's reward until it is paid back; the plan's end comes by `subscription.changed`. From a top-up: says how many of its pages were used, where the service was not told, and takes back the rest, once |
 | `withdrawal.decided` | Closes the request from a plan, and mails what was paid back (or that it was, where the service does not know the sum, or that nothing was left to pay back) |
 
+For an app's clinics ("Clinics", above), whose customer is named `app_…`, `subscription.changed`, `use.needed`, `use.over_ceiling`, `payment.succeeded` and `invoice.made` go to `server/src/billing/clinics.ts` and never touch an account's plan.
+
 Any other event changes nothing. What an event would have said is also read whenever the account's page asks how it stands, so one that never arrived is made up for the next time the person looks. While the billing service does not answer, plans and limits stand on Spine's copy, the account page shows it, and buying and changing answer 502 `billing_unreachable`.
 
 The prices are asked for at most once a minute and the seller every ten. Past that the answer held is given at once and a new one asked for behind it (prices for an hour more, the seller for a day), by one call for everyone who comes meanwhile, and a call that failed is not made again for fifteen seconds. A page that reads (the prices, the seller, how an account stands) gives up on the service after four seconds. The sign-in page never waits: it names the company once that is known. A purchase and a change of plan ask for the prices again where the answer held is more than a minute old, and go by the one held where the service does not give another; what is charged is the service's own price either way.
@@ -75,6 +77,32 @@ The prices are asked for at most once a minute and the seller every ten. Past th
 ## The top-up
 
 One thing is bought once, not by subscription: a **page top-up** (Essential, Premium and Family), 100 more pages for adding, by a price that does not repeat (the product `page_topup`). It is offered only in the app, on the account page and on the plans page, and bought as a plan is; the payment page offers the card the plan is paid with, and another can be typed. Pages of a top-up left when the plan ends stay the account's: on the free plan they are read once its month's pages are, and while any are left the free plan's limit on pages kept does not stop them being added (`limits.pages` is null and `limits.topup_left` says how many; each page is still counted against the top-up by the relay, and the vault's bytes are still limited), after which the limit holds again (`server/src/plans/addons.ts`). The pages are used once the month's pages and what has carried are used up, and they do not run out with the month; the invitation bonus adds pages the same way. The purchase is applied once for its payment, however many times the billing service tells of it, and counted on the buyer's own account. A refund takes back the share of the pages that was refunded, never more than are left, and a withdrawal those not used. There is no translation pack: a person who wants translation for a trip takes Premium for a month, which costs less.
+
+## Clinics
+
+An app that keeps its clinics' records on Spine ([clinic-backbone.md](clinic-backbone.md)) is paid for by its developer, for all its clinics together, on one invoice a month. Nobody chooses a size: when the month is over each clinic is put in the one that costs the least for what it did. The sizes are `core/src/billing/clinic-plans.ts`; the prices are the billing service's.
+
+| Size, for each clinic and month | Patients treated | Kept | Product at the billing service |
+| --- | --- | --- | --- |
+| Small | up to 100 | 50 GB | `clinic_small` |
+| Medium | up to 400 | 200 GB | `clinic_medium` |
+| Large | up to 1,200, and more | 500 GB | `clinic_large` |
+| 100 GB more, as often as needed | | 100 GB | `clinic_storage` |
+
+- **A patient is counted in a month when something is written to their care file in it** (a record, a state, a version of their copy, a deposit filed into it), once. Above 1,200 a clinic stays in Large.
+- **Downloads are included up to the room paid for:** a month's may come to as much as the size and its extras hold, and one extra covers whichever of the two goes further over. What a clinic's staff read is counted for each clinic and day (`clinic_reads`), as the bytes asked for and nothing else, and kept a hundred days. What a patient reads of their own copy is not counted, since anyone who holds the link could run up the bill.
+- **What is kept is read when the month is told,** within the hour after it ends where nothing fails, and so are the patients: a care file or a clinic deleted before then is not charged for.
+- **Free:** building and testing, signing in with Spine, visits sent to a patient's inbox, a clinic with no patient on file that keeps less than 1 GB, and the first three months of an app, from the day it is opened (for one open before clinic plans were on sale, from the day they are). A month at the billing service that begins in the free ones costs nothing.
+- **Setting it up:** "Set up billing" on the app's card at `/clinic-apps` asks the most a month may cost, then opens the billing service's page for the company's details and the card. Nothing is charged that day. The page suggests twice what the month comes to now.
+- **The month:** the service asks what was used (`use.needed`), Spine answers with how many clinics of each size and how many extras, and it is charged. The answer is the same however often it is asked. An hourly pass (`reviewClinicApps`) asks by itself for a month whose event never came.
+- **Above the maximum nothing is charged** until the developer agrees to the sum or sets a higher maximum on the service's page. They are mailed when the month so far reaches 80% of it, and when it is over.
+- **Not paying:** thirty days after something is owed (the free months ended with nothing set up, a payment refused, a month not agreed to), the app's clinics stop adding. Every write that adds answers 402 `unpaid`; listing, reading, exporting and deleting go on, an upload begun before finishes, and a file a patient already sent is still read and accepted. Nothing is deleted for not paying. The developer is mailed at the start, seven days before and on the day. Paying ends it at once.
+- **Stopping:** billing stopped after the free months ends with its month, which is charged, and the clinics stop adding then, with no thirty days: they would be a free month each time billing was stopped and set up again.
+- **A month never paid:** the billing service gives a month up after thirty days with no agreement, and ends a plan whose card is refused for long. Billing is then not set up again from the app's card (409 `month_unpaid`), which sends the developer to support; the operator has the month paid by a payment link and notes it with `npm run cli -- clinic-month-paid <app-id>`.
+- **The room a clinic has:** 50 GB (`SPINE_BACKBONE_CLINIC_MB`) until billing is set up, what the largest size holds (500 GB) while it is and the free months last, and 2 TB after (`SPINE_BACKBONE_PAYING_CLINIC_MB`), a bound and not a price.
+- **An app Spine closes** is charged nothing more, and its plan ends with its month. **A developer who deletes their account** leaves the billing service as a payer; the app and its clinics stay, nothing is owed while the app has no developer, and whoever is given it sets billing up anew.
+
+The customer at the billing service is the app and not the account (`app_<the app's id>_<which payer>`). The service is told the developer's address and language and the maximum when billing is set up, and each month how many of each product: no clinic's name, and nobody's number of patients. Clinic plans are on sale where the service has the plan `clinics`, billed by use, and the four products with a price each in the instance's currency; where one is missing nothing is asked of any app that never had the plan, and the developers' page names no prices.
 
 ## Invoices, withdrawals and the mails
 
@@ -176,7 +204,7 @@ How the button does it: it stands on the account page for the whole of the fourt
 | --- | --- | --- |
 | `GET /api/billing/invoices` | signed in | The account's invoices and credit notes, newest first: each with its reference, number, day, what it is for (`what`) and its total with tax (`total_minor`, `currency`; a credit note's is below nought) |
 | The list routes that give rows (`GET /api/billing/invoices`, `GET /api/admin/accounts`, `/subscriptions`) | as each says | take `?page=` (from 1) and `?limit=` (default 25, 20 for the account's invoices, at most 100) and answer `total`, `page` and `limit` beside the rows, newest first (the accounts waiting for approval: oldest first) (`server/src/routes/paging.ts`) |
-| `GET /api/pricing` | anyone | The prices as the billing service gives them (null while it cannot say), whether Essential and the family plan are sold, the founding offer with its places left where they are shown, and who sells; `{ enabled: false }` where there are no plans |
+| `GET /api/pricing` | anyone | The prices as the billing service gives them (null while it cannot say), whether Essential and the family plan are sold, the founding offer with its places left where they are shown, the prices of a clinic's sizes (`clinics`, null where they are not sold), and who sells; `{ enabled: false }` where there are no plans |
 | `GET /api/billing` | signed in | The account's plan, when it renews and at what sum (as the billing service says the next payment; null where it cannot say, and the card names the day alone), what it has used (AI reading, storage, share links), what it includes, what it may change, and whether it pays for a plan others hold a seat in or holds a seat in another's (`seat`); a seat's plan and allowance are the organizer's. `?paid=1`, asked by the page after paying, has the billing service ask the payment provider |
 | `POST /api/billing/checkout` | signed in | The page to pay on for `{ interval, plan }`, or for the top-up with `{ addon: "page_topup" }`; `founding: true` says the founding price was shown. A plan is refused for an account that already has one, the top-up for a plan it is not for |
 | `GET /api/billing/change?plan=&interval=` | signed in, the account that pays, with a running subscription | What moving up to `plan` every `interval` costs now and renews at, the moment it is counted from (`at`), and whether a founding price would be left; refused for a move that is not up (`not_an_upgrade`), a member (`not_the_payer`) or no subscription (`no_subscription`) |
@@ -186,6 +214,10 @@ How the button does it: it stands on the account page for the whole of the fourt
 | `POST /api/billing/portal` | signed in | The payment provider's page where the card is changed |
 | `PUT /api/billing/renewal` | signed in, the account that pays | `{ renews: false }` stops the plan at the end of what is paid; `true` sets it to renew again until then |
 | `POST /api/billing/withdrawal/page` | signed in | The address of the billing service's page to withdraw on, for this account and an hour; 409 `withdrawal_not_allowed` where there is nothing to withdraw from |
+| `GET /api/clinic-apps/:id/billing` | signed in, whoever registered the app; anyone else is answered 404, here and below | What each of the app's clinics used this month and what it comes to, the prices, the free months' end, the maximum, and how the app stands. `?paid=1`, asked by the page after paying, has the billing service ask the payment provider; `{ enabled: false }` where clinic plans are not sold |
+| `POST /api/clinic-apps/:id/billing/checkout` | the same | The page where billing is set up, with `{ ceiling_minor }`, the most a month may cost (10 to 100,000 in the currency's main unit) |
+| `POST /api/clinic-apps/:id/billing/ceiling`, `/portal`, `/retry`, `PUT …/renewal` | the same | The service's page where the maximum is changed and a month above it is agreed to; the page where the card is changed; a refused payment tried again; stopping at the month's end, or going on |
+| `GET /api/clinic-apps/:id/billing/invoices`, `POST …/invoices/pdf`, `GET …/invoice-pdf/:invoice` | the same | The app's invoices, and the PDF of one by a link signed for ten minutes |
 | `POST /api/billing/events` | the billing service only | Its signed events; anything not signed correctly is refused |
 | `GET /api/family` | signed in | Whose plan this is: for the organizer the seats, the accounts that hold them, the invitations waiting and how many people the plan holds; for a member the organizer and the same count |
 | `POST /api/family/invites`, `DELETE /api/family/invites/:id` | the organizer (a recently typed password to make one) | Makes an invitation (its secret is in the answer once) or takes one back |
@@ -205,7 +237,7 @@ How the button does it: it stands on the account page for the whole of the fourt
 
 ## Checking it
 
-`npm test -w spine-server` covers the calls, the signature, the order and repetition of events, the founding places, the gate and the limits, against a stand-in for the billing service (`server/src/testing/stand-in-billing.ts`). `npm run check:buy-flow` (web/) buys, stops, resumes, upgrades and withdraws in a real browser against the same stand-in; it calls no provider and costs nothing.
+`npm test -w spine-server` covers the calls, the signature, the order and repetition of events, the founding places, the gate and the limits, against a stand-in for the billing service (`server/src/testing/stand-in-billing.ts`). `npm run check:buy-flow` (web/) buys, stops, resumes, upgrades and withdraws in a real browser against the same stand-in, and, as a clinic app's developer, sets billing up, agrees to a month above the maximum and reads its invoice; it calls no provider and costs nothing.
 
 ## Upgrading from the billing Spine ran itself
 

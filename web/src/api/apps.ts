@@ -1,5 +1,7 @@
 /** Clinic apps and "Sign in with Spine" (the server's `routes/apps.ts`, docs/integrations.md, SECURITY.md M-61). */
 import { path, req, post, put } from './http';
+import type { ClinicPlan } from 'spine-core/billing/clinic-plans';
+import type { InvoiceRow, Paged } from './types';
 
 export const APP_SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links', 'practice', 'clinic'] as const;
 export type AppScope = typeof APP_SCOPES[number];
@@ -25,13 +27,22 @@ export interface ClinicApp {
   keys_changed_at: string | null; reviewed_at: string | null; has_sealed_keys: boolean;
 }
 /** An app as the support job sees it: who registered it, or that nobody has it since its developer's account was deleted. */
-export type DeskApp = ClinicApp & { owner_email: string | null; needs_developer: boolean };
+export type DeskApp = ClinicApp & { owner_email: string | null; needs_developer: boolean; /** How it stands with paying for its clinics; null where it has none of that yet. */ billing: { free_until: string; status: string | null; unpaid_since: string | null; stops_at: string | null } | null };
 export type ClinicAppFields = Pick<ClinicApp, 'name' | 'contact' | 'redirect_uris' | 'sign_key' | 'box_key'>;
 export type ClinicAppDetails = Pick<ClinicApp, 'name' | 'contact' | 'redirect_uris'>;
 /** What an app used, month by month, and holds now (the server's `apps/usage.ts`), for billing it later. */
 export const APP_METRICS = ['sign_ins', 'people', 'deliveries', 'delivery_bytes', 'records_written', 'bytes_written', 'records_read', 'bytes_read'] as const;
 export type AppMetric = typeof APP_METRICS[number];
 export interface AppUsage { months: Array<{ month: string; amounts: Partial<Record<AppMetric, number>> }>; now: { connected: number; clinics: number; stored_bytes: number; patients: number; treated: number } }
+/** What an app's clinics used and cost, and how it stands with paying (the server's `billing/clinics.ts`); sums in the minor unit. */
+export type ClinicBillingView = { enabled: false } | {
+  enabled: true; currency: string | null; prices: Record<ClinicPlan | 'storage', number> | null; free_until: string;
+  period: { from: string; to: string; /** It began in the free months: nothing of it is charged. */ free: boolean };
+  clinics: Array<{ id: string; name: string; treated: number; patients: number; stored_bytes: number; read_bytes: number; /** Null where it costs nothing. */ charge: { plan: ClinicPlan; extra: number; total_minor: number | null } | null }>;
+  total_minor: number | null; ceiling_minor: number | null; /** A month that waits for the developer to agree to it. */ over: { total_minor: number } | null;
+  subscription: { status: string; live: boolean; ends_at: string | null } | null; had_plan: boolean; /** Its last billing ended with a month never paid: it is settled with support before another is set up. */ month_unpaid: boolean;
+  unpaid_since: string | null; stops_at: string | null; /** Its clinics can add no records. */ stopped: boolean;
+};
 export type GuideName = 'integrations' | 'clinic-backbone';
 export interface ConsentInbox { id: string; profile_id: string; public_key: string; sealed_private_key: string; token_hash: string; clinic_pin: string }
 
@@ -68,6 +79,16 @@ export const appsApi = {
     newSecret: (id: string) => post<{ client_secret: string }>(path`/api/clinic-apps/${id}/secret`, {}),
     waiting: () => req<{ apps: DeskApp[] }>('/api/admin/clinic-apps'),
     usage: (id: string) => req<AppUsage>(path`/api/clinic-apps/${id}/usage`),
+    /** What its clinics cost; `paid` for a page the developer has just come back to. */
+    billing: (id: string, paid = false) => req<ClinicBillingView>(`${path`/api/clinic-apps/${id}/billing`}${paid ? '?paid=1' : ''}`),
+    billingCheckout: (id: string, ceilingMinor: number) => post<{ url: string }>(path`/api/clinic-apps/${id}/billing/checkout`, { ceiling_minor: ceilingMinor }),
+    /** The page to agree to a month above the maximum on, or to change the maximum. */
+    billingCeiling: (id: string) => post<{ url: string }>(path`/api/clinic-apps/${id}/billing/ceiling`, {}),
+    billingPortal: (id: string) => post<{ url: string }>(path`/api/clinic-apps/${id}/billing/portal`, {}),
+    billingRetry: (id: string) => post<{ status: 'paid' | 'declined' | 'nothing' } | { status: 'confirm'; url: string }>(path`/api/clinic-apps/${id}/billing/retry`, {}),
+    billingRenewal: (id: string, renews: boolean) => put<{ renews: boolean; ends_at: string | null }>(path`/api/clinic-apps/${id}/billing/renewal`, { renews }),
+    billingInvoices: (id: string, page = 1) => req<{ invoices: InvoiceRow[] } & Paged>(path`/api/clinic-apps/${id}/billing/invoices?page=${page}&limit=12`),
+    billingInvoicePdf: (id: string, ref: string) => post<{ url: string }>(path`/api/clinic-apps/${id}/billing/invoices/pdf`, { ref }),
     usageForDesk: (id: string) => req<AppUsage>(path`/api/admin/clinic-apps/${id}/usage`),
     /** A guide for whoever builds an app, as Markdown (public). */
     guide: (name: GuideName) => req<{ name: GuideName; title: string; markdown: string }>(path`/api/developer-guides/${name}`),

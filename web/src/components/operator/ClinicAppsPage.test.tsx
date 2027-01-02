@@ -8,7 +8,7 @@ import { Waiting } from './ClinicAppsPage';
 const app = (over: Partial<DeskApp> = {}): DeskApp => ({
   id: 'app-0000000000000000001', name: 'Clinica Exemplu', contact: 'dev@example.com', redirect_uris: ['https://clinic-app.example/back'], sign_key: 'sk', box_key: 'bk', confidential: true,
   state: 'open', review_note: null, created_at: '2026-12-01T09:00:00.000Z', updated_at: '2026-12-01T09:00:00.000Z', keys_changed_at: null, reviewed_at: '2026-12-01T10:00:00.000Z', has_sealed_keys: false,
-  owner_email: 'dev@example.com', needs_developer: false, ...over,
+  owner_email: 'dev@example.com', needs_developer: false, billing: null, ...over,
 });
 const text = (a: DeskApp) => renderToStaticMarkup(<I18nProvider><Waiting a={a} when="" onDone={() => undefined} /></I18nProvider>).replace(/<[^>]+>/g, ' ').replace(/&#x27;|&#39;/g, "'").replace(/\s+/g, ' ');
 

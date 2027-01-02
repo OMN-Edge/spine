@@ -28,6 +28,7 @@ describe('the address a buyer comes back to', () => {
     expect(leftPayment({ pathname: pathname!, search: `?${search}` })).toBe(true);
     expect(goesOnTo(new URLSearchParams('onorat=done'))).toBe('/billing/returned');
     expect(goesOnTo(new URLSearchParams('onorat=done&bought=premium'))).toBeNull();
+    expect(goesOnTo(new URLSearchParams('onorat=done&bought=clinics'))).toBe('/clinic-apps?paid=1');
   });
 });
 

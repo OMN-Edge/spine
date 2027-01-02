@@ -12,6 +12,7 @@ const eventsTo = process.env.SPINE_EVENTS_TO ?? spine;
 const confirmMs = Number(process.env.CONFIRM_MS ?? 2500);
 const port = Number(process.env.PORT);
 const service = new StandInBilling(`http://localhost:${port}`);
+service.byUse = true;
 service.seller = { name: 'Exemplu Software SRL', cif: '12345678', registerNo: 'J40/1234/2020', street: 'Strada Exemplului 1', city: 'București', county: 'B', sector: '1', postalCode: '010101', email: 'billing@example.com' };
 
 /** Posted until Spine takes it, as the service does; given up after half a minute. */
@@ -58,6 +59,20 @@ http.createServer((req, res) => {
       const back = `${spine}/checkout/done?onorat=done&bought=${encodeURIComponent(price.product)}`;
       return over ? html(`<h1 data-say="${escaped(JSON.stringify({ type: 'done', url: back }))}">Paid</h1>`) : to(back);
     }
+    const using = /^\/use\/([^/]+)$/.exec(url.pathname);
+    if (using) {
+      const ref = decodeURIComponent(using[1]!);
+      const over = url.searchParams.get('in') === 'overlay';
+      const closing = over ? `<button data-press="${escaped(JSON.stringify({ type: 'close' }))}">Close</button>` : `<a href="${escaped(spine)}/clinic-apps">Close</a>`;
+      if (req.method === 'POST') {
+        service.agree(ref, Number(new URLSearchParams(raw).get('most')) * 100);
+        // A month that waited for this is charged now.
+        if (service.useBill(ref).state === 'ready') setTimeout(() => void send(service.chargeUse(ref)), 300);
+        return html(`<h1>Agreed</h1><p>${closing}</p>`);
+      }
+      const bill = service.useBill(ref);
+      return html(`<h1 ${over ? `data-say="${escaped(JSON.stringify({ type: 'ready' }))}"` : ''}>A month comes to ${bill.total_minor / 100} EUR</h1><form method="post"><label>At most <input name="most" value="${bill.ceiling_minor / 100}"></label> <button>Agree</button></form><p>${closing}</p>`);
+    }
     const leaving = /^\/withdraw\/([^/]+)$/.exec(url.pathname);
     if (leaving) {
       const ref = decodeURIComponent(leaving[1]!);
@@ -75,7 +90,7 @@ http.createServer((req, res) => {
     if (url.pathname === '/over.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return void res.end(OVER_JS); }
     if (url.pathname.startsWith('/card/')) return html(`<h1>Your card</h1><p><a href="${escaped(spine)}/checkout/done?onorat=done">Return to Spine</a></p>`);
     if (url.pathname === '/stand-in' && req.method === 'POST') {
-      const order = JSON.parse(raw) as { do: 'hold' | 'fail' | 'settle' | 'refund' | 'invoices' | 'state'; ref: string; over?: Record<string, unknown>; count?: number; frame?: boolean };
+      const order = JSON.parse(raw) as { do: 'hold' | 'fail' | 'settle' | 'refund' | 'invoices' | 'state' | 'month'; ref: string; over?: Record<string, unknown>; count?: number; frame?: boolean };
       if (order.frame !== undefined) framed = order.frame;
       const held = service.of(order.ref);
       let events: BillingEvent[] = [];
@@ -84,6 +99,8 @@ http.createServer((req, res) => {
       // Paid at the provider, and the word of it not come yet.
       if (order.do === 'settle' && held.subscription) service.hold(order.ref, { ...held.subscription, status: 'active', updated_at: new Date().toISOString() });
       if (order.do === 'refund') events = [service.decided(order.ref, { refunded_minor: 100 })];
+      // A month of clinics is over: Spine is asked what was used, and what it answers is charged, or waits to be agreed to.
+      if (order.do === 'month') return void send([service.monthOver(order.ref)]).then(() => send(service.chargeUse(order.ref))).then(() => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}'); });
       if (order.do === 'invoices') {
         for (let n = 1; n <= (order.count ?? 1); n++) held.invoices.unshift({ ref: `inv_seed_${n}`, number: `TST-${String(n).padStart(4, '0')}`, at: new Date(Date.UTC(2026, 0, 1) + n * 86_400_000).toISOString(), credit_note: n % 13 === 0, what: 'Spine Premium', total_minor: n % 13 === 0 ? -499 : 499, currency: 'EUR', pdf: Buffer.from('%PDF-1.4\n% an invented invoice\n%%EOF\n') });
       }

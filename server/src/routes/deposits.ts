@@ -54,7 +54,10 @@ type Found = { clinic: BackboneClinic; member: BackboneMember };
 
 export interface DepositContext {
   store: () => ReturnType<typeof getAccountsStore>;
-  maxBytes: number;
+  /** How much a clinic of the app may keep; null where it may add nothing, and that was answered. */
+  roomOf: (reply: FastifyReply, appId: string) => Promise<number | null>;
+  /** The same, for a deposit that waits already: accepting it is not refused for what is owed. */
+  roomLeft: (appId: string) => Promise<number>;
   limits: DepositLimits;
   /** The clinic's people's session (a person of the clinic, scope clinic), checked before any handler. */
   session: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
@@ -63,7 +66,7 @@ export interface DepositContext {
   log: (clinicId: string, memberId: string, action: string, more?: { target?: string; file?: string; record?: string }) => Promise<unknown>;
   accessTo: (clinic: BackboneClinic, me: BackboneMember, f: BackboneFile) => Promise<'write' | 'read' | null>;
   mayWrite: (clinic: BackboneClinic, me: BackboneMember, fileId: string, version: number) => Promise<{ status: 400 | 403 | 409; body: { error: string; code: string } } | null>;
-  sendObject: (req: FastifyRequest, reply: FastifyReply, o: { key: string; size: number; etag: string; headers: Record<string, string>; logged: () => Promise<unknown> }) => Promise<unknown>;
+  sendObject: (req: FastifyRequest, reply: FastifyReply, o: { clinicId: string; key: string; size: number; etag: string; headers: Record<string, string>; logged: () => Promise<unknown> }) => Promise<unknown>;
 }
 
 const mayReview = (f: Found) => f.clinic.deposit_roles.includes(f.member.role);
@@ -190,6 +193,8 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     if (clinic.dropbox_version < 1) return reply.status(409).send({ error: 'this clinic has not set its drop box up', code: 'no_dropbox' });
     if (clinic.dropbox_stale) return reply.status(409).send({ error: 'the clinic is changing its drop box key: try again later', code: 'dropbox_stale' });
     if (version !== clinic.dropbox_version) return reply.status(409).send({ error: 'seal the header to the latest version of the drop box key', code: 'dropbox_version', version: clinic.dropbox_version });
+    const maxBytes = await c.roomOf(reply, clinic.app_id);
+    if (maxBytes === null) return reply;
     if (resumable().kind === 'pieces' && !(await spaceFor(size))) return reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
     const now = new Date();
     // The deposit's own secret, told once to whoever started it: what follows the deposit after this, never a session alone (Spine keeps its hash).
@@ -206,7 +211,7 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
       headers = { 'X-Upload-Token': token };
     }
     // The room first (beside what is kept and on its way), then this patient's and the clinic's bounds on what waits; nothing is kept when one refuses.
-    const started = await store().backbone.startDeposit(d, { maxBytes: c.maxBytes, sessionBytes: limits.sessionBytes, sessionCount: limits.sessionCount, clinicBytes: limits.clinicBytes, sessionUploading: limits.sessionUploading, uploadingBytes: Math.floor(limits.clinicBytes * limits.uploadingShare) });
+    const started = await store().backbone.startDeposit(d, { maxBytes, sessionBytes: limits.sessionBytes, sessionCount: limits.sessionCount, clinicBytes: limits.clinicBytes, sessionUploading: limits.sessionUploading, uploadingBytes: Math.floor(limits.clinicBytes * limits.uploadingShare) });
     if (started === 'room') return reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' });
     if (started === 'uploads') return reply.status(409).send({ error: 'this session has uploads open already: finish or cancel one before starting another', code: 'uploads_open' });
     if (started === 'caps') return reply.status(413).send({ error: 'too much of what was sent waits for review: wait for the clinic to answer, or send less', code: 'deposit_full' });
@@ -408,7 +413,7 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
       action = 'read';
     }
     return c.sendObject(req, reply, {
-      key: depositKey(d.clinic_id, d.id), size: d.size, etag: `"dep-${d.id}"`, headers: {},
+      clinicId: d.clinic_id, key: depositKey(d.clinic_id, d.id), size: d.size, etag: `"dep-${d.id}"`, headers: {},
       logged: () => c.log(found.clinic.id, found.member.id, action, { target: d.id, ...(d.file_id ? { file: d.file_id } : {}), ...(d.record_id ? { record: d.record_id } : {}) }),
     });
   });
@@ -441,10 +446,11 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     if (refused) return reply.status(refused.status).send(refused.body);
     const existing = await store().backbone.file(found.clinic.id, file);
     const rec = { id: randomBytes(16).toString('base64url'), clinic_id: found.clinic.id, file_id: file, key_version: version, size: bytes.length, created_by: found.member.id, created_at: new Date().toISOString() };
-    if (!(await store().backbone.hasRoom(found.clinic.id, rec.size, c.maxBytes))) return reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' });
+    const maxBytes = await c.roomLeft(found.clinic.app_id);
+    if (!(await store().backbone.hasRoom(found.clinic.id, rec.size, maxBytes))) return reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' });
     if (!(await spaceFor(rec.size))) return reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
     await objects().put(recordKey(found.clinic.id, rec.id), bytes);
-    const kept = await store().backbone.putRecord(found.clinic.id, rec, c.maxBytes, existing?.kind ?? 'shared');
+    const kept = await store().backbone.putRecord(found.clinic.id, rec, maxBytes, existing?.kind ?? 'shared');
     if (kept !== 'ok') {
       await objects().remove(recordKey(found.clinic.id, rec.id));
       if (kept === 'gone') return reply.status(404).send({ error: 'the file was deleted', code: 'deleted' });

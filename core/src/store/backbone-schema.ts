@@ -34,6 +34,15 @@ CREATE TABLE IF NOT EXISTS backbone_clinics (
   recovery_mark TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_backbone_clinics_user ON backbone_clinics(user_id);
+CREATE INDEX IF NOT EXISTS idx_backbone_clinics_app ON backbone_clinics(app_id);
+
+-- The bytes read of a clinic's records each day, for what its month costs (docs/billing.md, "Clinics"): by the day, since a month of billing begins on any.
+CREATE TABLE IF NOT EXISTS clinic_reads (
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  day TEXT NOT NULL,
+  bytes BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (clinic_id, day)
+);
 
 -- A person of the clinic: their Spine account, their role, and the public half of the key pair their device made for this clinic.
 CREATE TABLE IF NOT EXISTS backbone_members (

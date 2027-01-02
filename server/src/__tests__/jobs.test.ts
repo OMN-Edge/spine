@@ -4,10 +4,10 @@ import { JOBS, jobsAreExternal, runJobs } from '../jobs.js';
 import { healthRoutes } from '../routes/health.js';
 
 describe('the work done on a clock', () => {
-  it('is twenty-seven passes, each named', () => {
+  it('is twenty-eight passes, each named', () => {
     expect(JOBS.map(j => j.name)).toEqual([
       'removing ended shares', 'reminding about cards', 'mailing due reminders', 'removing ended sign-ins', 'removing unconfirmed accounts', 'removing ended limit windows', 'forgetting the answers kept for retries', 'removing ended sign-up allowances', 'removing used and lapsed invitations', 'forgetting the ids counted once',
-      'mailing the reminders and the trial summaries', 'mailing a plan’s last day and a trial’s end', 'forgetting old billing events', 'reading the model prices', 'rewarding invitations whose purchase stands', 'mailing what the relay noticed', 'watching the AI budget', 'ending support-key holdings without the job', 'ending access to records without the job', 'telling the people who answer what waits', 'removing old requests and log lines', 'removing old app events', 'forgetting who counted in past months', 'removing unfinished clinic uploads', 'removing large files nobody took in', 'removing files patients sent that nobody reviewed', 'refreshing the country file',
+      'mailing the reminders and the trial summaries', 'mailing a plan’s last day and a trial’s end', 'forgetting old billing events', 'reviewing what clinic apps pay', 'reading the model prices', 'rewarding invitations whose purchase stands', 'mailing what the relay noticed', 'watching the AI budget', 'ending support-key holdings without the job', 'ending access to records without the job', 'telling the people who answer what waits', 'removing old requests and log lines', 'removing old app events', 'forgetting who counted in past months', 'removing unfinished clinic uploads', 'removing large files nobody took in', 'removing files patients sent that nobody reviewed', 'refreshing the country file',
     ]);
   });
 

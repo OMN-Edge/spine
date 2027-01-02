@@ -857,7 +857,7 @@ export function backboneRepository(q: Query): BackboneRepository {
     },
     async deleteClinic(clinicId) {
       const ids = (await many<{ id: string }>(q, 'SELECT id FROM backbone_records WHERE clinic_id = $1', [clinicId])).map(r => r.id);
-      for (const t of ['backbone_log', 'backbone_deleted_files', 'backbone_copies', 'backbone_deposit_sessions', 'backbone_deposits', 'backbone_dropbox_keys', 'backbone_dropbox', 'backbone_uploads', 'backbone_records', 'backbone_asks', 'backbone_file_keys', 'backbone_key_links', 'backbone_care', 'backbone_files', 'backbone_keys', 'backbone_invites', 'backbone_recovery']) await q(`DELETE FROM ${t} WHERE clinic_id = $1`, [clinicId]);
+      for (const t of ['clinic_reads', 'backbone_log', 'backbone_deleted_files', 'backbone_copies', 'backbone_deposit_sessions', 'backbone_deposits', 'backbone_dropbox_keys', 'backbone_dropbox', 'backbone_uploads', 'backbone_records', 'backbone_asks', 'backbone_file_keys', 'backbone_key_links', 'backbone_care', 'backbone_files', 'backbone_keys', 'backbone_invites', 'backbone_recovery']) await q(`DELETE FROM ${t} WHERE clinic_id = $1`, [clinicId]);
       await q('DELETE FROM backbone_members WHERE clinic_id = $1', [clinicId]);
       await q('DELETE FROM backbone_clinics WHERE id = $1', [clinicId]);
       return ids;

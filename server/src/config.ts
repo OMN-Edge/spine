@@ -163,7 +163,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     problems.push(`SPINE_BACKBONE_STATE_KB is "${stateKb}"; needs an integer 1-${BACKBONE_STATE_KB_MAX} (kilobytes)`);
   }
 
-  for (const [name, max] of [['SPINE_BACKBONE_DEPOSIT_SESSION_MB', 1_048_576], ['SPINE_BACKBONE_DEPOSIT_COUNT', 1000], ['SPINE_BACKBONE_DEPOSIT_CLINIC_MB', 10_485_760], ['SPINE_BACKBONE_DEPOSIT_DAYS', 365], ['SPINE_BACKBONE_DEPOSIT_UPLOADING', 20], ['SPINE_BACKBONE_DEPOSIT_UPLOADING_PERCENT', 100], ['SPINE_BACKBONE_DEPOSIT_EMPTY_MINUTES', 1440], ['SPINE_BACKBONE_CLINIC_MB', BACKBONE_CLINIC_MB_MAX]] as const) {
+  for (const [name, max] of [['SPINE_BACKBONE_DEPOSIT_SESSION_MB', 1_048_576], ['SPINE_BACKBONE_DEPOSIT_COUNT', 1000], ['SPINE_BACKBONE_DEPOSIT_CLINIC_MB', 10_485_760], ['SPINE_BACKBONE_DEPOSIT_DAYS', 365], ['SPINE_BACKBONE_DEPOSIT_UPLOADING', 20], ['SPINE_BACKBONE_DEPOSIT_UPLOADING_PERCENT', 100], ['SPINE_BACKBONE_DEPOSIT_EMPTY_MINUTES', 1440], ['SPINE_BACKBONE_CLINIC_MB', BACKBONE_CLINIC_MB_MAX], ['SPINE_BACKBONE_PAYING_CLINIC_MB', BACKBONE_CLINIC_MB_MAX]] as const) {
     const raw = env[name];
     if (raw !== undefined && raw.trim() !== '' && !(Number.isInteger(Number(raw)) && Number(raw) >= 1 && Number(raw) <= max)) problems.push(`${name} is "${raw}"; needs an integer 1-${max}`);
   }
@@ -223,10 +223,14 @@ export const backboneStateBytes = (env: NodeJS.ProcessEnv = process.env): number
 
 const MB = 1024 * 1024;
 
-/** How much one clinic on the backbone may keep, until clinics have plans: `SPINE_BACKBONE_CLINIC_MB` megabytes, 51200 (50 GB) unless set. */
+/** How much one clinic on the backbone may keep while nobody pays for its app's clinics: `SPINE_BACKBONE_CLINIC_MB` megabytes, 51200 (50 GB) unless set. */
 export const BACKBONE_CLINIC_MB_MAX = 104_857_600;
 const BACKBONE_CLINIC_MB = 51_200;
 export const backboneClinicBytes = (env: NodeJS.ProcessEnv = process.env): number => envNumber(env.SPINE_BACKBONE_CLINIC_MB, BACKBONE_CLINIC_MB, { max: BACKBONE_CLINIC_MB_MAX }) * MB;
+/** How much one may keep once its app has set billing up, where each 100 GB is charged for: a bound against a runaway app, never below the other. `SPINE_BACKBONE_PAYING_CLINIC_MB`, 2097152 (2 TB) unless set. */
+const BACKBONE_PAYING_CLINIC_MB = 2_097_152;
+export const backbonePayingClinicBytes = (env: NodeJS.ProcessEnv = process.env): number =>
+  Math.max(backboneClinicBytes(env), envNumber(env.SPINE_BACKBONE_PAYING_CLINIC_MB, BACKBONE_PAYING_CLINIC_MB, { max: BACKBONE_CLINIC_MB_MAX }) * MB);
 
 /**
  * What patients may leave in a clinic's drop box for its review (docs/clinic-backbone.md, "Deposits from patients"): the bytes and the number of files one

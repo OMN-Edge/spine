@@ -155,6 +155,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   const { developerRoutes } = await import('../../routes/developers.js');
   const { relayRoutes } = await import('../../routes/relay.js');
   const { billingRoutes } = await import('../../routes/billing.js');
+  const { clinicBillingRoutes } = await import('../../routes/clinic-billing.js');
   const { familyRoutes } = await import('../../routes/family.js');
   const { reminderRoutes: reminderDateRoutes } = await import('../../routes/reminders.js');
   const { waitlistRoutes } = await import('../../routes/waitlist.js');
@@ -211,6 +212,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   await app.register(practiceRoutes, { admins: options.admin?.admins, secondStep: options.admin?.secondStep, lookUp: options.lookUp ?? null });
   await app.register(relayRoutes);
   await app.register(billingRoutes);
+  await app.register(clinicBillingRoutes);
   await app.register(familyRoutes, { perSource: 1000, instanceWide: 100000 });
   await app.register(reminderDateRoutes);
   await app.register(waitlistRoutes, { perSource: { max: 1000, timeWindow: '1 minute' }, ...options.waitlist });

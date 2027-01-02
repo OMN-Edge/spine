@@ -306,4 +306,23 @@ describe('a patient’s copy of a care file', () => {
     expect((await read(`/api/backbone/copies/${copy.id}/versions`)).json()).toMatchObject({ versions: [expect.objectContaining({ id: copy.version_id })], next: null });
     expect((await bb('doc', 'GET', `${c}/files/${shared}/records`)).json()).toMatchObject({ next: null });
   });
+
+  it('is refused while the app’s clinics have been owed for too long, and still read (docs/billing.md, "Clinics")', async () => {
+    const { clinicBilling } = getAccountsStore();
+    const long = new Date(Date.now() - 31 * 86_400_000).toISOString();
+    const copy = (await sealed('doc', 'POST', `${c}/files/${care}/copies`, randomBytes(50))).json().copy;
+    vi.stubEnv('SPINE_BILLING', 'on');
+    await clinicBilling.start(appId, long);
+    await clinicBilling.setUnpaid(appId, long);
+    try {
+      const body = { care_team: [ids.doc], keys: [{ member_id: ids.doc, wrapped: b64(80) }], recovery_wrapped: b64(80) };
+      for (const r of [await sealed('doc', 'POST', `${c}/files/${care}/copies`, randomBytes(50)), await sealed('doc', 'PUT', `${c}/files/${care}/copies/${copy.id}`, randomBytes(50), { 'x-replaces': copy.version_id }), await bb('doc', 'POST', `${c}/files`, body)]) expect([r.statusCode, r.json().code]).toEqual([402, 'unpaid']);
+      expect((await read(`/api/backbone/copies/${copy.id}`, '10.7.9.1')).statusCode).toBe(200);
+      // What a patient reads is never charged for: whoever holds the link would run up the bill.
+      expect((await read(`/api/backbone/copies/${copy.id}/versions/${copy.version_id}`, '10.7.9.1')).statusCode).toBe(200);
+      const used = await clinicBilling.use(appId, long, new Date(Date.now() + 2 * 86_400_000).toISOString());
+      expect(used.find(u => u.id === clinicId)!.read_bytes).toBe(0);
+    } finally { await clinicBilling.setUnpaid(appId, null); vi.unstubAllEnvs(); }
+    expect((await sealed('doc', 'POST', `${c}/files/${care}/copies`, randomBytes(50))).statusCode).toBe(200);
+  });
 });

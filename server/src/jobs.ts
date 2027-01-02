@@ -12,6 +12,7 @@ import { IDEMPOTENCY_MS } from './idempotency.js';
 import { watchBudget } from './plans/budget.js';
 import { sendLifecycleMail } from './lifecycle.js';
 import { sendPlanEndMail } from './plans/plan-mail.js';
+import { reviewClinicApps } from './billing/clinics.js';
 import { forgetOldEvents } from './billing/receive.js';
 import { watchPricesDaily } from './plans/price-watch.js';
 import { rewardDue } from './plans/invitations.js';
@@ -54,6 +55,8 @@ export const JOBS: Job[] = [
   { name: 'mailing a plan’s last day and a trial’s end', run: () => sendPlanEndMail(getAccountsStore()) },
   // The ids of the billing service's events, kept so one sent twice is applied once.
   { name: 'forgetting old billing events', run: () => forgetOldEvents() },
+  // How each clinic app stands with paying for its clinics: its free months, a month to tell billing of, what is owed, and the mails about them (docs/billing.md, "Clinics").
+  { name: 'reviewing what clinic apps pay', run: () => reviewClinicApps(getAccountsStore()) },
   // What the models in use cost on the providers' price pages, against what the estimate uses: proposals for the admin page, and the operator told once of a difference; nothing is applied.
   { name: 'reading the model prices', run: () => watchPricesDaily(getAccountsStore()) },
   // An invitation's reward, once the purchase it waits for is past its fourteen days and still stands (S-79).

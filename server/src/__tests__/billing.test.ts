@@ -137,9 +137,12 @@ describe('plans and payment', () => {
       service.seller = { name: 'Exemplu Software SRL', cif: '12345678' } as never;
       const shown = (await get('/api/pricing', {})).json();
       expect(shown).toEqual({
-        enabled: true, on_sale: true, essential: true, family: true, founding: { places: { left: 500, total: 500 } }, seller: 'operator', seller_name: 'Exemplu Software SRL',
+        enabled: true, on_sale: true, essential: true, family: true, founding: { places: { left: 500, total: 500 } }, clinics: null, seller: 'operator', seller_name: 'Exemplu Software SRL',
         prices: { currency: 'EUR', premium: { year: 49, month: 4.99 }, founding: { year: 39 }, essential: { year: 24, month: 2.49 }, family: { year: 89, month: 8.99 }, addons: { page_topup: 19.99 } },
       });
+      service.byUse = true;
+      forgetPrices();
+      expect((await get('/api/pricing', {})).json().clinics).toEqual({ currency: 'EUR', prices: { small: 1900, medium: 4900, large: 9900, storage: 1500 } });
       service.founding!.shown = false;
       forgetPrices();
       expect((await get('/api/pricing', {})).json().founding).toEqual({ places: null });

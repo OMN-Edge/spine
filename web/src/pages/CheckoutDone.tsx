@@ -42,9 +42,9 @@ export function boughtOf(params: URLSearchParams): Bought | null {
 
 /**
  * Where an address that names no purchase goes on to: the plans, when the payment page was left unpaid (the password box met first says that nothing was charged, `leftPayment`); and
- * for something done on the provider's page that was no purchase (the card changed), the tab that says so and closes (`BillingReturned.tsx`). Null: this page's own.
+ * to the clinic apps, when billing was set up for one from the payment page's own address; for something done on the provider's page that was no purchase (the card changed), the tab that says so and closes (`BillingReturned.tsx`). Null: this page's own.
  */
-export const goesOnTo = (params: URLSearchParams): string | null => (params.get('onorat') === 'back' ? '/plans?payment=left' : boughtOf(params) ? null : '/billing/returned');
+export const goesOnTo = (params: URLSearchParams): string | null => (params.get('onorat') === 'back' ? '/plans?payment=left' : params.get('bought') === 'clinics' ? '/clinic-apps?paid=1' : boughtOf(params) ? null : '/billing/returned');
 
 /** Whether what was bought is the account's: the plan bought, paid for, or the pages of this purchase (the server says so: pages of an earlier one may be left). */
 export function arrived(bought: Bought, billing: BillingView | null): boolean {

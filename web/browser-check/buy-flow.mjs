@@ -1,7 +1,7 @@
 // The buy flow in a browser against the stand-in billing service: `npm run check:buy-flow` in web/ (needs `npm run build` and Google Chrome). A buyer goes from the pricing page to the
 // plans, and the page to pay on opens over them; closes it, by its own button and with Escape; is sent to the page itself where it cannot be framed, and comes back without paying; pays, with
 // the records still open, and the plan is theirs once the service's signed event came; reads the invoice; stops the plan and keeps it;
-// moves up; buys a top-up; withdraws, and is told when it is paid back. The app is served with the production content security policy and permissions policy, so a step it would block fails here. No provider
+// moves up; buys a top-up; withdraws, and is told when it is paid back. Then the same account as a clinic app's developer: what its clinics cost, billing set up with a maximum, a month above it agreed to and invoiced. The app is served with the production content security policy and permissions policy, so a step it would block fails here. No provider
 // is called and nothing is paid. Screenshots, desktop and phone, to <outdir> (default .workspace/ux/<today>/buy), which git does not track. No record here is a real person's.
 import { spawn, execFileSync } from 'node:child_process';
 import http from 'node:http';
@@ -243,6 +243,68 @@ try {
   await billing.order({ do: 'refund', ref });
   await go('/plans');
   check(await waitFor('Choose Premium'), 'once it is paid back, a plan can be chosen again');
+  // The same account registered a clinic app: what its clinics cost, in the free months and after.
+  const appId = execFileSync('node', [path.join(import.meta.dirname, 'seed-clinics.mjs'), BUYER], { cwd: path.join(root, 'server'), env, encoding: 'utf8' }).trim().split('\n').at(-1);
+  await p.goto(`${base}/developers`, { waitUntil: 'networkidle0' });
+  check(await waitFor('What it costs') && (await text()).includes('up to 1,200') && (await text()).includes('€99'), 'the developers’ page says what a clinic costs');
+  await shot('developers-d');
+  check((await phone('developers-m')) <= 0, 'and has no sideways scroll on a phone');
+  await go('/clinic-apps');
+  check(await waitFor('What its clinics cost') && (await text()).includes('Free until') && (await text()).includes('would come to €53 a month'), 'an app’s card says what its clinics would cost, and until when they are free');
+  await shot('clinics-d-1-free');
+  check((await phone('clinics-m-1-free')) <= 0, 'and has no sideways scroll on a phone');
+  const most = async value => { const field = await p.$('input[type=number]'); await field.click({ count: 3 }); await field.type(String(value)); };
+  check(await p.$eval('input[type=number]', e => e.value) === '110', 'it suggests a maximum of twice that');
+  await most(20);
+  await clickText('Set up billing');
+  check((await (await payment()).evaluate(() => document.body.innerText)).includes('clinics'), 'setting billing up opens the payment page over it');
+  await press(await payment(), 'Pay');
+  check(await waitFor('Waiting for the payment page’s answer', 5000), 'paid, it waits for the service’s word');
+  check(await waitFor('up to €20', 25000) && p.url().includes('/clinic-apps'), 'and says the maximum once it is set up, where the developer was');
+  await shot('clinics-d-2-live');
+  check((await phone('clinics-m-2-live')) <= 0, 'with no sideways scroll on a phone');
+  const shop = `app_${appId}_1`;
+  await billing.order({ do: 'month', ref: shop });
+  await go('/clinic-apps');
+  check(await waitFor('Invoices') && !(await text()).includes('Last month came to'), 'a month that began in the free ones is not charged');
+  // The free months over: set back in the database, as the hour's pass would find them.
+  execFileSync('sqlite3', [path.join(data, 'spine.db'), `UPDATE app_billing SET free_until = '2020-01-01T00:00:00.000Z' WHERE app_id = '${appId}'`]);
+  await billing.order({ do: 'month', ref: shop });
+  await go('/clinic-apps');
+  check(await waitFor('Last month came to €53') && (await text()).includes('work as before until'), 'a month above the maximum is not charged, and the card says so and by when');
+  await shot('clinics-d-3-over');
+  check((await phone('clinics-m-3-over')) <= 0, 'with no sideways scroll on a phone');
+  // Every language's words in the narrowest place they have, in the dark theme too.
+  const key = await p.evaluate(() => Object.keys(localStorage).find(k => /lang/i.test(k)) ?? 'spine.lang');
+  for (const lang of ['ro', 'fr', 'de']) {
+    await p.evaluate((k, l) => localStorage.setItem(k, l), key, lang);
+    await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: lang === 'de' ? 'dark' : 'light' }]);
+    await p.goto(`${base}/clinic-apps`, { waitUntil: 'networkidle0' });
+    if (await p.$('input[type=password]')) { await p.type('input[type=password]', MASTER); await p.keyboard.press('Enter'); }
+    check(await waitFor('Clinica Nord', 30000) && !(await text()).includes('What its clinics cost'), `the card is written in ${lang}`);
+    await shot(`clinics-d-3-over-${lang}`);
+    check((await phone(`clinics-m-3-over-${lang}`)) <= 0, `and has no sideways scroll on a phone in ${lang}`);
+  }
+  await p.evaluate(k => localStorage.setItem(k, 'en'), key);
+  await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: process.env.THEME ?? 'light' }]);
+  await go('/clinic-apps');
+  await waitFor('Agree to the sum');
+  await clickText('Agree to the sum');
+  const agreeing = await over('/use/');
+  await agreeing.$eval('input', e => { e.value = '80'; });
+  await press(agreeing, 'Agree');
+  await wait(2500);
+  await press(await over('/use/'), 'Close');
+  check(await waitFor('up to €80', 10000) && !(await text()).includes('Last month came to'), 'agreed to on the service’s page, it is paid and nothing is owed');
+  await clickText('Invoices');
+  check(await waitFor('Spine for clinics') && (await text()).includes('€53'), 'and its invoice is on the card');
+  await clickText('Stop billing');
+  check(await waitFor('add none until you set it up again'), 'stopping says what follows before it is done');
+  await shot('clinics-d-4-stop');
+  await clickText('Stop billing');
+  check(await waitFor('Billing stops on'), 'and is done by a second press');
+  await clickText('Go on paying each month');
+  check(await waitFor('up to €80'), 'and undone by one');
   check(blocked.length === 0, `nothing on the way was blocked by the content security policy${blocked.length ? `: ${blocked[0]}` : ''}`);
 } catch (err) {
   failed = true;
