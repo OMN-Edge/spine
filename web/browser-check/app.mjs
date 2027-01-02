@@ -1982,7 +1982,8 @@ try {
     await p.type('form input[maxlength="60"]', 'Kiddo');
     await p.focus('form input[inputmode="numeric"]');
     for (let i = 0; i < 12; i++) await p.keyboard.press('Backspace');
-    await p.type('form input[inputmode="numeric"]', '2010-01-01');
+    // Sixteen all year long, whichever year the check runs in.
+    await p.type('form input[inputmode="numeric"]', `${new Date().getFullYear() - 16}-01-01`);
     await (await el(p, () => document.querySelector('form button[type=submit]'))).click();
     check(await waitFor('Kiddo', 15000) && /Kiddo[\s\S]{0,40}child, 16 years old/.test(await text()), "a person's name and a child's birth date can be corrected");
     await click('Timeline');
