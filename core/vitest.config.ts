@@ -6,6 +6,8 @@ import path from 'node:path';
 export default defineConfig({
   test: {
     globals: true,
+    // As the server's: GitHub's machines are slower than a laptop, and a test that opens Postgres in WebAssembly twice ran past five seconds, the default.
+    testTimeout: 15_000,
     // A test that asserts nothing passes whatever the code does; this makes it fail instead.
     expect: { requireAssertions: true },
     environment: 'node',
