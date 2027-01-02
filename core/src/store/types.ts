@@ -6,6 +6,8 @@ import type { PlanStateRepository } from './types/plans.js';
 import type { AppRepository, InboxRepository, PracticeRepository } from './types/practices.js';
 import type { BackboneRepository } from './types/backbone.js';
 import type { ClinicBillingRepository } from './types/clinic-billing.js';
+import type { ClinicPatientsRepository } from './types/clinic-patients.js';
+import type { ClinicPeopleRepository } from './types/clinic-people.js';
 import type { VaultRepository, SharedRepository } from './types/sealed.js';
 import type { SourceFileRepository, PageRepository, DocumentRepository, ExtractedFieldRepository, MeasurementRepository, DoctorRepository, MatchDecisionRepository, Change, ChangeLog, FileRegistryRepository, TagRepository, ShareLinkRepository, TermTranslationRepository, TranslationRepository, EmbeddingRepository, RegroupPlanRepository, ExportRestoreRepository, ReminderRepository, EmergencyRepository, GuideRepository, ImportReportRepository, KeptFileRepository, ConversationRepository, EpisodeRepository, LinkRepository } from './types/records.js';
 
@@ -17,6 +19,8 @@ export * from './types/plans.js';
 export * from './types/practices.js';
 export * from './types/backbone.js';
 export * from './types/clinic-billing.js';
+export * from './types/clinic-patients.js';
+export * from './types/clinic-people.js';
 export * from './types/sealed.js';
 export * from './types/records.js';
 
@@ -83,6 +87,8 @@ export * from './types/records.js';
  * 14. `clinicBilling.*` — what a clinic app's clinics cost and how it stands with paying: the app is the customer, not an account, and it outlives its developer's. Counts, days and
  *     clinics' names, never a record. The developer's routes find the app among the account's own first (`server/src/routes/clinic-billing.ts`); billing's events and the hourly job have
  *     no acting user.
+ * 15. `clinicPeople.*` — a person of a clinic app's clinics, who has no account: found by the app and what they proved (a mailed code, a passkey, a password), before there is anyone acting.
+ * 16. `clinicPatients.*` — a patient of a clinic app, whom Spine does not know: found by a random id the app's server named in a session it opened with its own key.
  */
 /**
  * What the server keeps: accounts, sessions, the vault's sealed objects and the sealed copies of shares (SECURITY.md **M-37**). It is a
@@ -122,6 +128,8 @@ export interface AccountsStore {
   backbone: BackboneRepository;
   /** What a clinic app's clinics cost, and how the app stands with paying for them (`types/clinic-billing.ts`). */
   clinicBilling: ClinicBillingRepository;
+  clinicPeople: ClinicPeopleRepository;
+  clinicPatients: ClinicPatientsRepository;
 
   /**
    * Ingestion writes a document, its tags and its fields together; a partial

@@ -10,7 +10,7 @@ export default mergeConfig(base, defineConfig({
     setupFiles: ['../core/src/testing/use-postgres-store.ts'],
     include: [
       'accounts', 'auth', 'sessions', 'second-factor', 'email-second-factor', 'totp', 'passkeys', 'vault', 'relay-routes', 'shared', 'share-shell', 'own-account',
-      'cli', 'signup-allowances', 'config', 'mail', 'billing', 'billing-events', 'billing-change', 'billing-withdrawal', 'billing-leaving', 'billing-settings', 'billing-admin-subscriptions', 'paging', 'growth', 'signup-caps', 'objects', 'emergency', 'delegation', 'family', 'links', 'reminder-dates', 'invitations', 'fair-use', 'carry', 'shared-limits', 'jobs', 'staff', 'support', 'practices', 'inboxes', 'inbox-history', 'delivery-outcomes', 'history-window', 'inbox-caps', 'inbox-studies', 'apps', 'silent-signin', 'backbone', 'backbone-proof', 'backbone-members', 'patient-deposits', 'retries', 'developers', 'plan-state',
+      'cli', 'signup-allowances', 'config', 'mail', 'billing', 'billing-events', 'billing-change', 'billing-withdrawal', 'billing-leaving', 'billing-settings', 'billing-admin-subscriptions', 'paging', 'growth', 'signup-caps', 'objects', 'emergency', 'delegation', 'family', 'links', 'reminder-dates', 'invitations', 'fair-use', 'carry', 'shared-limits', 'jobs', 'staff', 'support', 'practices', 'inboxes', 'inbox-history', 'delivery-outcomes', 'history-window', 'inbox-caps', 'inbox-studies', 'apps', 'silent-signin', 'backbone', 'backbone-proof', 'backbone-members', 'clinic-people', 'clinic-billing', 'patient-deposits', 'retries', 'developers', 'plan-state',
     ].map(name => `src/__tests__/${name}.test.ts`),
   },
 }));

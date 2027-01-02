@@ -4,9 +4,9 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { issuer } from './assertion.js';
 
 /**
- * Proofs of possession (DPoP, RFC 9449) for what a clinic's person holds (SECURITY.md **M-62**): a `clinic` sign-in is redeemed by the person's page with a
- * key it made for this sign-in and cannot export, and the access token, the backbone session made from it and every backbone call carry a proof signed by
- * that key. A token or a session copied to anyone else (the app's server, a log, a proxy) is worth nothing without the key.
+ * Proofs of possession (DPoP, RFC 9449) for what a clinic's person holds (SECURITY.md **M-62**): their page makes a key it cannot
+ * export, and their sign-in, the session it gives and every backbone call carry a proof signed by
+ * that key. A session copied to anyone else (the app's server, a log, a proxy) is worth nothing without the key.
  *
  * A proof is a JWT of type `dpop+jwt`, ES256 only, whose header carries the public key (`jwk`, P-256) and whose claims name the method (`htm`), the address
  * without its query (`htu`, Spine's own address and the path), the time (`iat`, within five minutes either way, for clocks that are off) and a value used once

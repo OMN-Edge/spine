@@ -13,7 +13,7 @@ import { GUIDES, sections, type GuideName } from '../apps/guides.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel: string) => fs.readFileSync(path.resolve(here, rel), 'utf8');
 /** The routes an app calls: every route of these files under these prefixes, as `METHOD /path/{param}`. */
-const APP_FILES = ['../routes/apps.ts', '../routes/inboxes.ts', '../routes/backbone.ts', '../routes/deposits.ts', '../routes/patient-copies.ts', '../routes/developers.ts'];
+const APP_FILES = ['../routes/apps.ts', '../routes/inboxes.ts', '../routes/backbone.ts', '../routes/clinic-people.ts', '../routes/clinic-patients.ts', '../routes/deposits.ts', '../routes/patient-copies.ts', '../routes/developers.ts'];
 const APP_PREFIXES = ['/.well-known/', '/api/oauth/token', '/api/oauth/userinfo', '/api/oauth/jwks', '/api/inbox/', '/api/apps/events', '/api/backbone/', '/api/openapi.json', '/api/developer-guides/', '/api/mcp'];
 /** The pages an app sends a person to: in the description, served by the web app. */
 const PAGES = ['/connect-app', '/app-link'];
@@ -77,12 +77,12 @@ describe('for developers', () => {
     const tools = (await mcp({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).json().result.tools.map((t: { name: string }) => t.name);
     expect(tools).toEqual(['list_routes', 'get_route', 'read_guide', 'search_docs']);
     const callTool = async (name: string, args: Record<string, unknown>) => (await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name, arguments: args } })).json().result;
-    expect((await callTool('list_routes', { tag: 'Clinic backbone' })).content[0].text).toContain('POST /api/backbone/sessions');
+    expect((await callTool('list_routes', { tag: 'Clinic backbone' })).content[0].text).toContain('POST /api/backbone/people/sign-in/passkey');
     const route = (await callTool('get_route', { method: 'POST', path: '/api/inbox/{id}/deliveries' })).content[0].text;
     expect(route).toContain('crypto_box_seal');
     expect(route).toContain('"inboxToken"');
     expect((await callTool('get_route', { method: 'GET', path: '/api/accounts' })).isError).toBe(true);
-    expect((await callTool('read_guide', { name: 'clinic-backbone', section: '8-when-every-device-is-lost' })).content[0].text).toContain('PUT /api/backbone/clinics/<id>/me/key');
+    expect((await callTool('read_guide', { name: 'clinic-backbone', section: '8-when-every-way-in-is-lost' })).content[0].text).toContain('PUT /api/backbone/clinics/<id>/me/key');
     expect((await callTool('search_docs', { query: 'recovery key' })).content[0].text).toMatch(/^clinic-backbone#/);
     const resource = (await mcp({ jsonrpc: '2.0', id: 4, method: 'resources/read', params: { uri: 'spine://openapi.json' } })).json().result.contents[0];
     expect(JSON.parse(resource.text).openapi).toBe('3.1.0');

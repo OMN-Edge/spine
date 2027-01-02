@@ -1458,22 +1458,46 @@ A patient of a dental clinic's app has a scan on their phone and sends it to the
 - The clinic's log says who made (`patient`), read, accepted, rejected or let expire each deposit, never what was in it; nothing of it is in a patient's Spine or the app's feed: the app tells its patient.
 - A drop-box session does nothing but this, for its one clinic: none of a clinic's people's routes open to it, and the people's sessions open none of its own; another clinic answers it `404`; only the clinic's own app's server opens one, each proof once. An app that is no longer open stops new deposits and ends the uploads on their way.
 
-Status: auto (`server/src/__tests__/patient-deposits.test.ts` on every engine, the secret and the certificate among it, `server/src/__tests__/spine-client.test.ts` for the app's side through spine-client, `server/src/__tests__/silent-signin.test.ts` and `web/src/app-requests.test.ts` for the scope that is gone, `check:clinic-app`).
+Status: auto (`server/src/__tests__/patient-deposits.test.ts` on every engine, the secret and the certificate among it, `server/src/__tests__/spine-client.test.ts` for the app's side through spine-client, `web/src/app-requests.test.ts` for the scope that is gone, `check:clinic-app`).
 
-### 20.6d1 A person of the clinic signs in from their own page, and is told when a key changes
-A dentist signs in to the clinic's app with Spine at the start of the day, and the clinic's records open in their browser. The app's server never holds what opens the clinic, and when someone makes a new key for the clinic's drop box, the owner hears of it from Spine.
+### 20.6d1 A person of the clinic signs in inside the app, and is told when a key changes
+A dentist is invited to a clinic that works with an app. They open the app, type the code mailed to them, add a passkey, and the clinic's records open once a colleague lets them in. They never leave the app and have no Spine account. The next morning they touch the fingerprint reader.
 
-- The app's page makes a key in the browser that script cannot read out, sends the person to Spine with `openid clinic`, and gets the code back in the address's fragment, which never reaches the app's server. The page redeems it with a proof by its key and no secret, and opens a session bound to that key; every call to the clinic's records carries a fresh proof. A code redeemed with the app's secret is refused, and so is a token or a session sent without a proof by its key, with another key's, for another call, or a second time.
-- A sign-in that asks `clinic` cannot also ask for a patient's scope. Sessions made before calls were proved open nothing: everyone signs in again once.
-- When an owner or admin makes a new drop-box key, the owner and everyone it was sealed to get a mail naming who made it, and see it beside the app under Account for a month; when a clinic is made, its owner does. The app does not show these and cannot stop them.
+- Someone begins with a code mailed by Spine and a passkey or a password. Their page makes a secret, seals it with that way in, and makes their key for each clinic from it, so the clinic opens on any device they sign in on. Spine keeps the sealed secret and cannot open it; the password stays in the page.
+- The page makes a key that script cannot read out, and its session and every call are bound to it. The app's server is handed a signed ID token and never a session. A session sent without a proof by its key, with another key's, for another call, or a second time is refused.
+- A password on a browser Spine has not seen needs a code from the mail too. A passkey that cannot seal the secret is not taken, and a password is offered.
+- They add a second way in, change the password, or take a way in away, soon after signing in; each is mailed to them. The last one cannot be taken away.
+- When an owner or admin makes a new drop-box key, the owner and everyone it was sealed to get a mail naming who made it; when a clinic is made, its owner does. The app does not send these and cannot stop them.
 
-Status: auto (`server/src/__tests__/backbone-proof.test.ts` on every engine, `server/src/__tests__/mail-i18n.test.ts` for the mails in each language, `server/src/__tests__/spine-client.test.ts` with the package's page side, `check:clinic-app`: the code in the fragment, the app's secret refused, the page's key not exportable, the mails in the outbox and the Account's list).
+Status: auto (`server/src/__tests__/clinic-people.test.ts` and `server/src/__tests__/backbone-proof.test.ts` on every engine, `server/src/__tests__/mail-i18n.test.ts` for the mails in each language, `server/src/__tests__/spine-client.test.ts` with the package's page side, `check:clinic-app` in a real browser with a passkey).
+
+### 20.6d1a Someone of the clinic loses every way they sign in
+A doctor loses the phone their only passkey was on, and begins again with a code from the mail. Later the clinic's owner does the same.
+
+- Beginning again ends every earlier way in and every session, and puts the person out of each clinic. The mail alone opens no record, changes nothing at a clinic and deletes nothing. The clinic's log says it, the app's feed tells the app, and Spine mails the person and those who may let them back in.
+- The owner, or an admin for doctors and the front desk, hands the person a code for them alone. They come back as the same member, with their role, their history and their care teams, and the clinic's keys are sealed to their new key.
+- The owner proves the printed recovery key from the app, and is in again. Another paper is refused.
+- Someone who owns a clinic others work in cannot delete how they sign in until they hand it over; one alone in theirs is told it goes with every record.
+
+Status: auto (`server/src/__tests__/clinic-people.test.ts` on every engine, `server/src/__tests__/spine-client.test.ts` for the owner's printed key).
+
+### 20.6d1b A patient with no Spine account opens their chart and the X-ray of their visit
+A patient of a dental clinic's app signs in to it with an email code. They have no Spine account and are asked for none. They choose a passkey, and their chart opens, with the panoramic X-ray from last week.
+
+- Their page makes their key and keeps it sealed by the passkey, or by a password where there is none. They open it the same way on another device that has the passkey, and the app asks for a second way.
+- The app's server names them to Spine by a random id alone. Spine is told no name, address or clinic, nor the public half of the key, and can open neither the chart nor the X-ray.
+- What is attached to the visit is shared with them unless the clinic held it back. A document held back, or attached to no visit, is not there for them. A document the clinic stops sharing stops opening.
+- A wrong password is answered as wrong, a few times, then not at all for a while.
+- They lose the phone and make a new key. What was sealed before stays closed until the clinic confirms with them that it was they, and saves their copy again.
+- A patient's passkey does not sign anyone in as a person of the clinic.
+
+Status: auto (`server/src/__tests__/clinic-patients.test.ts` and `server/src/__tests__/patient-copies.test.ts` on every engine, `core/src/__tests__/clinic-patients-store.test.ts`, `server/src/__tests__/spine-client.test.ts` with the package's page side, `check:clinic-app` in a real browser with a passkey).
 
 ### 20.6d1b The app knows who works at its clinics, and a role changes without starting over
 A dental clinic's app shows its calendar and its patients' phone numbers to the clinic's people. A receptionist is promoted to doctor; later a doctor leaves.
 
 - When someone signs in to the app as a person of the clinic, Spine's signed ID token names their clinics in that app and their role in each; someone in none gets an empty list, and a patient's sign-in has no such list. The app gives access to its own data by that, not by what the page says.
-- The app's feed tells it when someone joins, changes role or leaves (removed, or their Spine account deleted), with the person's identifier for that app; when the owner's account is deleted, it tells that the next member owns the clinic. With its own key, the app can read a clinic's whole list again, and nothing of another app's clinics.
+- The app's feed tells it when someone joins, changes role or leaves (removed, or they deleted how they sign in), or is out until they are let back in, with the person's identifier for that app. With its own key, the app can read a clinic's whole list again, and nothing of another app's clinics.
 - The owner (or an admin, for doctors and the front desk) changes a role in place: the person stays the same member, with their history and care teams. Moving to the front desk takes them off every care team; an admin who moves down stops opening the files the clinic opens to admins; what they held keys of waits for a new version. Nobody makes or unmakes an owner, or changes their own role. The person gets a mail from Spine naming who changed it.
 - Each record keeps the role its writer held when it was stored, and the clinic's log the role before and after each change: the app follows the pointer to a patient's care file by the role it was written with, so the doctor moved to the front desk keeps their patients' charts whole, and the receptionist made a doctor does not make their old pointers trusted.
 
@@ -1557,7 +1581,7 @@ Status: auto (`core/src/__tests__/clinic-plans.test.ts`, `clinic-billing-store.t
 ### 20.9 Whoever builds a clinic's app tries it on a test copy of Spine
 A developer runs Spine on their own machine with no AI service, makes invented people with one command, registers their app there, opens it with another, signs a patient in to it and sends a visit, and reads the mail the copy would have sent in a file.
 
-- `sandbox-people` makes a developer, two patients, a dentist with an open practice and a front-desk account, each password printed once; run again, it changes nothing; on a real address it refuses.
+- `sandbox-people` makes a developer, two patients and a dentist with an open practice, each password printed once; run again, it changes nothing; on a real address it refuses.
 - `open-app` opens a waiting app, logged as done from the command line; a declined app stays declined.
 - `SPINE_MAILER=outbox` writes each mail as a line in a file only its owner reads, and a server with a real address refuses to start with it.
 - The app registered on the copy signs a patient in, opens what the patient's device sealed to it with its key file, and delivers a visit the patient's device takes in.

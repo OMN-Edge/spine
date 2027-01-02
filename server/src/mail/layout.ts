@@ -33,9 +33,9 @@ export interface MailContent {
   outro?: string[];
   /**
    * Why the reader gets it, said in the footer: `account` (something happened to the account: the default), `purchase` (a payment, an invoice, a withdrawal),
-   * or `news` (the welcome, reminders and the trial's mail, which carry `unsubscribe`, the address that stops them).
+   * `news` (the welcome, reminders and the trial's mail, which carry `unsubscribe`, the address that stops them), or `clinic` (someone who works in a clinic's app and has no Spine account).
    */
-  kind?: 'account' | 'purchase' | 'news';
+  kind?: 'account' | 'purchase' | 'news' | 'clinic';
   unsubscribe?: string;
 }
 
@@ -134,7 +134,9 @@ function footerLines(c: MailContent, lang: InterfaceLanguage): string[] {
     ? tm(lang, 'You get this email because of a purchase on your Spine account.')
     : c.kind === 'news'
       ? tm(lang, 'You get this email because you have a Spine account.')
-      : tm(lang, 'You get this email because it is about your Spine account.');
+      : c.kind === 'clinic'
+        ? tm(lang, 'You get this email because you use a clinic’s app that keeps its records with Spine.')
+        : tm(lang, 'You get this email because it is about your Spine account.');
   const contact = operatorContact();
   return [why, tm(lang, 'Spine never puts what is in your records in an email.'), ...(contact ? [tm(lang, 'Questions? Write to {contact}.', { contact })] : [])];
 }
@@ -179,7 +181,7 @@ export function renderHtml(c: MailContent, lang: InterfaceLanguage = recipientLa
 <td valign="middle" style="padding-right:10px;">${mark()}</td>
 <td valign="middle" class="ink" style="font:400 22px/1 ${SERIF};letter-spacing:-0.01em;color:${INK};">Spine</td></tr></table></td></tr>
 <tr><td class="card" style="background:${SURFACE};border:1px solid ${LINE};border-radius:8px;padding:32px 28px;">
-<h1 class="ink" style="margin:0 0 18px;font:400 26px/1.25 ${SERIF};letter-spacing:-0.01em;color:${INK};">${setLine(c.heading, lang, false)}</h1>
+<h1 class="ink" style="margin:0 0 18px;font:400 26px/1.25 ${SERIF};letter-spacing:-0.01em;hyphens:auto;-webkit-hyphens:auto;color:${INK};">${setLine(c.heading, lang, false)}</h1>
 ${[...greeting(c, lang), ...c.intro].map(p => paragraph(p, lang)).join('\n')}${code}${details}${action}${(c.outro ?? []).map(p => paragraph(p, lang)).join('\n')}
 </td></tr>
 <tr><td class="muted" style="padding:20px ${INSET} 0;font:400 12px/1.6 ${SANS};color:${MUTED};text-align:left;">${footerLines(c, lang).map(l => setLine(l, lang)).join('<br>')}${stop}</td></tr>

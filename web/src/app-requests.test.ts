@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allowedScopes, backTo, isSilent, isStaffSignIn, linkRequestOf, refusalTo, requestOf, silentBody, windowOf } from './app-requests';
+import { allowedScopes, backTo, isSilent, linkRequestOf, refusalTo, requestOf, silentBody, windowOf } from './app-requests';
 
 /** What a clinic's app may ask in an address, read as docs/integrations.md says (SECURITY.md M-61). The addresses are invented. */
 const CHALLENGE = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
@@ -14,6 +14,8 @@ describe('what a clinic’s app asks', () => {
     expect(requestOf(q({ scope: 'openid records' }))).toBeNull();
     // Sending files to the clinic is no scope: the app's server opens a drop-box session itself, so a request for it is one Spine does not know.
     expect(requestOf(q({ scope: 'openid upload' }))).toBeNull();
+    // Nor is working at a clinic: its people sign in inside the app, and need no account here.
+    expect(requestOf(q({ scope: 'openid clinic' }))).toBeNull();
     expect(requestOf(q({ response_type: 'token' }))).toBeNull();
     expect(requestOf(q({ spine_doctor: 'abc123def4' }))?.doctor).toBe('abc123def4');
     expect(requestOf(q({ spine_doctor: '../x' }))?.doctor).toBeNull();
@@ -74,10 +76,8 @@ describe('an app that asks for no window', () => {
 });
 
 describe('what Allow gives', () => {
-  it('keeps what a clinic sign-in is, whatever was unticked, and takes off what a patient unticked', () => {
-    // A staff sign-in without `clinic` would replace what the person allowed as a patient, and end their inbox.
-    expect(allowedScopes({ scope: ['openid', 'email', 'clinic'] }, new Set())).toEqual(['openid', 'clinic']);
+  it('keeps the sign-in itself, and takes off what was unticked', () => {
     expect(allowedScopes({ scope: ['openid', 'visits', 'links'] }, new Set(['links']))).toEqual(['openid', 'links']);
-    expect([isStaffSignIn({ scope: ['openid', 'clinic'] }), isStaffSignIn({ scope: ['openid', 'visits'] })]).toEqual([true, false]);
+    expect(allowedScopes({ scope: ['openid', 'email'] }, new Set())).toEqual(['openid']);
   });
 });

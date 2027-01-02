@@ -25,7 +25,8 @@ const OLD_DROPBOX = `CREATE TABLE backbone_dropbox (
   PRIMARY KEY (clinic_id, version))`;
 const ROWS = [
   "INSERT INTO users (id, email, password_hash, created_at) VALUES ('kept', 'kept@spine.test', 'x', '2026-12-01T00:00:00.000Z')",
-  "INSERT INTO backbone_clinics (id, user_id, app_id, name, recovery_key, access, created_at, updated_at) VALUES ('clinic-old-000001', 'kept', 'app-1', 'Clinica Veche', 'rk', 'everyone', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')",
+  "INSERT INTO clinic_people (id, app_id, email, created_at) VALUES ('kept', 'app-1', 'kept@spine.test', '2026-12-01T00:00:00.000Z')",
+  "INSERT INTO backbone_clinics (id, person_id, app_id, name, recovery_key, access, created_at, updated_at) VALUES ('clinic-old-000001', 'kept', 'app-1', 'Clinica Veche', 'rk', 'everyone', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')",
   "INSERT INTO backbone_deposits (id, clinic_id, user_id, grant_id, sub, size, state, dropbox_version, header, created_at, expires_at) VALUES ('deposit-old-00001', 'clinic-old-000001', 'kept', 'grant-1', 'sub-1', 10, 'pending', 1, 'h', '2026-12-01T00:00:00.000Z', '2026-12-31T00:00:00.000Z')",
   "INSERT INTO backbone_dropbox (clinic_id, version, public_key, created_by, created_at) VALUES ('clinic-old-000001', 1, 'pk-old', 'member-1', '2026-12-01T00:00:00.000Z')",
   "UPDATE backbone_clinics SET dropbox_version = 1 WHERE id = 'clinic-old-000001'",

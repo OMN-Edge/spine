@@ -1,13 +1,75 @@
 /**
+ * The people of clinic apps and how they sign in, one text for both engines: first among the backbone's tables, since a clinic's owner and members are of them, and run alone before a
+ * database from when they were Spine accounts is moved (`store/clinics-to-people.ts`).
+ */
+export const clinicPeopleSchema = `
+-- A person of an app's clinics, who signs in inside the app and has no Spine account (docs/clinic-backbone.md): one app's alone, by an address proved with a mailed code.
+CREATE TABLE IF NOT EXISTS clinic_people (
+  id TEXT PRIMARY KEY,
+  app_id TEXT NOT NULL,
+  email TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  language TEXT,
+  secret_version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  UNIQUE (app_id, email)
+);
+
+-- How they sign in: passkeys, and one password at most. Each seals the person's secret, made on their device, under a key Spine never has.
+CREATE TABLE IF NOT EXISTS clinic_ways (
+  id TEXT PRIMARY KEY,
+  person_id TEXT NOT NULL REFERENCES clinic_people(id),
+  kind TEXT NOT NULL,
+  secret_version INTEGER NOT NULL,
+  wrapped TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  public_key TEXT,
+  counter BIGINT NOT NULL DEFAULT 0,
+  transports TEXT,
+  auth_hash TEXT,
+  kdf_salt TEXT,
+  kdf_params TEXT,
+  created_at TEXT NOT NULL,
+  last_used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_clinic_ways_person ON clinic_ways(person_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_clinic_ways_password ON clinic_ways(person_id, secret_version) WHERE kind = 'password';
+
+-- A session of theirs in the app, by the hash of its token, for twelve hours: bound to the key their page made (DPoP), and to the secret they had, so starting again ends it.
+CREATE TABLE IF NOT EXISTS clinic_sessions (
+  token_hash TEXT PRIMARY KEY,
+  person_id TEXT NOT NULL REFERENCES clinic_people(id),
+  secret_version INTEGER NOT NULL,
+  jkt TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_clinic_sessions_person ON clinic_sessions(person_id);
+
+-- The six-digit codes mailed to them, as keyed hashes, each for one purpose, with the tries made at it.
+CREATE TABLE IF NOT EXISTS clinic_codes (
+  id TEXT PRIMARY KEY,
+  app_id TEXT NOT NULL,
+  email TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  tries INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+`;
+
+/**
  * The clinic backbone's tables (docs/clinic-backbone.md, SECURITY.md **M-62**), one text for both engines: a clinic's own records kept for its app,
  * sealed by the app with the clinic's key, which Spine never holds. Each schema file puts it at its end.
  */
-export const backboneSchema = `
+export const backboneSchema = `${clinicPeopleSchema}
 -- A clinic using the backbone: its name, the app it was made through, and the public half of the key pair its printed recovery key makes. Sizes are
 -- BIGINT: a clinic passes 2 GB.
 CREATE TABLE IF NOT EXISTS backbone_clinics (
   id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES users(id),
+  -- Its owner, one of the app's people.
+  person_id TEXT NOT NULL REFERENCES clinic_people(id),
   app_id TEXT NOT NULL,
   name TEXT NOT NULL,
   key_version INTEGER NOT NULL DEFAULT 1,
@@ -25,7 +87,7 @@ CREATE TABLE IF NOT EXISTS backbone_clinics (
   deposit_confirm_mb INTEGER NOT NULL DEFAULT 100,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  -- Which printed recovery key the clinic has now, from 1, and whose account made it ('' for one made before it was kept): a new one replaces the
+  -- Which printed recovery key the clinic has now, from 1, and who made it ('' for one made before it was kept): a new one replaces the
   -- clinic's key sealed to the old, and each care file's as it is sealed again (docs/clinic-backbone.md, "Replacing the recovery key").
   recovery_set INTEGER NOT NULL DEFAULT 1,
   recovery_by TEXT NOT NULL DEFAULT '',
@@ -33,7 +95,7 @@ CREATE TABLE IF NOT EXISTS backbone_clinics (
   -- "Which versions a device believes"). Null for a clinic made before there were any.
   recovery_mark TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_backbone_clinics_user ON backbone_clinics(user_id);
+CREATE INDEX IF NOT EXISTS idx_backbone_clinics_person ON backbone_clinics(person_id);
 CREATE INDEX IF NOT EXISTS idx_backbone_clinics_app ON backbone_clinics(app_id);
 
 -- The bytes read of a clinic's records each day, for what its month costs (docs/billing.md, "Clinics"): by the day, since a month of billing begins on any.
@@ -44,24 +106,24 @@ CREATE TABLE IF NOT EXISTS clinic_reads (
   PRIMARY KEY (clinic_id, day)
 );
 
--- A person of the clinic: their Spine account, their role, and the public half of the key pair their device made for this clinic.
+-- A person of the clinic: who they are, their role, and the public half of the key pair their device made for this clinic. 'suspended': they began again with a new secret, and open
+-- nothing until the clinic lets them back in.
 CREATE TABLE IF NOT EXISTS backbone_members (
   id TEXT PRIMARY KEY,
   clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
-  user_id TEXT NOT NULL REFERENCES users(id),
+  person_id TEXT NOT NULL REFERENCES clinic_people(id),
   role TEXT NOT NULL,
   public_key TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'active',
   created_at TEXT NOT NULL,
   removed_at TEXT,
-  -- The label of the member's key made from their Spine account on each of their devices, when they keep it there (docs/clinic-backbone.md, "A member's
-  -- key in their Spine account"): random, and nothing without the account's own key. Null for a key kept on a device alone.
+  -- The label their key for this clinic is made from, with the person's own secret: random, and nothing without that secret. Null only for someone who has yet to come back since a clinic's people had Spine accounts.
   key_slot TEXT,
   -- The clinic's check code under a key made from the member's own private key: what their devices check version 1 of the clinic's key with. Spine keeps it and can make no other.
   start_mark TEXT,
-  UNIQUE (clinic_id, user_id)
+  UNIQUE (clinic_id, person_id)
 );
-CREATE INDEX IF NOT EXISTS idx_backbone_members_user ON backbone_members(user_id);
+CREATE INDEX IF NOT EXISTS idx_backbone_members_person ON backbone_members(person_id);
 
 -- The clinic's key of each version, sealed to each member's public key: what a member's device opens to read and write.
 CREATE TABLE IF NOT EXISTS backbone_keys (
@@ -94,31 +156,16 @@ CREATE TABLE IF NOT EXISTS backbone_key_links (
   PRIMARY KEY (clinic_id, file_id, version)
 );
 
--- An invitation to join a clinic, by the hash of its code, for a week.
+-- An invitation to join a clinic, by the hash of its code, for a week; with a member, one that lets that suspended member back in and nobody else.
 CREATE TABLE IF NOT EXISTS backbone_invites (
   code_hash TEXT PRIMARY KEY,
   clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
   role TEXT NOT NULL,
+  member_id TEXT,
   created_by TEXT NOT NULL,
   expires_at TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
-
--- A session of a person in the clinic's app, by the hash of its token: made from a "Sign in with Spine" access token, for twelve hours.
-CREATE TABLE IF NOT EXISTS backbone_sessions (
-  token_hash TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES users(id),
-  app_id TEXT NOT NULL,
-  grant_id TEXT NOT NULL,
-  -- 'clinic': a person of the clinic (scope clinic). ('deposit' was a patient's, made from their sign-in; an app's server opens those now, in
-  -- backbone_deposit_sessions, and none of this kind is made or taken.)
-  kind TEXT NOT NULL DEFAULT 'clinic',
-  -- The thumbprint of the key the person's page proves each call with (DPoP, RFC 9449); empty for a session made before calls were proved, which opens nothing.
-  jkt TEXT NOT NULL DEFAULT '',
-  expires_at TEXT NOT NULL,
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_backbone_sessions_user ON backbone_sessions(user_id);
 
 -- A session for sending files to one clinic's drop box, by the hash of its token, for two hours: opened by the clinic's app's server, proving itself
 -- with its own key, for a patient it signed in its own way. It names no account and no patient: Spine does not learn who sends.
@@ -302,9 +349,50 @@ CREATE TABLE IF NOT EXISTS backbone_copies (
   file_id TEXT NOT NULL,
   version_id TEXT NOT NULL,
   created_by TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  -- Counted up at each change of the records shared with it, so a page that read an earlier list replaces nothing.
+  items_version INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_backbone_copies_file ON backbone_copies(clinic_id, file_id);
+
+-- The records of the care file a copy's reader may read besides it: a visit's documents and X-rays, each sealed once under a key of its own, which the copy carries. The bytes stay the
+-- file's own record; this only says that the copy's id reads them.
+CREATE TABLE IF NOT EXISTS backbone_copy_items (
+  copy_id TEXT NOT NULL,
+  record_id TEXT NOT NULL,
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  file_id TEXT NOT NULL,
+  shared_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (copy_id, record_id)
+);
+CREATE INDEX IF NOT EXISTS idx_backbone_copy_items_file ON backbone_copy_items(clinic_id, file_id);
+
+-- A patient of a clinic app who opens their copies with a passkey or a password and has no Spine account: a random id the app keeps beside its patient, and which secret they have now. Not
+-- who they are, which clinic's or which copy's: Spine is told none of it.
+CREATE TABLE IF NOT EXISTS clinic_patients (
+  id TEXT PRIMARY KEY,
+  app_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+-- How they open it: passkeys, and one password at most, each sealing the patient's secret under a key Spine never has. 'id' is a passkey's credential id, or random for a password.
+CREATE TABLE IF NOT EXISTS clinic_patient_ways (
+  patient_id TEXT NOT NULL REFERENCES clinic_patients(id),
+  id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  wrapped TEXT NOT NULL,
+  transports TEXT,
+  auth_hash TEXT,
+  kdf_salt TEXT,
+  kdf_params TEXT,
+  created_at TEXT NOT NULL,
+  last_used_at TEXT,
+  PRIMARY KEY (patient_id, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_clinic_patient_password ON clinic_patient_ways(patient_id, version) WHERE kind = 'password';
 `;
 
 /**

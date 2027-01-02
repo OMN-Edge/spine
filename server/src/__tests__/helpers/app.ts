@@ -104,7 +104,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
 
   // trustProxy matches production (index.ts): req.ip must come from
   // X-Forwarded-For so the per-source rate limiter keys on the real client.
-  const app = Fastify({ logger: false, trustProxy: TRUSTED_PROXIES, routerOptions: { maxParamLength: 300 } });
+  const app = Fastify({ logger: false, trustProxy: TRUSTED_PROXIES, routerOptions: { maxParamLength: 1400 } });
 
   const routes: RegisteredRoute[] = [];
   app.addHook('onRoute', route => {
@@ -156,6 +156,8 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   const { relayRoutes } = await import('../../routes/relay.js');
   const { billingRoutes } = await import('../../routes/billing.js');
   const { clinicBillingRoutes } = await import('../../routes/clinic-billing.js');
+  const { clinicPeopleRoutes } = await import('../../routes/clinic-people.js');
+  const { clinicPatientRoutes } = await import('../../routes/clinic-patients.js');
   const { familyRoutes } = await import('../../routes/family.js');
   const { reminderRoutes: reminderDateRoutes } = await import('../../routes/reminders.js');
   const { waitlistRoutes } = await import('../../routes/waitlist.js');
@@ -207,12 +209,14 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   await app.register(delegationRoutes, { claimsPerSource: 1000, promotionsPerSource: 1000, rotationsPerSource: 1000, instanceWide: 100000 });
   await app.register(inboxRoutes);
   await app.register(appRoutes, { secret: process.env.SESSION_SECRET!, admins: options.admin?.admins, secondStep: options.admin?.secondStep });
-  await app.register(backboneRoutes, { secret: process.env.SESSION_SECRET!, maxClinicBytes: options.backboneBytes, maxStateBytes: options.stateBytes, deposits: options.deposits });
+  await app.register(backboneRoutes, { maxClinicBytes: options.backboneBytes, maxStateBytes: options.stateBytes, deposits: options.deposits });
   await app.register(developerRoutes);
   await app.register(practiceRoutes, { admins: options.admin?.admins, secondStep: options.admin?.secondStep, lookUp: options.lookUp ?? null });
   await app.register(relayRoutes);
   await app.register(billingRoutes);
   await app.register(clinicBillingRoutes);
+  await app.register(clinicPeopleRoutes, { secret: process.env.SESSION_SECRET! });
+  await app.register(clinicPatientRoutes);
   await app.register(familyRoutes, { perSource: 1000, instanceWide: 100000 });
   await app.register(reminderDateRoutes);
   await app.register(waitlistRoutes, { perSource: { max: 1000, timeWindow: '1 minute' }, ...options.waitlist });

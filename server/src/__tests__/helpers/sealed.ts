@@ -13,9 +13,9 @@ export async function sealedBody(method: string, url: string, payload: unknown):
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Buffer.isBuffer(payload)) return payload;
   const body = payload as Body;
   const [, clinic, rest = ''] = /^\/api\/backbone\/clinics(?:\/([^/?]+))?(\/[^?]*)?/.exec(url) ?? [];
-  if (method === 'POST' && (url === '/api/backbone/clinics' || url === '/api/backbone/invites/accept')) return { start_mark: key(), ...(url.endsWith('/clinics') ? { recovery_mark: key() } : {}), ...body };
+  if (method === 'POST' && (url === '/api/backbone/clinics' || url === '/api/backbone/invites/accept')) return { start_mark: key(), key_slot: key(), ...(url.endsWith('/clinics') ? { recovery_mark: key() } : {}), ...body };
   if (!clinic || !['POST', 'PUT'].includes(method)) return payload;
-  if (rest === '/me/key') return { start_mark: key(), ...body };
+  if (rest === '/me/key') return { start_mark: key(), key_slot: key(), ...body };
   if (rest === '/recovery') return { recovery_mark: key(), ...body };
   const store = getAccountsStore().backbone;
   const now = new Map((await store.members(clinic)).map(m => [m.id, m.public_key]));

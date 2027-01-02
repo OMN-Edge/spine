@@ -23,9 +23,13 @@ describe('the server’s own log', () => {
     const lines: string[] = [];
     const app = Fastify({ logger: { serializers: { req: loggedRequest }, stream: { write: (line: string) => { lines.push(line); } } } });
     app.get('/api/backbone/copies/:copy/versions', async () => 'ok');
+    app.put('/api/backbone/clinics/:id/files/:file/copies/:copy/items', async () => 'ok');
     const id = 'Q'.repeat(43);
     expect((await app.inject({ method: 'GET', url: `/api/backbone/copies/${id}/versions` })).statusCode).toBe(200);
     expect(lines.join('')).toContain('"url":"/api/backbone/copies/:copy/versions"');
+    // And where the clinic's people name it, under its file.
+    await app.inject({ method: 'PUT', url: `/api/backbone/clinics/c1/files/f1/copies/${id}/items` });
+    expect(lines.join('')).toContain('"url":"/api/backbone/clinics/c1/files/f1/copies/:copy/items"');
     expect(lines.join('')).not.toContain(id);
     await app.close();
   });

@@ -38,7 +38,7 @@ const cli = (...args) => execFileSync('node', ['dist/cli.js', ...args], { cwd: p
 
 // The test people, as the guide makes them.
 const people = Object.fromEntries(cli('sandbox-people').split('\n').filter(l => l.includes('\t')).map(l => { const [role, email, password] = l.split('\t'); return [email, { role, password }]; }));
-check(Object.keys(people).length === 5 && Object.values(people).every(p => p.password && !p.password.startsWith('(')), `sandbox-people makes the invented people, each with a password (${Object.keys(people).join(', ')})`);
+check(Object.keys(people).length === 4 && Object.values(people).every(p => p.password && !p.password.startsWith('(')), `sandbox-people makes the invented people, each with a password (${Object.keys(people).join(', ')})`);
 check(cli('sandbox-people').includes('already here'), 'and run again, it leaves them as they are');
 
 const CSP = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', '').replace('{$SPINE_BILLING_URL:}', '');
@@ -367,8 +367,8 @@ try {
   check(events.some(e => e.kind === 'study_taken' && e.study === study.id && e.delivery === studyVisit), `the feed says the study was taken in, by its id and the visit's delivery id (${events.map(e => e.kind).join(', ')})`);
 
   // A patient sends the clinic a file (docs/clinic-backbone.md, step 9): the app's server opens a drop-box session with its own key, for a patient it
-  // signed in its own way (no Spine account needed), and the patient's browser sends 40 MB sealed in pieces; a person of the clinic (the developer's
-  // account, as the clinic's owner) sees it wait, learns whose it is from the sealed header, must say the size back to accept a file above the clinic's
+  // signed in its own way (no Spine account needed), and the patient's browser sends 40 MB sealed in pieces; a person of the clinic (its owner,
+  // signed in inside the app) sees it wait, learns whose it is from the sealed header, must say the size back to accept a file above the clinic's
   // limit, accepts it (nothing is moved) and reads it; a second deposit is rejected and its bytes go.
   const consentWith = async (who, scope, state, extra = {}) => {
     const page = who.p;
@@ -397,68 +397,66 @@ try {
     return { token: tk.access_token, sealed: opened };
   };
   const bbCall = (session, method, url, body, headers = {}) => fetch(`${base}${url}`, { method, headers: { authorization: `Bearer ${session}`, origin: base, ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
-  // A person of the clinic signs in from the app's page, in their own browser (SECURITY.md M-62): the page makes the PKCE verifier and a key it cannot export,
-  // the code comes back in the fragment, and the page redeems it with a proof by the key and no secret, then opens its session the same way. Node plays the
-  // app's server here and never holds the token or the session: it sees only what the page's calls answer.
-  // The app's page is served from its own address by a server of its own: a page answered by request interception has no address of its own, and Chrome
-  // then keeps it from calling a local server.
-  const appPages = http.createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end('<!doctype html><meta charset="utf-8"><title>Clinica Exemplu</title><p>the app’s page</p>'); });
+  // A person of the clinic signs in on the app's own page, in their own browser, with a passkey and no Spine account (SECURITY.md M-62; docs/clinic-backbone.md, step 1). The page runs the
+  // released client package, and Chrome's own virtual authenticator answers as a phone or a laptop would, the PRF question included. Node plays the app's server and is handed the ID
+  // token alone. The page is served from its own address by a server of its own: one answered by request interception has no address, and Chrome then keeps it from calling a local server.
+  const packages = { '/spine-client/': path.join(root, 'node_modules/@omn-edge/spine-client/dist'), '/sodium-wrappers/': path.join(root, 'node_modules/libsodium-wrappers-sumo/dist/modules-sumo-esm'), '/sodium/': path.join(root, 'node_modules/libsodium-sumo/dist/modules-sumo-esm') };
+  const appPages = http.createServer((req, res) => {
+    const from = Object.keys(packages).find(k => req.url.startsWith(k)), file = from && path.join(packages[from], path.basename(req.url));
+    if (file && fs.existsSync(file)) { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(fs.readFileSync(file)); return; }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end(`<!doctype html><meta charset="utf-8"><title>Clinica Exemplu</title><script type="importmap">${JSON.stringify({ imports: { 'libsodium-sumo': '/sodium/libsodium-sumo.mjs', 'libsodium-wrappers-sumo': '/sodium-wrappers/libsodium-wrappers.mjs', 'spine-client': '/spine-client/index.js' } })}</script><p>the app’s page</p>`);
+  });
   await new Promise((ok, no) => { appPages.once('error', no); appPages.listen(Number(new URL(BACK).port), ok); });
   const memberTab = await dev.ctx.newPage();
-  const clinicSignIn = async () => {
-    await memberTab.goto(BACK, { waitUntil: 'load' });
-    const ask = await memberTab.evaluate(async (clientId, back) => {
-      const b64 = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-      const verifier = b64(crypto.getRandomValues(new Uint8Array(48))), state = b64(crypto.getRandomValues(new Uint8Array(18)));
-      sessionStorage.setItem('signin', JSON.stringify({ verifier, state }));
-      const challenge = b64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
-      return new URLSearchParams({ response_type: 'code', response_mode: 'fragment', client_id: clientId, redirect_uri: back, scope: 'openid clinic', state, nonce: `n-${state}`, code_challenge: challenge, code_challenge_method: 'S256' }).toString();
-    }, app.id, BACK);
-    await memberTab.goto(`${base}/connect-app?${ask}`, { waitUntil: 'networkidle0' });
-    const tabText = () => memberTab.evaluate(() => document.body.innerText);
-    for (let t = 0; t < 5000 && !(await tabText()).includes('Open your records') && !(await tabText()).includes('Tick what it may have'); t += 250) await wait(250);
-    if ((await tabText()).includes('Open your records')) {
-      await memberTab.type('input[type=password]', MASTER);
-      await memberTab.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Open')?.click());
-      await wait(3000);
-      await memberTab.evaluate(r => { history.pushState(null, '', r); dispatchEvent(new PopStateEvent('popstate')); }, `/connect-app?${ask}`);
-    }
-    for (let t = 0; t < 15000 && !(await tabText()).includes('Tick what it may have'); t += 250) await wait(250);
-    await memberTab.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim().toLowerCase().startsWith('allow'))?.click());
-    for (let t = 0; t < 15000 && !memberTab.url().startsWith(BACK); t += 250) await wait(250);
-    await wait(300);
-  };
-  // A first sign-in whose code the app's server takes from the address and redeems with the app's secret, as it did before: refused, whatever key it proves.
-  await clinicSignIn();
-  const leaked = new URL(memberTab.url());
-  const leakedCode = new URLSearchParams(leaked.hash.slice(1)).get('code') ?? '';
-  const stolen = await fetch(`${base}/api/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: leakedCode, client_id: app.id, redirect_uri: BACK, code_verifier: JSON.parse(await memberTab.evaluate(() => sessionStorage.getItem('signin'))).verifier, client_secret: secret }) });
-  check(!leaked.search.includes('code=') && !!leakedCode && stolen.status === 401, `a clinic sign-in’s code comes back in the fragment, and redeemed with the app’s secret it is refused (${stolen.status})`);
-  await clinicSignIn();
-  const signedIn = await memberTab.evaluate(async (base, clientId) => {
-    const b64 = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    const text = str => b64(new TextEncoder().encode(str));
-    const { verifier, state } = JSON.parse(sessionStorage.getItem('signin'));
-    const f = new URLSearchParams(location.hash.slice(1));
-    if (f.get('state') !== state) return { error: 'state' };
-    const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
-    const { x, y } = await crypto.subtle.exportKey('jwk', pair.publicKey);
-    const proof = async (method, url, token) => {
-      const claims = { jti: b64(crypto.getRandomValues(new Uint8Array(16))), htm: method, htu: url.split('?')[0], iat: Math.floor(Date.now() / 1000) };
-      if (token !== undefined) claims.ath = b64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))));
-      const body = `${text(JSON.stringify({ typ: 'dpop+jwt', alg: 'ES256', jwk: { kty: 'EC', crv: 'P-256', x, y } }))}.${text(JSON.stringify(claims))}`;
-      return `${body}.${b64(new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, pair.privateKey, new TextEncoder().encode(body))))}`;
-    };
-    const tokenUrl = `${base}/api/oauth/token`;
-    const tk = await (await fetch(tokenUrl, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', dpop: await proof('POST', tokenUrl) }, body: new URLSearchParams({ grant_type: 'authorization_code', code: f.get('code'), client_id: clientId, redirect_uri: location.origin + location.pathname, code_verifier: verifier }) })).json();
-    const sessionUrl = `${base}/api/backbone/sessions`;
-    const opened = await (await fetch(sessionUrl, { method: 'POST', headers: { 'content-type': 'application/json', dpop: await proof('POST', sessionUrl, tk.access_token) }, body: JSON.stringify({ access_token: tk.access_token }) })).json();
-    // The session and the key stay in the page; its calls are proved one by one.
-    window.member = { session: opened.session, proof, extractable: pair.privateKey.extractable };
-    const bare = await fetch(`${base}/api/backbone/clinics`, { headers: { authorization: `Bearer ${opened.session}` } });
-    return { tokenType: tk.token_type, opened: typeof opened.session === 'string', extractable: pair.privateKey.extractable, bare: bare.status };
-  }, base, app.id);
-  check(signedIn.tokenType === 'DPoP' && signedIn.opened && signedIn.extractable === false && signedIn.bare === 401, `the page redeems the code with a proof by a key it cannot export, opens a clinic session bound to it, and the session without a proof opens nothing (${JSON.stringify(signedIn)})`);
+  const passkeys = await memberTab.createCDPSession();
+  await passkeys.send('WebAuthn.enable');
+  const device = prf => passkeys.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, hasPrf: prf, isUserVerified: true, automaticPresenceSimulation: true } });
+  const OWNER = 'ioana@clinica.test';
+  const mailsTo = to => (fs.existsSync(outbox) ? fs.readFileSync(outbox, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(m => m.to === to) : []);
+  const openApp = () => memberTab.goto(BACK, { waitUntil: 'load' });
+  await openApp();
+  const begun = await memberTab.evaluate(async (url, clientId, email) => {
+    const sodium = (await import('libsodium-wrappers-sumo')).default; await sodium.ready;
+    const c = await import('spine-client');
+    window.app = { c, sodium, page: { url, clientId }, key: await c.pageKey() };
+    return { codeId: await c.askCode(window.app.page, window.app.key, email, 'en'), extractable: window.app.key.privateKey.extractable };
+  }, base, app.id, OWNER);
+  const mailedCode = /\b(\d{6})\b/.exec(mailsTo(OWNER).at(-1)?.subject ?? '')?.[1] ?? '';
+  const beginWith = way => memberTab.evaluate(async (codeId, code, email, way) => {
+    const { c, sodium, page, key } = window.app;
+    try {
+      const me = await c.beginAs(sodium, page, key, { codeId, code, email, name: 'Ioana Exemplu', way, language: 'en', nonce: 'n-first' });
+      window.app.me = me; window.app.first = sodium.to_hex(me.secret);
+      return { idToken: me.idToken };
+    } catch (e) { return { code: e.code ?? String(e) }; }
+  }, begun.codeId, mailedCode, OWNER, way);
+  // A device whose passkeys cannot seal: nothing is sent, and the same code is good for the next try.
+  const weak = await device(false);
+  const unsealed = await beginWith({ kind: 'passkey', label: 'An old key' });
+  await passkeys.send('WebAuthn.removeVirtualAuthenticator', weak);
+  check(!!mailedCode && begun.extractable === false && unsealed.code === 'no_seal', `a code comes by mail, the page’s key cannot be exported, and a passkey that cannot seal is not taken (${unsealed.code})`);
+  await device(true);
+  const began = await beginWith({ kind: 'passkey', label: 'Laptop' });
+  const claimed = began.idToken ? JSON.parse(s.to_string(b64(began.idToken.split('.')[1]))) : {};
+  check(claimed.email === OWNER && claimed.nonce === 'n-first' && Array.isArray(claimed.spine_clinics) && claimed.spine_clinics.length === 0, `someone begins with a passkey and no account, and the app’s server is handed who they are (${began.code ?? claimed.email})`);
+  // The page is loaded again and everything it held is gone: the passkey alone opens the same secret.
+  await openApp();
+  const memberIn = await memberTab.evaluate(async (url, clientId) => {
+    const sodium = (await import('libsodium-wrappers-sumo')).default; await sodium.ready;
+    const c = await import('spine-client');
+    const page = { url, clientId }, key = await c.pageKey();
+    const me = await c.signInWithPasskey(sodium, page, key);
+    const slot = c.newKeySlot(sodium);
+    window.member = { session: me.session, proof: (method, full, token) => c.dpopProof(key, method, full, token), secret: sodium.to_hex(me.secret) };
+    const bare = await fetch(`${url}/api/backbone/clinics`, { headers: { authorization: `Bearer ${me.session}` } });
+    return { opened: typeof me.session === 'string', secret: sodium.to_hex(me.secret), slot, publicKey: c.memberKey(sodium, clientId, me.secret, slot).publicKey, bare: bare.status };
+  }, base, app.id).catch(e => ({ error: String(e) }));
+  const secretAgain = await memberTab.evaluate(async (url, clientId) => {
+    const sodium = (await import('libsodium-wrappers-sumo')).default, c = await import('spine-client');
+    return sodium.to_hex((await c.signInWithPasskey(sodium, { url, clientId }, await c.pageKey())).secret);
+  }, base, app.id).catch(e => String(e));
+  check(memberIn.opened && memberIn.secret === secretAgain && /^[0-9a-f]{64}$/.test(secretAgain) && memberIn.bare === 401, `the passkey opens the same secret at each sign-in, and the session without a proof opens nothing (${memberIn.error ?? memberIn.bare})`);
   /** A call of the clinic's person, made in their page with their session and a proof; Node gets what Spine answered and nothing else. `digest` gives the body's SHA-256. */
   const member = async (method, url, body = null, headers = {}, digest = false) => {
     const r = await memberTab.evaluate(async (base, method, url, body, headers, digest) => {
@@ -476,8 +474,8 @@ try {
   };
   const rnd = n => to64(s.randombytes_buf(n));
   // The marks are random here: Spine keeps them and cannot check them. The public key goes beside each key sealed to it.
-  const ownerKey = rnd(32);
-  const made = await (await member('POST', '/api/backbone/clinics', { name: 'Clinica Exemplu', public_key: ownerKey, wrapped: rnd(80), start_mark: rnd(32), recovery_key: rnd(32), recovery_wrapped: rnd(80), recovery_mark: rnd(32) })).json();
+  const ownerKey = memberIn.publicKey;
+  const made = await (await member('POST', '/api/backbone/clinics', { name: 'Clinica Exemplu', public_key: ownerKey, key_slot: memberIn.slot, wrapped: rnd(80), start_mark: rnd(32), recovery_key: rnd(32), recovery_wrapped: rnd(80), recovery_mark: rnd(32) })).json();
   const clinicPath = `/api/backbone/clinics/${made.clinic?.id}`;
   const dropKeys = s.crypto_box_keypair();
   // The app's server vouches for the drop box's key with the app's signing key (docs/clinic-backbone.md, "The drop box's keys"): the page that made the key
@@ -489,10 +487,10 @@ try {
   const dropSet = await member('POST', `${clinicPath}/dropbox`, { version: 1, public_key: to64(dropKeys.publicKey), certificate: dropCertificate, wrapped: [{ member_id: made.member?.id, public_key: ownerKey, wrapped: rnd(80) }] });
   const lowered = await member('PUT', `${clinicPath}/deposits/settings`, { confirm_mb: 10 });
   check(!!made.clinic?.id && dropSet.ok && lowered.ok, `the clinic is made, its drop box set up for its owner with the app's certificate of its key, and the size above which accepting is confirmed lowered to 10 MB (${dropSet.status} ${lowered.status})`);
-  // Spine tells the owner, by mail and not through the app, of the clinic made under their account and of the drop box's new key, naming who made it.
+  // Spine tells the owner, by mail and not through the app, of the clinic made in their name and of the drop box's new key, naming who made it.
   let toldOwner = [];
-  for (let t = 0; t < 10000 && toldOwner.length < 2; t += 250) { toldOwner = fs.existsSync(outbox) ? fs.readFileSync(outbox, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(m => m.to === 'dev@example.test' && /clinic/i.test(m.subject)) : []; if (toldOwner.length < 2) await wait(250); }
-  check(toldOwner.some(m => m.subject === 'A clinic was created under your account') && toldOwner.some(m => m.subject === 'A new key for a clinic’s drop box' && m.text.includes('dev@example.test')), `the owner is mailed of the new clinic and of the drop box’s new key, with who made it (${toldOwner.map(m => m.subject).join('; ')})`);
+  for (let t = 0; t < 10000 && toldOwner.length < 2; t += 250) { toldOwner = mailsTo(OWNER).filter(m => /clinic/i.test(m.subject)); if (toldOwner.length < 2) await wait(250); }
+  check(toldOwner.some(m => m.subject === 'A clinic was created in your name') && toldOwner.some(m => m.subject === 'A new key for a clinic’s drop box' && m.text.includes(OWNER)), `the owner is mailed of the new clinic and of the drop box’s new key, with who made it (${toldOwner.map(m => m.subject).join('; ')})`);
 
   const openProof = assertFor('/api/backbone/deposits/sessions');
   const openDeposits = () => fetch(`${base}/api/backbone/deposits/sessions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${openProof}` }, body: JSON.stringify({ clinic: made.clinic.id }) });
@@ -625,8 +623,56 @@ try {
   await dev.press('What it used'); await wait(1500);
   const counted = await dev.p.evaluate(() => { const t = document.body.innerText; const n = (label) => Number(new RegExp(`${label}\\s+(\\d+)`).exec(t)?.[1] ?? -1); return { on: n('Patients on file'), treated: n('Patients treated this month') }; });
   check(counted.on >= 1 && counted.treated >= 1, `the developer’s page counts the clinics’ patients on file and treated this month (${counted.on}, ${counted.treated})`);
-  const alerts = await dev.p.evaluate(async () => (await (await fetch('/api/app-grants')).json()).grants.flatMap(g => g.alerts ?? []).map(a => a.kind));
-  check(alerts.includes('dropbox_keyed') && alerts.includes('clinic_created'), `under Account, beside the app, the owner is shown the new clinic and the drop box’s new key (${alerts.join(', ')})`);
+  // A patient with no Spine account (step 10): the app signed them in its own way, its server opened a session for their page, and the page makes their key with a passkey, in a browser of
+  // their own. The clinic's page files an X-ray for them in pieces under a key of its own and shares it with their copy, as what is attached to a visit is.
+  const { spineApp } = await import('@omn-edge/spine-client');
+  const appServer = spineApp({ url: base, clientId: app.id, redirectUri: BACK, name: 'Clinica Exemplu', keys: keyFile, sodium: s });
+  const patientCtx = await browser.createBrowserContext(), patientTab = await patientCtx.newPage();
+  const phone = await patientTab.createCDPSession();
+  await phone.send('WebAuthn.enable');
+  await phone.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, hasPrf: true, isUserVerified: true, automaticPresenceSimulation: true } });
+  const patientPage = async (given, run, ...args) => {
+    await patientTab.goto(BACK, { waitUntil: 'load' });
+    return patientTab.evaluate(async (url, clientId, given, run, args) => {
+      const sodium = (await import('libsodium-wrappers-sumo')).default; await sodium.ready;
+      const c = await import('spine-client');
+      const page = { url, clientId, patient: given.patient, session: given.session };
+      if (run === 'begin') { const me = await c.beginPatient(sodium, page, { kind: 'passkey' }, 'maria@example.com'); return { publicKey: me.keys.publicKey, version: me.version }; }
+      if (run === 'staff') { try { await c.signInWithPasskey(sodium, { url, clientId }, await c.pageKey()); return { code: 'in' }; } catch (e) { return { code: e.code ?? String(e) }; } }
+      const [place] = args, me = await c.openWithPasskey(sodium, page), reader = { server: url };
+      const body = c.openCopy(sodium, me.keys, place, (await c.readCopy(reader, place.copy)).bytes);
+      const item = body?.items?.[0] && await c.openCopyItem(sodium, reader, place, body.items[0]);
+      const bytes = item && await item.read(0, item.header.size);
+      return { publicKey: me.keys.publicKey, chart: body?.teeth?.['11'], name: item?.header.name, hex: bytes ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(b => b.toString(16).padStart(2, '0')).join('') : null };
+    }, base, app.id, given, run, args).catch(e => ({ error: String(e) }));
+  };
+  const visit1 = await appServer.patientSession(), madeKey = await patientPage(visit1, 'begin');
+  check(visit1.version === 0 && madeKey.version === 1 && /^[A-Za-z0-9_-]{43}$/.test(madeKey.publicKey ?? ''), `a patient with no Spine account makes their key with a passkey in the app (${madeKey.error ?? madeKey.version})`);
+  const shared = await memberTab.evaluate(async (base, clinic, patientPublic) => {
+    const sodium = (await import('libsodium-wrappers-sumo')).default, c = await import('spine-client');
+    const send = async (method, route, body) => {
+      const full = `${base}/api/backbone/clinics/${clinic}${route}`, binary = body instanceof Uint8Array;
+      const res = await fetch(full, { method, headers: { authorization: `DPoP ${window.member.session}`, dpop: await window.member.proof(method, full, window.member.session), ...(body === undefined ? {} : { 'content-type': binary ? 'application/octet-stream' : 'application/json' }) }, body: body === undefined ? undefined : binary ? body : JSON.stringify(body) });
+      const out = await res.json(); if (!res.ok) throw new Error(`${route}: ${JSON.stringify(out)}`); return out;
+    };
+    const view = await send('GET', ''), me = { id: view.me.id ?? view.me.member_id, public_key: view.me.public_key };
+    const care = c.newCareFile(sodium, [me.id], [me], { [me.id]: me.public_key }, { publicKey: view.clinic.recovery_key, kept: view.clinic.recovery_key });
+    const file = (await send('POST', '/files', care.body)).file.file_id;
+    const xray = crypto.getRandomValues(new Uint8Array(60_000)), name = 'panoramic.dcm', type = 'application/dicom';
+    const up = (await send('POST', `/files/${file}/uploads`, { size: c.sealedSize(xray.length), key_version: 1 })).upload;
+    await c.sendPieces(up, c.sealedSource(sodium, c.itemKey(sodium, care.f, up.record_id), sodium.randombytes_buf(16), new Blob([xray]), { clinic, file, record: up.record_id, name, type }));
+    await send('POST', `/uploads/${up.id}/finish`);
+    const items = c.visitItems(sodium, [{ record: up.record_id, version: 1, name, type }], () => care.f);
+    const copy = (await send('POST', `/files/${file}/copies`, c.sealCopy(sodium, patientPublic, { clinic, file }, { teeth: { 11: 'filling' }, items }))).copy.id;
+    await send('PUT', `/files/${file}/copies/${copy}/items`, { records: items.map(i => i.record), replaces: 0 });
+    return { place: { clinic, file, copy }, record: up.record_id, hex: [...new Uint8Array(await crypto.subtle.digest('SHA-256', xray))].map(b => b.toString(16).padStart(2, '0')).join('') };
+  }, base, made.clinic.id, madeKey.publicKey).catch(e => ({ error: String(e) }));
+  // Another day: the page is loaded again with a new session and holds nothing; the passkey opens the same key.
+  const visit2 = await appServer.patientSession(visit1.patient), onDay2 = await patientPage(visit2, 'read', shared.place);
+  check(visit2.version === 1 && onDay2.publicKey === madeKey.publicKey && onDay2.chart === 'filling' && onDay2.name === 'panoramic.dcm' && !!shared.hex && onDay2.hex === shared.hex, `on another day the passkey opens their chart and the visit’s X-ray, byte for byte (${shared.error ?? onDay2.error ?? onDay2.name})`);
+  const asStaff = await patientPage(visit2, 'staff');
+  check(asStaff.code === 'patient', `a patient’s passkey does not sign in at the door of the clinic’s people (${asStaff.code})`);
+  await patientCtx.close();
   const clinicLog = (await (await member('GET', `${clinicPath}/log`)).json()).log ?? [];
   check(clinicLog.some(e => e.action === 'copy_read' && e.member_id === 'patient' && e.target_id === copy?.id), 'the clinic’s log says the copy was read, by “patient”: Spine does not know whom');
 

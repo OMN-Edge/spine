@@ -13,13 +13,14 @@ for (const engine of ['sqlite', 'postgres'] as const) {
     beforeEach(async () => {
       if (engine === 'postgres') usePool(openPglite);
       store = createAccountsStore({ adapter: engine, location: engine === 'postgres' ? 'postgres://pglite/clinic-billing' : ':memory:' });
-      for (const id of ['dev', 'ana', 'staff']) await store.users.create({ id, email: `${id}@example.com`, passwordHash: 'x', createdAt: T(1), verifiedAt: T(1), consent: undefined });
+      for (const id of ['dev', 'staff']) await store.users.create({ id, email: `${id}@example.com`, passwordHash: 'x', createdAt: T(1), verifiedAt: T(1), consent: undefined });
+      await store.clinicPeople.create({ id: 'ana', app_id: 'app-1', email: 'ana@example.com', name: 'Ana', language: null, created_at: T(1) });
       await store.apps.register('dev', { id: 'app-1', name: 'Clinica Exemplu', contact: '', redirect_uris: ['https://app.example.com/back'], sign_key: 'sk', box_key: 'bk', secret_hash: null }, T(1));
       await store.apps.decide('app-1', 'open', null, 'staff', T(1));
     });
     afterEach(async () => { await store.close(); if (engine === 'postgres') usePool(null); });
     const clinic = async (id: string, name: string, appId = 'app-1') => {
-      await store.backbone.createClinic('ana', { id, app_id: appId, name, recovery_key: 'rk', access: 'care_team_and_admins', recovery_wrapped: 'rw', recovery_mark: 'rm', member: { id: `m-${id}`, public_key: 'pk', wrapped: 'w', start_mark: 'sm' } }, T(1));
+      await store.backbone.createClinic('ana', { id, app_id: appId, name, recovery_key: 'rk', access: 'care_team_and_admins', recovery_wrapped: 'rw', recovery_mark: 'rm', member: { id: `m-${id}`, public_key: 'pk', wrapped: 'w', start_mark: 'sm', key_slot: 'slot' } }, T(1));
     };
     const care = (clinicId: string, fileId: string) => store.backbone.createCareFile(clinicId, { file_id: fileId, created_by: `m-${clinicId}`, care_team: [`m-${clinicId}`], keys: [{ member_id: `m-${clinicId}`, public_key: 'pk', wrapped: 'w' }], recovery_wrapped: 'r', stale: false }, T(1));
     const write = (clinicId: string, fileId: string, id: string, size: number, at: string) => store.backbone.putRecord(clinicId, { id, clinic_id: clinicId, file_id: fileId, key_version: 1, size, created_by: `m-${clinicId}`, created_at: at }, 1e12, 'care');

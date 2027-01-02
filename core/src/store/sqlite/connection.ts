@@ -1,5 +1,6 @@
-import { fillRecordRoles } from '../backbone-schema.js';
-import { moveClinicScopes } from '../practice-schema.js';
+import { clinicPeopleSchema, fillRecordRoles } from '../backbone-schema.js';
+import { movePeopleSqlite } from '../clinics-to-people.js';
+import { endStaffApprovals } from '../practice-schema.js';
 import type { Database, OpenDatabase } from './driver.js';
 import { accountsSchema } from './schema-accounts.js';
 import { recordsSchema } from './schema-records.js';
@@ -74,8 +75,6 @@ const IN_PLACE: InPlace[] = [
   ['oauth_codes', 'page_sealed', 'TEXT'],
   // The app's signing key, pinned by the person's device with the approval (SECURITY.md M-62): none before.
   ['app_grants', 'app_pin', 'TEXT'],
-  // What a person allowed as someone of a clinic, kept apart from what they allowed as a patient (`moveClinicScopes` moves what was kept before).
-  ['app_grants', 'clinic_scopes', "TEXT NOT NULL DEFAULT '[]'"],
   // What an app's event adds to its kind (a study, a reason, a count; docs/integrations.md, "What happened"): events from before have none.
   ['app_events', 'detail', 'TEXT'],
   // When a window for sending the whole of a patient's history, which the patient opened under Account, ends (docs/integrations.md, "Sending a history"): none opened before.
@@ -87,6 +86,7 @@ const IN_PLACE: InPlace[] = [
   // The clinic's printed recovery key replaced, and a member's key kept in their Spine account (docs/clinic-backbone.md): none before.
   ['backbone_clinics', 'recovery_set', 'INTEGER NOT NULL DEFAULT 1'],
   ['backbone_clinics', 'recovery_by', "TEXT NOT NULL DEFAULT ''"],
+  ['backbone_copies', 'items_version', 'INTEGER NOT NULL DEFAULT 0'],
   ['backbone_members', 'key_slot', 'TEXT'],
   // What a member's device and the printed key check version 1 of the clinic's key with: none before, and a device then writes under no version (docs/clinic-backbone.md).
   ['backbone_members', 'start_mark', 'TEXT'],
@@ -94,8 +94,8 @@ const IN_PLACE: InPlace[] = [
   ['backbone_clinics', 'dropbox_stale', 'INTEGER NOT NULL DEFAULT 0'],
   ['backbone_clinics', 'deposit_roles', "TEXT NOT NULL DEFAULT 'owner,admin,doctor'"],
   ['backbone_clinics', 'deposit_confirm_mb', 'INTEGER NOT NULL DEFAULT 100'],
-  ['backbone_sessions', 'kind', "TEXT NOT NULL DEFAULT 'clinic'"],
-  ['backbone_sessions', 'jkt', "TEXT NOT NULL DEFAULT ''"],
+  // An invitation that lets one suspended member back in, and nobody else: none before.
+  ['backbone_invites', 'member_id', 'TEXT'],
   // A patient's copy's versions are records that name it (docs/clinic-backbone.md, "A patient's copy"), and a deposit names the drop-box session it was
   // started in, not an account (docs/clinic-backbone.md, "Deposits from patients").
   ['backbone_records', 'copy_id', 'TEXT'],
@@ -230,11 +230,15 @@ function addColumnsInPlace(db: Database): void {
   // A clinic app outlives the account that registered it: its `user_id` is emptied when that account is deleted, until the support job gives it to another.
   if ((db.prepare("SELECT \"notnull\" AS required FROM pragma_table_info('clinic_apps') WHERE name = 'user_id'").get() as { required: number } | undefined)?.required === 1) relaxAppOwner(db);
 
+  // A clinic's people are its app's own, with no Spine account: from before, each account at a clinic becomes one of them.
+  if (columns('backbone_members').includes('user_id')) moveClinicsToPeople(db);
+
   // No clinic opens every file to every member any more: one that had chosen it keeps the default, and makes its patients' care files from now on.
   if (columns('backbone_clinics').length > 0) db.exec("UPDATE backbone_clinics SET access = 'care_team_and_admins' WHERE access = 'everyone'");
 
   if (columns('backbone_records').length > 0) db.exec(fillRecordRoles);
-  if (columns('app_grants').length > 0) db.exec(moveClinicScopes);
+  if (columns('app_grants').length > 0) db.exec(endStaffApprovals);
+  if (columns('app_grants').includes('clinic_scopes')) db.exec('ALTER TABLE app_grants DROP COLUMN clinic_scopes');
 
   // The two that do more than add a column, each in a transaction of its own.
   const pages = columns('pages');
@@ -281,6 +285,35 @@ function relaxAppOwner(db: Database): void {
       const naming = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE '%REFERENCES clinic_apps(%'").all() as Array<{ name: string }>).map(t => t.name);
       const broken = ['clinic_apps', ...naming].some(t => db.prepare(`PRAGMA foreign_key_check("${t}")`).all().length > 0);
       if (broken) throw new Error('making clinic_apps.user_id optional would break a foreign key: the database was not changed');
+    })();
+  } finally {
+    db.pragma('foreign_keys = ON');
+  }
+}
+
+/** `clinics-to-people.ts` on SQLite: both tables made again from their own definitions, as `relaxAppOwner` does and for the same reason, with who they name changed. */
+function moveClinicsToPeople(db: Database): void {
+  db.pragma('foreign_keys = OFF');
+  try {
+    db.transaction(() => {
+      // Read inside the transaction: a second process starting at the same time finds them moved already.
+      if (!columnsOf(db, 'backbone_members').includes('user_id')) return;
+      db.exec(clinicPeopleSchema);
+      db.exec(movePeopleSqlite.people);
+      // The members first: their person is found through their clinic's app, and the clinics' own rows are still as they were.
+      for (const [table, alias] of [['backbone_members', 'm'], ['backbone_clinics', 'c']] as const) {
+        const made = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) as { sql: string }).sql;
+        const moved = made.replace(/\buser_id TEXT NOT NULL REFERENCES users\(id\)/, 'person_id TEXT NOT NULL REFERENCES clinic_people(id)').replace('UNIQUE (clinic_id, user_id)', 'UNIQUE (clinic_id, person_id)');
+        if (/\buser_id\b/.test(moved.replace(/--.*$/gm, ''))) throw new Error(`${table} names its account in a form this version does not know how to move: the database was not changed`);
+        const from = columnsOf(db, table);
+        db.exec(moved.replace(new RegExp(`^CREATE TABLE (?:IF NOT EXISTS )?"?${table}"?`), `CREATE TABLE ${table}_moved`));
+        db.exec(`INSERT INTO ${table}_moved (${from.map(c => (c === 'user_id' ? 'person_id' : c)).join(', ')}) SELECT ${from.map(c => movePeopleSqlite.values[table][c] ?? `${alias}.${c}`).join(', ')} FROM ${table} ${alias}`);
+        db.exec(`DROP TABLE ${table}`);
+        db.exec(`ALTER TABLE ${table}_moved RENAME TO ${table}`);
+      }
+      db.exec(movePeopleSqlite.after);
+      const naming = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE '%REFERENCES backbone_%'").all() as Array<{ name: string }>).map(t => t.name);
+      if (['backbone_members', 'backbone_clinics', ...naming].some(t => db.prepare(`PRAGMA foreign_key_check("${t}")`).all().length > 0)) throw new Error('moving the clinics to their people would break a foreign key: the database was not changed');
     })();
   } finally {
     db.pragma('foreign_keys = ON');

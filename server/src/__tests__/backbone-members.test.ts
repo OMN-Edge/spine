@@ -5,20 +5,20 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob } from './helpers/seed.js';
 import { appKeys, assertionOf, dropboxCertificateOf } from './helpers/app-keys.js';
-import { auth, codeOf, openSession, redeemClinic } from './helpers/dpop.js';
-import { deleteAccount } from '../identity/index.js';
+import { auth } from './helpers/dpop.js';
+import { signInStaff } from './helpers/staff.js';
+import { erasePerson } from '../backbone/erase.js';
 import { resetMailer, type Mailer, type MailMessage } from '../mail/index.js';
 
 /**
  * Who works at an app's clinics, told to the app's server by Spine (SECURITY.md M-62, docs/integrations.md step 8, docs/clinic-backbone.md "People"):
- * the `spine_clinics` claim of a clinic sign-in's ID token, the feed's `member_added`, `member_role` and `member_removed`, and the members route the app
+ * the `spine_clinics` claim of a person's ID token, the feed's `member_added`, `member_role` and `member_removed`, and the members route the app
  * reads with its own key; and a member's role changed in place, with what the new role may not open going as when someone leaves. Names and keys are
  * invented.
  */
 const BACK = 'https://clinic-app.example/after-spine';
 const b64 = (n: number) => randomBytes(n).toString('base64url');
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-const claimsOf = (idToken: string) => JSON.parse(Buffer.from(idToken.split('.')[1], 'base64url').toString());
 
 describe('who works at an app’s clinics', () => {
   let app: Awaited<ReturnType<typeof buildTestApp>>;
@@ -47,20 +47,8 @@ describe('who works at an app’s clinics', () => {
   });
   afterAll(async () => { resetMailer(); await app.close(); });
 
-  let from = 0;
   /** A person of the clinic signs in from their page: the ID token's claims (what the app's server checks), and a session for the page. */
-  const signIn = async (who: string, appName = 'Clinica Membrilor', scope = ['openid', 'clinic']) => {
-    const verifier = b64(48);
-    const consent = (await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies[who], 'x-forwarded-for': `10.12.0.${++from}` }, payload: { version: 0, client_id: apps[appName], redirect_uri: BACK, scope, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null } })).json();
-    const form = { code: codeOf(consent.redirect), client_id: apps[appName], redirect_uri: BACK, code_verifier: verifier };
-    if (!scope.includes('clinic')) {
-      const t = (await app.inject({ method: 'POST', url: '/api/oauth/token', headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams({ grant_type: 'authorization_code', ...form }).toString() })).json();
-      return { claims: claimsOf(t.id_token), session: '' };
-    }
-    const page = await redeemClinic(app, form);
-    const session = (await openSession(app, page.tokens.access_token, page.key)).json().session as string;
-    return { claims: claimsOf(String(page.tokens.id_token)), session };
-  };
+  const signIn = (who: string, appName = 'Clinica Membrilor') => signInStaff(app, apps[appName], `${who}-mb@example.com`);
   const bb = async (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown) =>
     app.inject({ method, url, headers: auth(sessions[who], method, url), ...(payload !== undefined ? { payload: (await sealedBody(method, url, payload)) as Record<string, unknown> } : {}) });
   const asApp = (path: string, key = keys.main, appName = 'Clinica Membrilor', aud = path) =>
@@ -70,12 +58,11 @@ describe('who works at an app’s clinics', () => {
   let c = '', clinicId = '', otherClinic = '';
   const ids: Record<string, string> = {};
 
-  it('names no clinic in the ID token of a person who is in none, and has no such claim for a patient’s sign-in', async () => {
+  it('names no clinic in the ID token of a person who is in none', async () => {
     const first = await signIn('oana');
     expect(first.claims.spine_clinics).toEqual([]);
     sessions.oana = first.session;
     subs.oana = first.claims.sub;
-    expect((await signIn('tudor', 'Clinica Membrilor', ['openid', 'email'])).claims).not.toHaveProperty('spine_clinics');
   });
 
   it('tells the feed who joined, and names in the ID token each clinic of this app with the person’s role, and no other app’s', async () => {
@@ -190,17 +177,16 @@ describe('who works at an app’s clinics', () => {
     expect(log.find(e => e.action === 'write')).toMatchObject({ role_before: null, role_after: null });
   });
 
-  it('tells the app who left, removed or with their account deleted, and that the clinic’s next member owns it', async () => {
+  it('tells the app who left, removed or with their sign-in deleted, and that the clinic’s next member owns it', async () => {
     const paulWas = (await getAccountsStore().backbone.members(clinicId)).find(m => m.id === ids.paul)!.role;
     expect(paulWas).not.toBe('owner');
     expect((await bb('oana', 'DELETE', `${c}/members/${ids.sorin}`)).statusCode).toBe(200);
-    await deleteAccount((await getAccountsStore().users.findByEmail('oana-mb@example.com'))!.id);
-    // The deleted account's own events go with it (what the app had read, it read); what is told of its leaving stays, without the account.
+    await erasePerson((await getAccountsStore().clinicPeople.byEmail(apps['Clinica Membrilor'], 'oana-mb@example.com'))!.id);
     const events = (await feed()).filter(e => String(e.kind).startsWith('member_')).slice(-3);
-    // The account's leaving and the hand-over are told in the same moment, in either order.
+    // Their leaving and the hand-over are told in the same moment, in either order.
     const told = events.map(e => [e.kind, e.sub, e.member, e.role, e.reason ?? null]);
     expect(told[0]).toEqual(['member_removed', subs.sorin, ids.sorin, 'doctor', 'removed']);
-    expect(told.slice(1)).toEqual(expect.arrayContaining([['member_removed', subs.oana, ids.oana, 'owner', 'account_deleted'], ['member_role', subs.paul, ids.paul, 'owner', null]]));
+    expect(told.slice(1)).toEqual(expect.arrayContaining([['member_removed', subs.oana, ids.oana, 'owner', 'person_deleted'], ['member_role', subs.paul, ids.paul, 'owner', null]]));
     expect((await signIn('paul')).claims.spine_clinics).toEqual([{ id: clinicId, member: ids.paul, role: 'owner' }]);
     // The clinic's log says the role its next owner had before.
     sessions.paul = (await signIn('paul')).session;

@@ -8,33 +8,35 @@ import { receivedOfUpload, UPLOAD_MS } from '../uploads/pieces.js';
 import { noteMembersGone, tellMember } from './members.js';
 
 /**
- * What deleting an account does to the clinics it owns on the backbone (docs/clinic-backbone.md): each passes to its next member (one who holds the
- * clinic's latest key, an admin first; else whoever joined first), so a clinic's archive does not go with one person; a clinic with nobody else in it goes, with its records' files. The
- * account's own memberships go with its rows (`PRACTICE_ERASE`).
+ * What deleting a clinic person's sign-in does to the clinics they own on the backbone (docs/clinic-backbone.md). The route refuses
+ * an owner others work with, so what goes here is a clinic with nobody else in it, with its records' files; one someone joined in between passes to them (one who holds the clinic's latest
+ * key, an admin first; else whoever joined first), so its archive does not go with one person. Then
+ * their own places and ways in go (`clinicPeople.erase`). Every step can be run again.
  */
-export async function handOverClinicsOf(userId: string): Promise<void> {
+export async function erasePerson(personId: string): Promise<void> {
   const s = getAccountsStore();
   const at = new Date().toISOString();
-  // What the account was sending goes first, with its room, in every clinic it is in.
-  for (const u of await s.backbone.uploadsBy(userId)) await discardUpload(u, 'ended');
-  // Read before the hand-over: each clinic's app learns from its feed that the account left (M-62).
-  const places = (await s.backbone.clinicsOf(userId)).map(x => ({ clinic: x.clinic, member: x.member }));
-  const { passed, alone, memberships } = await s.backbone.handOver(userId, at);
-  await noteMembersGone(userId, places);
+  // What they were sending goes first, with its room, in every clinic they are in.
+  for (const u of await s.backbone.uploadsBy(personId)) await discardUpload(u, 'ended');
+  // Read before the hand-over: each clinic's app learns from its feed that they left (M-62).
+  const places = (await s.backbone.clinicsOf(personId, true)).map(x => ({ clinic: x.clinic, member: x.member }));
+  const { passed, alone, memberships } = await s.backbone.handOver(personId, at);
+  await noteMembersGone(places);
   // And that the clinic's next member is its owner now.
   for (const p of passed) {
     const clinic = await s.backbone.clinicById(p.clinic_id);
     const next = clinic ? (await s.backbone.members(p.clinic_id)).find(m => m.id === p.to) : undefined;
     if (clinic && next) await tellMember({ warn: (obj, msg) => logger.warn(msg, obj) }, 'member_role', clinic, next);
   }
-  // The clinic's log says the owner changed, and that the account left: its members should move the key on, as after any removal.
+  // The clinic's log says the owner changed, and that they left: its members should move the key on, as after any removal.
   for (const p of passed) await s.backbone.log({ id: randomUUID(), clinic_id: p.clinic_id, member_id: p.from, action: 'owner_changed', target_id: p.to, file_id: null, record_id: null, at, role_before: p.role, role_after: 'owner' });
-  for (const m of memberships) await s.backbone.log({ id: randomUUID(), clinic_id: m.clinic_id, member_id: m.member_id, action: 'account_deleted', target_id: m.member_id, file_id: null, record_id: null, at });
+  for (const m of memberships) await s.backbone.log({ id: randomUUID(), clinic_id: m.clinic_id, member_id: m.member_id, action: 'person_deleted', target_id: m.member_id, file_id: null, record_id: null, at });
   for (const clinicId of alone) {
     for (const u of await s.backbone.uploadsOf(clinicId)) await discardUpload(u, 'ended');
     for (const d of await s.backbone.depositsIn(clinicId)) await removeDepositBytes(d);
     for (const recordId of await s.backbone.deleteClinic(clinicId)) await objects().remove(recordKey(clinicId, recordId));
   }
+  await s.clinicPeople.erase(personId);
 }
 
 /**
