@@ -25,10 +25,9 @@ export default function PlanCard() {
   const checkout = useCheckout();
   const error = failed || checkout.error;
   const busy = working || checkout.busy;
-  // The account's invoices, and the confirmation of a withdrawal from the purchase.
+  // The account's invoices.
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
   const [invoiceTotal, setInvoiceTotal] = useState(0);
-  const [withdrawing, setWithdrawing] = useState(false);
   const [retried, setRetried] = useState<Retried | null>(null);
   // The card is changed on the provider's page, in a tab of its own (`openProviderPage`): what the plan says is read again when this tab is shown again or the
   // other tab says it is back, since it is the billing service's message to this server (not the person's return) that changes it.
@@ -61,12 +60,6 @@ export default function PlanCard() {
     setError('');
     setBusy(true);
     try { await api.billing.renewal(renews); planChanged(); } catch (err) { setError(checkoutProblem(err, t('Something went wrong. Try again.'), t)); }
-    setBusy(false);
-  };
-  const withdraw = async () => {
-    setError('');
-    setBusy(true);
-    try { await api.billing.withdraw(); setWithdrawing(false); planChanged(); } catch (err) { setError(checkoutProblem(err, t('Could not send the withdrawal request'), t)); }
     setBusy(false);
   };
   // A payment that failed, charged again now: the provider's own retries come days apart, and someone who just changed the card should not wait for them.
@@ -118,6 +111,7 @@ export default function PlanCard() {
   const renewalUnknown = !!sub && sub.provider !== 'operator' && !sub.ends_at && !sub.renews_at;
   // A withdrawal asked for ends the plan: nothing renews, and there is nothing to change, cancel or add to. What it means is said where the renewal was.
   const withdrawn = !!billing.withdrawal?.requested;
+  const pagesUntil = billing.addons?.page_topup.withdraw_until;
   return (
     <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
       {/* The trial is named once, with its days beside it. */}
@@ -200,10 +194,13 @@ export default function PlanCard() {
       <ArchiveProgress />
 
       {error && <Notice kind="error">{error}</Notice>}
-      {!withdrawn && billing.addons?.page_topup.buyable && prices?.addons?.page_topup !== undefined && (reading.nearly || billing.addons.page_topup.pages_left > 0) && (
+      {/* On every plan it is sold for, from the first day; the month's pages running out changes what is said of it and makes the button the prominent one. */}
+      {!withdrawn && billing.addons?.page_topup.buyable && prices?.addons?.page_topup !== undefined && (
         <div className="space-y-1 mb-3">
-          <p className="text-sm text-gray-700">{t('Running out of pages? A top-up adds 100 pages that do not expire with the month. A bigger plan gives more pages every month, for less each.')}</p>
-          <button type="button" disabled={busy} onClick={() => void checkout.buy({ addon: 'page_topup' })} className={buttonClass}>{t('Add 100 pages for {price}', { price: money(prices.addons.page_topup) })}</button>
+          <p className="text-sm text-gray-700">{reading.nearly
+            ? t('Running out of pages? A top-up adds 100 pages that do not expire with the month. A bigger plan gives more pages every month, for less each.')
+            : t('100 more pages, bought once. They do not run out at the end of the month.')}</p>
+          <button type="button" disabled={busy} onClick={() => void checkout.buy({ addon: 'page_topup' })} className={reading.nearly ? buttonClass : action({ kind: 'outlined' })}>{t('Add 100 pages for {price}', { price: money(prices.addons.page_topup) })}</button>
         </div>
       )}
       {trialUsedUp && <p className="text-sm text-amber-700 mb-3">{t('You have used up one of the trial’s totals. Your archive stays visible and you can export it; to add, ask or translate more, choose a plan.')}{!!billing.founding && ` ${t('Premium by the year is at the founding price while places are left.')}`}</p>}
@@ -228,22 +225,12 @@ export default function PlanCard() {
         </div>
       )}
       {billing.can_manage && cancellable && !withdrawn && sub?.renews_at && <p className="text-xs text-gray-500 mt-2">{t('Cancelling stops the renewal: you keep {plan} until {when}.', { plan: name, when: day(sub.renews_at) })}</p>}
-      {/* Withdrawing is the other way out, for fourteen days: it asks for the money back, so it is said apart from cancelling. */}
-      {billing.can_manage && billing.withdrawal?.allowed && (
-        <p className="text-xs text-gray-500 mt-1">
-          {t('Bought in the last 14 days? You can withdraw instead and get your money back.')}{' '}
-          <button disabled={busy} onClick={() => setWithdrawing(true)} className="text-brand-600 hover:underline">{t('Withdraw from this purchase')}</button>
-        </p>
-      )}
-      {withdrawing && (
-        <div className="mt-3 border border-gray-200 rounded-lg p-3 space-y-2">
-          <p className="text-sm text-gray-700">{t('You can withdraw from this purchase within 14 days of buying it, with no reason given. Your plan ends, and within 14 days we pay back what you paid less the days that have passed, to the way you paid. We confirm by email at once.')}</p>
-          {billing.withdrawal?.until && <p className="text-xs text-gray-500">{t('You can ask until {date}.', { date: day(billing.withdrawal.until) })}</p>}
-          <p className="text-xs text-gray-500">{t('Cancelling is something else: it stops the renewal and you keep the plan to the end of what you paid for, with nothing paid back.')}</p>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <button disabled={busy} onClick={() => void withdraw()} className={action({ kind: 'outlined' })}>{t('Withdraw and end my plan')}</button>
-            <button type="button" disabled={busy} onClick={() => setWithdrawing(false)} className="text-sm text-brand-600 hover:underline">{t('Keep my plan')}</button>
-          </div>
+      {/* Withdrawing is the other way out, for fourteen days: it asks for the money back, so it is said apart from cancelling. The billing service's page says what it does and asks for it. */}
+      {(billing.withdrawal?.allowed || pagesUntil) && (
+        <div className="text-sm text-gray-600 mt-3 space-y-1">
+          {billing.withdrawal?.allowed && <p>{t('Bought in the last 14 days? You can withdraw instead and get your money back, less the days that have passed.')}{billing.withdrawal.until && ` ${t('You can ask until {date}.', { date: day(billing.withdrawal.until) })}`}</p>}
+          {pagesUntil && <p>{t('You can withdraw from the extra pages you bought until {date}, and get back what you paid for those you have not used.', { date: day(pagesUntil) })}</p>}
+          <button type="button" disabled={busy} onClick={() => void checkout.withdraw()} className={action({ kind: 'outlined' })}>{t('Withdraw from contract here')}</button>
         </div>
       )}
       {invoices.length > 0 && (

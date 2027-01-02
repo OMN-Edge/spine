@@ -6,16 +6,14 @@ import { isUpgrade, subscriptionEntitles, type PaidPlan } from 'spine-core/billi
 import { billing, BillingError, forgetCustomer, forgetPrices, pricesNow } from '../billing/client.js';
 import { receiveEvent, SIGNATURE_HEADER } from '../billing/receive.js';
 import { billingOn } from '../billing/settings.js';
-import { customerInStep, keepAnswer, noteWithdrawal, planInTheWay, stillRequested, subscriptionOf, withdrawalOpen } from '../billing/subscription.js';
+import { withdrawalPage } from '../billing/withdrawal.js';
+import { customerInStep, keepAnswer, planInTheWay, subscriptionOf, withdrawalOpenNow } from '../billing/subscription.js';
 import { offerOf, onSale, priceFor, pricesOf } from '../plans/products.js';
 import { standingOf } from '../plans/seat.js';
-import { withdrawalReceivedMail } from '../plans/withdrawal-mail.js';
 import { mayBuy, noteTopupAsked, type Addon } from '../plans/addons.js';
 import { planView } from '../plans/view.js';
 import { utcDay } from '../plans/window.js';
-import { alertBilling } from '../staff/notices.js';
-import { getMailer, sendQuietly } from '../mail/index.js';
-import { recipientLanguage, recipientOf } from '../mail/i18n.js';
+import { recipientLanguage } from '../mail/i18n.js';
 import { currentOperator } from '../operator.js';
 import { signedLink, linkIsValid } from './signed-link.js';
 import { pageInfo, pagingOf } from './paging.js';
@@ -79,31 +77,16 @@ export async function billingRoutes(app: FastifyInstance) {
     return reply.header('Cache-Control', 'no-store').send(view);
   });
 
-  // Withdrawing from a purchase (the EU's fourteen days): the buyer asks, the plan ends, and the confirmation is mailed; the operator pays back on the billing service's dashboard.
-  app.post('/api/billing/withdraw', { preHandler: requireAuth, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+  // Withdrawing from a purchase (the EU's fourteen days), a plan or a top-up: the address of the billing service's page for it, where the buyer confirms and is sent the confirmation. What
+  // follows in Spine comes by its event (`billing/events.ts`). Asked for by the signed-in person alone: whoever has the address can withdraw for them.
+  app.post('/api/billing/withdrawal/page', { preHandler: requireAuth, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     if (!billingOn()) return reply.status(404).send(NO_PLANS);
     const user = await getAccountsStore().users.findById(req.userId);
     if (!user) return reply.status(404).send({ error: 'not found' });
-    const requestedAt = new Date().toISOString();
-    const noted = await getAccountsStore().plans.withdrawalOf(req.userId);
-    const asked = await asking(reply, async () => {
-      try { await billing().requestWithdrawal(req.userId); } catch (err) {
-        // Billing took the request and its answer was lost: Spine never noted it, so the plan is still to be ended and the buyer to be told. One that is noted was dealt with already.
-        if (noted || !(err instanceof BillingError && err.body.code === 'withdrawal_open')) throw err;
-      }
-    });
-    forgetCustomer(req.userId);
-    if (!asked) return reply;
-    // Spine's own note of the open request (`billing/subscription.ts`), which its purchases and rewards wait on until billing says it is decided.
-    await noteWithdrawal(getAccountsStore(), req.userId, requestedAt);
-    // The plan ends now. Where billing cannot end it at once it goes on trying, and tells Spine when it has.
-    const ended = await billing().endSubscription(req.userId).catch(err => { logger.warn('a plan withdrawn from could not be ended yet', { account: req.userId, reason: reasonOf(err) }); return false; });
-    forgetCustomer(req.userId);
-    if (ended) await customerInStep(getAccountsStore(), req.userId);
-    // The confirmation of the request, on a durable medium, and the operator told: neither says more than that a request was made.
-    await sendQuietly(withdrawalReceivedMail(recipientOf(user), requestedAt), 'the withdrawal confirmation');
-    await alertBilling('a withdrawal request', [`Account ${req.userId} asked to withdraw from its purchase on ${requestedAt.slice(0, 10)}.`, ended ? 'The plan has ended.' : 'The plan could not be ended yet; the billing service goes on trying.', 'A withdrawal within the fourteen days is not declined: pay back what the days not yet run are worth (or more), within 14 days, on the billing service\'s dashboard.']);
-    return reply.send({ ok: true, requested_at: requestedAt });
+    const page = await asking(reply, () => withdrawalPage(getAccountsStore(), req.userId, recipientLanguage(user)));
+    if (!page) return reply;
+    if (!page.value) return reply.status(409).send({ error: 'there is nothing to withdraw from', code: 'withdrawal_not_allowed' });
+    return reply.header('Cache-Control', 'no-store').send({ url: page.value });
   });
 
   // The account's invoices, newest first, with a link to each PDF made when it is asked for.
@@ -173,7 +156,7 @@ export async function billingRoutes(app: FastifyInstance) {
     if (sub?.status === 'past_due') return { ok: false, status: 409, body: { error: 'the last payment did not go through and may still be tried again', code: 'payment_owed' } } as const;
     if (subscriptionEntitles(sub, now)) return { ok: false, status: 409, body: { error: 'this account already has a plan; change it from the billing page', code: 'already_subscribed' } } as const;
     // The withdrawal is paid back first: until then the account's purchase is the one it is for, which the refund is worked out from.
-    if (await withdrawalOpen(store, userId, { confirm: stillRequested })) return { ok: false, status: 409, body: { error: 'the last purchase is being paid back', code: 'withdrawal_open' } } as const;
+    if (await withdrawalOpenNow(store, userId)) return { ok: false, status: 409, body: { error: 'the last purchase is being paid back', code: 'withdrawal_open' } } as const;
     // The founding price goes to the first places on the yearly plan; it is locked for as long as the subscription runs. A person who was shown it and is too late is told, not sent to
     // a page that asks for more than they saw.
     const founding = plan === 'premium' && interval === 'year' && offer.founding !== null;
@@ -198,6 +181,8 @@ export async function billingRoutes(app: FastifyInstance) {
       try {
         return await billing().checkout(req.userId, {
           price: purchase.price, ...(purchase.addon ? { addon: purchase.addon } : {}), email: user.email, language: recipientLanguage(user),
+          // What the form for the invoice starts with, for the buyer to change; the service does not use it where it holds their details.
+          ...(user.display_name?.trim() ? { name: user.display_name.trim() } : {}),
           // The family plan is the highest: a code that makes it free forever leaves nothing a later change could charge for.
           top: purchase.plan === 'family',
         });
@@ -233,7 +218,7 @@ export async function billingRoutes(app: FastifyInstance) {
     }
     // Moving up counts what is left of the period as paid, and a withdrawal pays back what was: neither is changed while money is owed, either way (SECURITY.md S-134).
     if (sub.status !== 'active' && sub.status !== 'trialing') return { ok: false, error: 409, body: { error: 'the last payment did not go through: pay it first, then change the plan', code: 'payment_owed' } } as const;
-    if (await withdrawalOpen(store, userId, { confirm: stillRequested })) return { ok: false, error: 409, body: { error: 'this purchase is being withdrawn from', code: 'withdrawal_open' } } as const;
+    if (await withdrawalOpenNow(store, userId)) return { ok: false, error: 409, body: { error: 'this purchase is being withdrawn from', code: 'withdrawal_open' } } as const;
     const from = sub.plan as PaidPlan;
     if (!isUpgrade(from, sub.interval, plan, interval)) return { ok: false, error: 409, body: { error: 'only a change to a higher plan, or to yearly, is made here', code: 'not_an_upgrade' } } as const;
     const price = priceFor(offerOf(await pricesNow({ fresh: true })), plan, interval);

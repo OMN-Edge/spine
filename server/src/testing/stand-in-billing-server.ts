@@ -58,6 +58,20 @@ http.createServer((req, res) => {
       const back = `${spine}/checkout/done?onorat=done&bought=${encodeURIComponent(price.product)}`;
       return over ? html(`<h1 data-say="${escaped(JSON.stringify({ type: 'done', url: back }))}">Paid</h1>`) : to(back);
     }
+    const leaving = /^\/withdraw\/([^/]+)$/.exec(url.pathname);
+    if (leaving) {
+      const ref = decodeURIComponent(leaving[1]!);
+      const { withdrawal, purchases, subscription } = service.customer(ref);
+      const over = url.searchParams.get('in') === 'overlay';
+      const closing = over ? `<button data-press="${escaped(JSON.stringify({ type: 'close' }))}">Close</button>` : `<a href="${escaped(spine)}/account">Close</a>`;
+      if (req.method === 'POST') {
+        const payment = new URLSearchParams(raw).get('payment') || null;
+        setTimeout(() => void send(service.withdraw(ref, payment)), 300);
+        return html(`<h1 ${over ? `data-say="${escaped(JSON.stringify({ type: 'withdrawn' }))}"` : ''}>You have withdrawn</h1><p>${closing}</p>`);
+      }
+      const from = [...(withdrawal.allowed ? [['', `the plan ${subscription!.plan}`]] : []), ...purchases.filter(o => o.withdrawal.allowed).map(o => [o.payment, `${o.name}, ${o.used?.used ?? 0} of ${o.used?.total ?? '?'} used`])];
+      return html(`<h1 ${over ? `data-say="${escaped(JSON.stringify({ type: 'ready' }))}"` : ''}>Withdraw</h1>${from.map(([payment, what]) => `<form method="post"><input type="hidden" name="payment" value="${escaped(payment!)}"><p>From ${escaped(what!)}</p><button>Confirm withdrawal: ${payment ? 'pages' : 'plan'}</button></form>`).join('')}<p>${closing}</p>`);
+    }
     if (url.pathname === '/over.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return void res.end(OVER_JS); }
     if (url.pathname.startsWith('/card/')) return html(`<h1>Your card</h1><p><a href="${escaped(spine)}/checkout/done?onorat=done">Return to Spine</a></p>`);
     if (url.pathname === '/stand-in' && req.method === 'POST') {
@@ -69,7 +83,7 @@ http.createServer((req, res) => {
       if (order.do === 'fail' && held.subscription) { service.hold(order.ref, { ...held.subscription, status: 'past_due', current_period_end: new Date().toISOString(), updated_at: new Date().toISOString() }); events = [service.changed(order.ref, ['payment_failed'])]; }
       // Paid at the provider, and the word of it not come yet.
       if (order.do === 'settle' && held.subscription) service.hold(order.ref, { ...held.subscription, status: 'active', updated_at: new Date().toISOString() });
-      if (order.do === 'refund') { held.withdrawal = false; events = [service.event('withdrawal.decided', { customer: order.ref, refunded_minor: 100, currency: 'EUR' })]; }
+      if (order.do === 'refund') events = [service.decided(order.ref, { refunded_minor: 100 })];
       if (order.do === 'invoices') {
         for (let n = 1; n <= (order.count ?? 1); n++) held.invoices.unshift({ ref: `inv_seed_${n}`, number: `TST-${String(n).padStart(4, '0')}`, at: new Date(Date.UTC(2026, 0, 1) + n * 86_400_000).toISOString(), credit_note: n % 13 === 0, what: 'Spine Premium', total_minor: n % 13 === 0 ? -499 : 499, currency: 'EUR', pdf: Buffer.from('%PDF-1.4\n% an invented invoice\n%%EOF\n') });
       }

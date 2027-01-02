@@ -181,7 +181,7 @@ export function PlansBody({ billing, prices }: { billing: BillingView; prices: N
       )}
 
       <p className="text-xs text-gray-500">{t('You pay on the page of our billing service, which asks for the details of the invoice, a discount code if you have one, and your card. The card never reaches Spine.')}</p>
-      <p className="text-xs text-gray-500">{t('Renews until you cancel, and you can cancel at any time. In the first 14 days you can withdraw and get your money back, less the days that have passed.')} <Link to="/refunds" className="underline">{t('Refund policy')}</Link></p>
+      <p className="text-xs text-gray-500">{t('Renews until you cancel, and you can cancel at any time. In the first 14 days you can withdraw with a button on your account page and get your money back, less the days that have passed.')} <Link to="/refunds" className="underline">{t('Refund policy')}</Link></p>
     </div>
   );
 }

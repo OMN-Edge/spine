@@ -19,6 +19,6 @@ The service knows "a customer has a subscription to a product". Spine says what 
 | The buyer's details, consent, codes and card | The plans page, and the page after paying |
 | The subscription, its renewals and its reminders | A copy of it (`plan_state`), which plans, seats, gates and the relay read |
 | Invoices, credit notes, VAT, the tax authority | The account's list of them, and the mail that one is ready |
-| Refunds and withdrawals decided | The request to withdraw, asked for in Spine |
+| Withdrawals: the page, the confirmation, the days, the refund | The button that opens the page, how many pages of a top-up were used, and taking back the rest |
 
 A limit is never set from a form on either side: what a plan lets an account do is code, because a limit that a form can write is a limit that a typing error or a taken-over session can change.

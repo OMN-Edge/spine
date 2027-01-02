@@ -151,13 +151,21 @@ describe('the plan tile', () => {
 
   it('tells withdrawing from cancelling, inside the fourteen days only, and keeps the withdrawal off the row of actions', () => {
     const page = draw(paid({}, { withdrawal: { allowed: true, until: '2026-12-12T00:00:00.000Z', requested: false } } as Partial<BillingView>));
-    expect(page).toContain('Bought in the last 14 days? You can withdraw instead and get your money back.');
+    expect(page).toContain('Bought in the last 14 days? You can withdraw instead and get your money back, less the days that have passed.');
     // The rule as the law has it, said the same as the policy and the mail: carried out, not asked for, less the days gone.
     const source = planCardSource;
     expect(source).toContain('Your plan ends, and within 14 days we pay back what you paid less the days that have passed');
     expect(source).not.toContain('If we accept');
-    expect(page.indexOf('Change card')).toBeLessThan(page.indexOf('Withdraw from this purchase'));
-    expect(draw(paid())).not.toContain('Withdraw from this purchase');
+    expect(page.indexOf('Change card')).toBeLessThan(page.indexOf('Withdraw from contract here'));
+    expect(draw(paid())).not.toContain('Withdraw from contract here');
+  });
+
+  it('offers withdrawing from the extra pages by themselves, in the words the law gives, while there is a day to do it by', () => {
+    const pages = (withdraw_until: string | null) => draw(paid({}, { addons: { page_topup: { buyable: true, pages_left: 60, withdraw_until } } } as Partial<BillingView>));
+    expect(pages('2027-01-14T12:00:00.000Z')).toContain('You can withdraw from the extra pages you bought until');
+    expect(pages('2027-01-14T12:00:00.000Z')).toContain('Withdraw from contract here');
+    expect(pages(null)).not.toContain('Withdraw from contract here');
+    expect((ro as Record<string, string>)['Withdraw from contract here']).toBe('Retrageți-vă din contract aici');
   });
 
   it('says only that the plan ends once a withdrawal is asked for: no renewal, and nothing to change, cancel or add to; the card and the payments stay', () => {
@@ -233,6 +241,22 @@ describe('the plan tile', () => {
   it('sells a top-up from the card, at its price', () => {
     const view = paid({}, { prices: { ...prices, addons: { page_topup: 19.99 } }, addons: { page_topup: { buyable: true, pages_left: 3 } } });
     expect(html(view)).toMatch(/<button[^>]*>Add 100 pages for €19.99<\/button>/);
+  });
+
+  it('sells a top-up on every paid plan from its first day, and speaks of running out only to someone who nearly has', () => {
+    const view = (plan: 'essential' | 'premium' | 'family', used: number) => paid({}, { plan, ai: { period: 'month', reading: { used, allowance: 30 }, chat: { used: 0, allowance: null }, translation: { used: 0, allowance: null }, import: { used: 0, allowance: 0 } } as never, prices: { ...prices, addons: { page_topup: 19.99 } }, addons: { page_topup: { buyable: true, pages_left: 0 } } });
+    for (const plan of ['essential', 'premium', 'family'] as const) {
+      const fresh = text(html(view(plan, 0)));
+      expect(fresh).toContain('Add 100 pages for €19.99');
+      expect(fresh).toContain('100 more pages, bought once. They do not run out at the end of the month.');
+      expect(fresh).not.toContain('Running out of pages?');
+    }
+    const low = text(html(view('essential', 29)));
+    expect(low).toContain('Running out of pages?');
+    expect(low).not.toContain('bought once');
+    expect(low.split('Add 100 pages for')).toHaveLength(2);
+    // Not sold to an account it is not for (the free plan, the trial).
+    expect(draw(paid({}, { plan: 'free', subscription: null, prices: { ...prices, addons: { page_topup: 19.99 } }, addons: { page_topup: { buyable: false, pages_left: 20 } } }))).not.toContain('Add 100 pages');
   });
 
   it('keeps the invitation of a friend off the plan’s card: it is a card of its own, after the seats of a shared plan', () => {

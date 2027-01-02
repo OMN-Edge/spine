@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { INTERFACE_LANGUAGES } from 'spine-core/languages.js';
 import { accessRequestMail, approvedMail, cardOpenedMail, cardReviewMail, remindersDueMail, resetMail, verificationMail, signInCodeMail, CHANGES, recordsErasedMail, ACCESS, accessMail, type AccessEvent, newSignInMail, securityChangeMail, type Change } from '../identity/index.js';
-import { withdrawalAcceptedMail, withdrawalReceivedMail } from '../plans/withdrawal-mail.js';
+import { withdrawalDecidedMail } from '../plans/withdrawal-mail.js';
 import { invoiceReadyMail } from '../plans/invoice-mail.js';
 import { nudgeMail, trialEndsMail, welcomeMail } from '../lifecycle.js';
 import { isTimeZone, mailMoment } from '../mail/when.js';
@@ -20,7 +20,7 @@ const everyMail = (language: string, time_zone: string | null = 'Europe/Buchares
     access: accessRequestMail(to, 'https://x.example/share-requests/1', at, 'IT'), signIn: newSignInMail(to, at), code: signInCodeMail(to, '482913'),
     security: securityChangeMail(to, 'passwordChanged' as Change, at), welcome: welcomeMail(to), nudge: nudgeMail(to, 'user-1'),
     trial: trialEndsMail(to, 'user-1', { endsOn: '2026-12-06', pages: 4, questions: 1, translated: 0, fits: 'essential' }),
-    invoice: invoiceReadyMail(to, { number: 'SPN-00042', credit: false, reason: 'purchase', what: 'Spine Premium', totalMinor: 3120, currency: 'EUR', renewal: { at: '2027-11-28T10:00:00.000Z', minor: 3900, currency: 'EUR' } }), received: withdrawalReceivedMail(to, at), accepted: withdrawalAcceptedMail(to, 5929, 'eur'),
+    invoice: invoiceReadyMail(to, { number: 'SPN-00042', credit: false, reason: 'purchase', what: 'Spine Premium', totalMinor: 3120, currency: 'EUR', renewal: { at: '2027-11-28T10:00:00.000Z', minor: 3900, currency: 'EUR' } }), withdrawn: withdrawalDecidedMail(to, { name: 'Spine Premium', plan: true, refundedMinor: 5929, currency: 'EUR', nothing: false }),
   };
 };
 
@@ -53,8 +53,8 @@ describe('the mail as it reads', () => {
   it('names the country and the amount in the reader’s language', () => {
     expect(everyMail('ro').cardOpened.text).toContain('De unde: Germania');
     expect(everyMail('ro').cardOpened.text).not.toContain('Germany');
-    expect(everyMail('de').accepted.text).toMatch(/59,29\s€/u); // Intl puts a no-break space before the sign
-    expect(everyMail('en').accepted.text).toContain('€59.29');
+    expect(everyMail('de').withdrawn.text).toMatch(/59,29\s€/u); // Intl puts a no-break space before the sign
+    expect(everyMail('en').withdrawn.text).toContain('€59.29');
   });
 
   it('gives the contact address where it says to write, and in every footer, when the operator has one', () => {
@@ -166,7 +166,7 @@ describe('the mail as it reads', () => {
 
   it('names each button for the page it opens, one label for one page, and gives no button where there is nothing to do', () => {
     const to = { email: 'a@example.org' };
-    const mails = [...Object.values(everyMail('en')), ...(Object.keys(ACCESS) as AccessEvent[]).map(e => accessMail(to, e, { email: 'b@example.org' })), cardReviewMail(to), withdrawalAcceptedMail(to, 500, 'EUR')];
+    const mails = [...Object.values(everyMail('en')), ...(Object.keys(ACCESS) as AccessEvent[]).map(e => accessMail(to, e, { email: 'b@example.org' })), cardReviewMail(to), withdrawalDecidedMail(to, { name: 'Spine Premium', plan: true, refundedMinor: 500, currency: 'EUR', nothing: false })];
     // A label opens one page wherever it is ("See your sign-ins" names the part of the account page it opens), and no button says only "Open Spine".
     const opens = new Map<string, Set<string>>();
     for (const m of mails) {

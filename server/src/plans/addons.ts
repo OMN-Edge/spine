@@ -59,14 +59,55 @@ async function takeWhatIsDue(tx: AccountsStore, user: string, transactionId: str
   return taken;
 }
 
-/** Applies one purchase, once: the transaction's id is counted under the account and only the call that finds it first grants. One paid back before Spine heard of it gives what is left. */
+/** What a purchase of pages stands at: how many of its pages were read, and how many are left of it. Those taken back when it was paid back are neither. */
+export interface TopupUse { used: number; unused: number }
+
+/**
+ * How many pages of each of these purchases were used, newest purchase first. Pages are counted together and not by purchase, so what is left is taken to be of the newest: the
+ * oldest purchase's, and pages an invitation gave, are used first. One whose payment Spine has not been told of yet has all of its pages.
+ */
+export async function topupUse(store: AccountsStore, user: string, payments: string[]): Promise<TopupUse[]> {
+  let left = await topupLeft(store, user);
+  const found: TopupUse[] = [];
+  for (const payment of payments) {
+    const given = (await store.usage.aiUsed(user, `addon:${payment}`)) > 0;
+    const own = Math.max(0, TOPUP_PAGES - (await store.usage.aiUsed(user, `addon:${payment}:back`)));
+    const unused = given ? Math.min(own, left) : own;
+    if (given) left -= unused;
+    found.push({ used: own - unused, unused });
+  }
+  return found;
+}
+
+/** Whether the purchase was withdrawn from and its pages taken back already. */
+export const topupClosed = async (store: AccountsStore, user: string, payment: string): Promise<boolean> => (await store.usage.aiUsed(user, `addon:${payment}:withdrawn`)) > 0;
+
+/**
+ * Closes a purchase that was withdrawn from: takes back the pages of it that are not used, counted here and not before, so a refund of it told meanwhile is not taken from another
+ * purchase. `payments` are the account's purchases, newest first, this one among them. Nothing of it is taken again when it is paid back, and one Spine is told of only afterwards
+ * gives nothing (`grantOnce`). False where it was closed before.
+ */
+export async function closeTopup(store: AccountsStore, user: string, payment: string, payments: string[]): Promise<boolean> {
+  return store.transaction(async tx => {
+    // The row a refund and the purchase's own event hold too (`takeBack`, `grantOnce`).
+    await tx.usage.aiAdd(user, `addon:${payment}:refunded`, 0);
+    if ((await tx.usage.aiAdd(user, `addon:${payment}:withdrawn`, 1)) !== 1) return false;
+    const { unused } = (await topupUse(tx, user, payments))[payments.indexOf(payment)]!;
+    const back = await tx.usage.aiUsed(user, `addon:${payment}:back`);
+    await tx.usage.aiAdd(user, `addon:${payment}:back`, Math.max(0, TOPUP_PAGES - back));
+    if ((await tx.usage.aiUsed(user, `addon:${payment}`)) > 0) await tx.usage.aiAdd(user, TOPUP_USED, unused);
+    return true;
+  });
+}
+
+/** Applies one purchase, once: the transaction's id is counted under the account and only the call that finds it first grants. One paid back before Spine heard of it gives what is left, and one withdrawn from gives nothing. */
 export async function grantOnce(store: AccountsStore, user: string, _addon: Addon, transactionId: string): Promise<boolean> {
   // The mark and the pages are one step: a failure between them would otherwise leave a paid purchase marked as given and never given.
   return store.transaction(async tx => {
     // Holds the row a refund of it adds to, so a refund told at the same moment is wholly before this or wholly after.
     await tx.usage.aiAdd(user, `addon:${transactionId}:refunded`, 0);
     if ((await tx.usage.aiAdd(user, `addon:${transactionId}`, 1)) !== 1) return false;
-    await tx.usage.aiAdd(user, TOPUP_GRANTED, TOPUP_PAGES);
+    if ((await tx.usage.aiUsed(user, `addon:${transactionId}:withdrawn`)) === 0) await tx.usage.aiAdd(user, TOPUP_GRANTED, TOPUP_PAGES);
     await tx.usage.aiAdd(user, TOPUP_BOUGHT, 1);
     await takeWhatIsDue(tx, user, transactionId);
     return true;

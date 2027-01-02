@@ -7,10 +7,12 @@
 ### For whoever runs an instance
 
 - **To do if you sell plans:** payments, invoices, codes and withdrawals moved out of Spine to a billing service of its own, [Onorat](https://onorat.ro) ([docs/billing.md](docs/billing.md), "Setting it up"). With `SPINE_BILLING=on` the server now needs `SPINE_BILLING_URL`, `SPINE_BILLING_KEY` and `SPINE_BILLING_EVENTS_SECRET` and does not start without them; the settings of Stripe, Billyou and e-Factura are read by nothing, and a server that still has one says so at start-up. Take their secrets off the machine. The hourly job needs the same three. Then run `sudo ./install.sh -n` again (or `docker compose up -d`): the payment page opens over the app's only where the proxy's content security policy names the billing service, and until then the tab goes to that page instead.
+- On the billing service's dashboard, save where buyers withdraw (`https://<your domain>/account`) and the address they write to, and set each product to be sold to people only: its payment page and invoices then say so.
 - The operator's pages for invoices, codes, withdrawals, products, the company and VAT are gone: they are on the billing service's dashboard. The billing job at Spine shows who has which plan, and `npm run cli -- invoices` is gone.
 - **To do before you upgrade, if you sold plans:** end the subscriptions at Stripe, let the invoices finish and export them, and decide the open withdrawals: the new version goes on with none of them. Afterwards `npm run cli -- old-billing` counts what is still unfinished and the founding places sold, which are taken off the 500 on the billing service. The steps, and the settings to add and remove by name, are in [docs/billing.md](docs/billing.md), "Upgrading from the billing Spine ran itself".
 - A plan bought before this keeps what it gives until the end Spine knows of and does not renew; one whose payment was owed is over. Neither stops its account from being deleted. The tables of the old billing stay in an existing database, since invoices must be kept.
-- **Everyone is asked to agree again** at their next sign-in: the privacy notice, the terms and the refund policy say who takes the payment and keeps the invoices now (`HEALTH_CONSENT_VERSION` and `TERMS_VERSION` are 2026-12-31).
+- **Everyone is asked to agree again** at their next sign-in: the privacy notice, the terms and the refund policy say who takes the payment and keeps the invoices now, and how long an invoice is kept (five years in Romania, not ten) (`HEALTH_CONSENT_VERSION` and `TERMS_VERSION` are 2027-01-01).
+
 
 - Two columns on a clinic (`recovery_set`, `recovery_by`), one on its members (`key_slot`) and one on what a person allowed an app (`clinic_scopes`) are added to an existing database in place, as are the marks a clinic's keys are checked by (`start_mark`, `recovery_mark`) and a table for what ties their versions together (`backbone_key_links`).
 
@@ -20,7 +22,10 @@
 
 ### For people who use Spine
 
+- Withdrawing from a purchase in its fourteen days is one button on your account page, for a plan and now for extra pages too: it shows your name, the purchase and where the confirmation goes before you confirm, and the confirmation says all of it with the day and the time. For extra pages you get back what you paid for those you have not used.
 - "Choose" on the plans page opens the page where you pay over the one you are on, so your records stay open. It asks for the invoice's details, a discount code and your card in one place. Cancelling a plan, and keeping it after all, is one press in your account.
+- 100 more pages can be bought from the account page on every paid plan at any time, not only when the month's pages are nearly used, and paid with the card your plan is paid with.
+- The payment page no longer stands on white where your device is set to dark.
 - A clinic's app can let its staff keep their clinic key in their Spine account, if the account has a second sign-in step: a new phone or browser then opens the clinic after signing in, with no paper and no new invitation. Spine makes the key on the person's device and keeps only a label; the clinic's log says when a key is kept, taken back or opened on a device.
 - A clinic's owner can hand the clinic to one of its admins, and replace its printed recovery key: the clinic's key is sealed to the new paper at once, and each patient's file as someone who holds its key opens it (or all at once with the old paper). Both people are mailed.
 - Someone who is both a patient and staff of the same clinic app keeps both: signing in as staff no longer stops their visits from arriving, and approving the app as a patient no longer ends their staff session. The app is told when a new approval replaces the inbox it was sending to.

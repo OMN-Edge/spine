@@ -3,8 +3,9 @@ import type { BillingEvent, Subscription } from '../billing/client.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
+import { standInBilling } from './helpers/billing.js';
 import { onBillingEvent } from '../billing/events.js';
-import { subscriptionOf, withdrawalOpen } from '../billing/subscription.js';
+import { subscriptionOf, withdrawalOpen, withdrawalOpenNow } from '../billing/subscription.js';
 import { standingOf } from '../plans/seat.js';
 
 /**
@@ -68,22 +69,24 @@ describe('Spine’s copy of each account’s plan', () => {
     // A new word of the subscription leaves the request as it is.
     await onBillingEvent(changed(user.id, sub({ status: 'canceled' }), new Date().toISOString()));
     expect(await withdrawalOpen(store(), user.id)).not.toBeNull();
-    await onBillingEvent({ id: `ev-${++n}`, type: 'withdrawal.decided', at: new Date().toISOString(), data: { customer: user.id, refunded_minor: 100, currency: 'EUR' } });
+    await onBillingEvent({ id: `ev-${++n}`, type: 'withdrawal.decided', at: new Date().toISOString(), data: { customer: user.id, payment: null, bought: null, name: 'Spine Premium', refunded_minor: 100, currency: 'EUR', reason: null } });
     expect(await withdrawalOpen(store(), user.id)).toBeNull();
   });
 
-  it('clears a mark billing no longer holds open when a purchase would be refused on it, and keeps one it does', async () => {
+  it('goes by what billing says now before a purchase: a mark it no longer holds open goes, one it does stays, and one never heard of is noted', async () => {
     const user = await account('withdrawal-lost');
+    const service = standInBilling();
+    service.hold(user.id);
     await onBillingEvent(changed(user.id, sub(), new Date().toISOString()));
     await store().plans.setWithdrawal(user.id, '2026-12-03T08:00:00.000Z');
-    const asked: string[] = [];
-    // Billing still has it: the mark stays and the purchase is refused.
-    expect(await withdrawalOpen(store(), user.id, { confirm: async id => { asked.push(id); return true; } })).toEqual({ requested_at: '2026-12-03T08:00:00.000Z' });
-    // Its decision never reached Spine: the mark goes, and the account may buy again.
-    expect(await withdrawalOpen(store(), user.id, { confirm: async id => { asked.push(id); return false; } })).toBeNull();
-    expect(await store().plans.withdrawalOf(user.id)).toBeNull();
-    // With no mark, billing is not asked at all.
-    expect(await withdrawalOpen(store(), user.id, { confirm: async id => { asked.push(id); return false; } })).toBeNull();
-    expect(asked).toEqual([user.id, user.id]);
+    service.of(user.id).withdrawal = true;
+    expect(await withdrawalOpenNow(store(), user.id)).toBe(true);
+    expect(await withdrawalOpen(store(), user.id)).toEqual({ requested_at: '2026-12-03T08:00:00.000Z' });
+    service.of(user.id).withdrawal = false;
+    expect(await withdrawalOpenNow(store(), user.id)).toBe(false);
+    expect(await withdrawalOpen(store(), user.id)).toBeNull();
+    service.of(user.id).withdrawal = true;
+    expect(await withdrawalOpenNow(store(), user.id)).toBe(true);
+    expect(await withdrawalOpen(store(), user.id)).not.toBeNull();
   });
 });
